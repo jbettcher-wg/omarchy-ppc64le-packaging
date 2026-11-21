@@ -20,7 +20,11 @@ build() {
   cd "${srcdir}/${pkgname}-${pkgver}"
   CFLAGS+=' -ffat-lto-objects'
   CXXFLAGS+=' -ffat-lto-objects'
-  ./configure --prefix /usr --mandir /usr/share/man -enable-frame-pointers
+  # ppc64le: OCaml 5 has frame-pointer support on x86_64 only; configure
+  # refuses it elsewhere ("frame pointers not supported on this platform").
+  local _fp=()
+  [[ ${CARCH} == x86_64 ]] && _fp=(-enable-frame-pointers)
+  ./configure --prefix /usr --mandir /usr/share/man "${_fp[@]}"
   make --debug=v world.opt
 }
 
