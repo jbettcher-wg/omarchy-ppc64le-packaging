@@ -1,14 +1,13 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Fabian Bornschein <fabiscafe@archlinux.org>
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 # Contributor: Jan de Groot <jgc@archlinux.org>
 
 pkgname=epiphany
-pkgver=50.4
-pkgrel=2
+pkgver=51.3
+pkgrel=1
 pkgdesc="A GNOME web browser based on the WebKit rendering engine"
 url="https://apps.gnome.org/Epiphany"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 license=(GPL-3.0-or-later)
 depends=(
   cairo
@@ -27,6 +26,7 @@ depends=(
   libgcc
   libportal
   libportal-gtk4
+  libpwquality
   libsecret
   libsoup3
   libxml2
@@ -53,11 +53,12 @@ checkdepends=(
   hunspell
   libvoikko
   nuspell
+  xdg-desktop-portal-gtk
   xorg-server-xvfb
 )
 groups=(gnome)
 source=("git+https://gitlab.gnome.org/GNOME/epiphany.git#tag=${pkgver/[a-z]/.&}")
-b2sums=('39c0ca75fa61936235a82b270efb61a2443d4fd67b1aae94cb680fa2f62e88aaba3e4f4ff050d444d861c2b74be87641485f184e294ed89ecaa0a1c1cc55f0a5')
+b2sums=('a2c460b1c18063e28e38a5aa77e4e73707a099256b06123f2590ff4f598f1ccac58154910b6272a82b5186b5afb9d3dda477f1ca34ca3aaa40c13f8544808626')
 
 prepare() {
   cd epiphany
@@ -69,14 +70,6 @@ build() {
 }
 
 check() (
-  case "${CARCH}" in
-    powerpc|powerpc64) return 0 ;;
-  esac
-
-  if [[ "${CFLAGS}" == *"mcpu=espresso"* ]]; then
-    return 0
-  fi
-
   export XDG_RUNTIME_DIR="$PWD/runtime-dir"
   mkdir -p -m 700 "$XDG_RUNTIME_DIR"
 
@@ -84,12 +77,12 @@ check() (
   export LIBGL_ALWAYS_SOFTWARE=1
   export WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1
 
-  dbus-run-session xvfb-run -s '-nolisten local' \
+  xvfb-run -s '-nolisten local' dbus-run-session \
     meson test -C build --print-errorlogs
 )
 
 package() {
-  meson install -C build --destdir "$pkgdir"
+  meson install -C build --no-rebuild --destdir "$pkgdir"
 }
 
 # vim:set sw=2 sts=-1 et:

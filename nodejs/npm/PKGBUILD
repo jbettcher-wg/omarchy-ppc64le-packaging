@@ -1,9 +1,8 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Daniel M. Capella <polyzen@archlinux.org>
 # Contributor: Felix Yan <felixonmars@archlinux.org>
 
 pkgname=npm
-pkgver=11.4.1
+pkgver=12.2.3
 pkgrel=1
 pkgdesc='JavaScript package manager'
 arch=(any)
@@ -15,14 +14,19 @@ depends=(
   nodejs-nopt
   semver
 )
-makedepends=(git)
+makedepends=(
+  git
+  jq
+)
+options=(!zipman)
 optdepends=("git: for dependencies using Git URL's")
 source=("npm-cli::git+https://github.com/npm/cli.git#tag=v$pkgver")
-b2sums=('8c5c20e6063b64f6648ffc59cfd47feed8fccbb2e59aa308c6e226533902fd6e7fa82f3fe6c3e2d32dbffbe19cf89e47d8920bc2b15f6b1f59317498f165b327')
+b2sums=('27791031892d72ab37777520c6a10d457ba9de358b535e5413c34b8923e508e59f0f6aa820c492e632fb0a9819c8e2747a555f6d6cff4b55335cba2dae1ec5d0')
 
 build() {
   cd npm-cli
   node scripts/resetdeps.js
+  node . run build -w docs
 }
 
 check() {
@@ -36,17 +40,20 @@ check() {
 package() {
   local mod_dir=/usr/lib/node_modules/$pkgname
 
-  install -d "$pkgdir"/usr/share/{bash-completion/completions,licenses/$pkgname}
-  ln -s $mod_dir/LICENSE "$pkgdir"/usr/share/licenses/$pkgname/LICENSE
+  install -d "$pkgdir"/{usr/{bin,share/{bash-completion/completions,licenses/$pkgname}},$mod_dir}
+  ln -s $mod_dir/bin/$pkgname-cli.js "$pkgdir"/usr/bin/$pkgname
+  ln -s $mod_dir/bin/npx-cli.js "$pkgdir"/usr/bin/npx
+  ln -s $mod_dir/LICENSE "$pkgdir"/usr/share/licenses/$pkgname
 
   cd npm-cli
-  node . install -g --prefix="$pkgdir/usr" "$(node . pack --ignore-scripts | tail -1)"
+  mapfile -t mod_files < <(node . pack --ignore-scripts --dry-run --json | jq -r .[].files.[].path)
+  cp --parents -a "${mod_files[@]}" "$pkgdir"/$mod_dir
   node . completion > "$pkgdir"/usr/share/bash-completion/completions/npm
   echo 'globalconfig=/etc/npmrc' > "$pkgdir"/$mod_dir/npmrc
 
   cd "$pkgdir"/$mod_dir
   # Remove superfluous scripts
-  rm -r {bin/{node-gyp-bin,np{m,x}{,.{cmd,ps1}}},node_modules/.bin}
+  rm -r bin/{node-gyp-bin,np{m,x}{,.{cmd,ps1}}}
 
   # Experimental dedup
   rm -r node_modules/{node-gyp,nopt,semver}
@@ -60,16 +67,18 @@ package() {
     title=${name@U}
 
     sed -Ei "s/^\.TH \"$title\"/.TH \"NPM-$title\"/" "$page"
+    sed -Ei 's/^(\.TH "NPM-'"$title"'" "[^"]+") "[^"]+"/\1 ""/' "$page"
+
     mv "$page" "${page/\///npm-}"
   done
 
-  gzip man?/*
+  gzip --no-name man?/*
 
   # Support both `man` and `npm help`
   local dest sec_dir
   for sec_dir in man?; do
     dest="$pkgdir"/usr/share/man/$sec_dir
     install -d "$dest"
-    ln -r -s "$sec_dir"/* "$dest"
+    ln -rs "$sec_dir"/* "$dest"
   done
 }

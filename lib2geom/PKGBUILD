@@ -1,11 +1,10 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Christian Hesse <mail@eworm.de>
 
 pkgname=lib2geom
 pkgver=1.4
 pkgrel=3
 pkgdesc='Easy to use 2D geometry library in C++'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://gitlab.com/inkscape/lib2geom'
 license=('GPL')
 depends=('glib2' 'gsl' 'double-conversion' 'cairo')
@@ -28,10 +27,6 @@ build() {
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc*) return 0 ;;
-  esac
-
   cd "${srcdir}/${pkgname}-${pkgver}/build/"
 
   make test

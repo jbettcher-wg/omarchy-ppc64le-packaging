@@ -1,11 +1,10 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: David Runge <dvzrv@archlinux.org>
 # Maintainer: Filipe Laíns (FFY00) <lains@archlinux.org>
 # Maintainer: Robin Candau <antiz@archlinux.org>
 
 _name=starlette
 pkgname=python-$_name
-pkgver=1.0.0
+pkgver=1.10.0
 pkgrel=1
 pkgdesc='The little ASGI framework that shines'
 arch=(any)
@@ -23,6 +22,9 @@ makedepends=(
 )
 checkdepends=(
   python-aiosqlite
+  python-blockbuster
+  python-httpx
+  python-opentelemetry-test-utils
   python-pytest
   python-trio
 
@@ -31,7 +33,7 @@ checkdepends=(
   python-jinja
   python-python-multipart
   python-pyyaml
-  python-httpx
+  python-httpx2
 
   # not specified,but required
   python-sqlalchemy
@@ -41,11 +43,11 @@ optdepends=(
   'python-jinja: for jinja templates'
   'python-python-multipart: for form parsing'
   'python-pyyaml: for schema generator'
-  'python-httpx: for test client'
+  'python-httpx2: for test client'
 )
 source=($_name-$pkgver.tar.gz::$url/archive/$pkgver.tar.gz)
-sha512sums=('307effddafa50e8128804e17a315cf875bacddfe9908fe077ad7ac045075cea10649a528794fd3cf20fd4746f253234b48a815cb370446e369653198d037f938')
-b2sums=('ab8fd0015eb0a8baee5dceeec48c1ac87950a7d3d89f7b6f98ede4145523fc2a687a93d955102a0ffd02a9500f2aec4b0fd0e75d886abc0d4b19d4fc5dfa310c')
+sha512sums=('8ed98cfbeef2220191ccb7fba38c3eda37f5724480a3e6376467c2f4806a154e34491a0c31ffe78f80b8098c79244941629b403fd586e0f08f02f7b1fcb8bfc7')
+b2sums=('67d9a8dbdc807b7c25baf14f23cd997fff029872f72de4876ea964c5130995cb69ba5af8e49ac013d61ff82ad5307de9e8cbe566193c8a158a81538fc3714ef7')
 
 prepare() {
   cd $_name-$pkgver

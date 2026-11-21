@@ -1,12 +1,20 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Maintainer: Frederik Schwan <freswa at archlinux dot org>
 # Contributor: Guillaume ALAUX <guillaume@archlinux.org>
 
 # TODO add test, see about packaging jtreg and using it here
 
-# zero builds take a while
-apb_output_timeout=7200
+# ppc64le: Omarchy -- Arch's recipe with the ppc64le changes our java25-openjdk
+# carries; Arch POWER's ppc64 patch is big-endian only and is not taken.
+#   - Boot JDK: the newest of 27 and 26 present, named outright (bq's sysroot
+#     never runs the archlinux-java hook, and other JDKs are visible too).
+#   - pandoc does not exist on POWER; without it the man pages are not
+#     generated, and package() already installs only those that exist.
+#   - !lto, as Arch POWER builds every JDK: link-time-opt HotSpot is untested
+#     on ppc64le.
+#   - OpenJDK's make runs its own job count; it follows makepkg's -j here so
+#     bq's budget holds. bq's ccache symlinks come off PATH for configure,
+#     which rejects them, and --enable-ccache replaces them.
 
 pkgbase=java-openjdk
 pkgname=(
@@ -17,16 +25,16 @@ pkgname=(
   openjdk-src
 )
 # on a majorver change, don't forget to update the misc files that come along this PKGBUILD
-_majorver=26
+_majorver=27
 _minorver=0
-_securityver=1
-_updatever=8
+_securityver=1.1
+_updatever=4
 pkgver=${_majorver}.${_minorver}.${_securityver}.u${_updatever}
 # pkgver=${_majorver}.u${_updatever}
-pkgrel=1.1
+pkgrel=1
 _git_tag=jdk-${_majorver}.${_minorver}.${_securityver}+${_updatever}
 # _git_tag=jdk-${_majorver}+${_updatever}
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://openjdk.java.net/'
 license=('LicenseRef-Java')
 makedepends=(
@@ -56,39 +64,33 @@ makedepends=(
   unzip
   zip
 )
-makedepends_x86_64=(
-  pandoc
-)
+makedepends_x86_64=(pandoc)
+options=(!lto)
 optdepends=(
   'gvfs: open links e.g. hyperlinks'
 )             
-options=(!lto)
 source=(
   https://github.com/openjdk/jdk${_majorver}u/archive/${_git_tag}.tar.gz
   freedesktop-java.desktop
   freedesktop-jconsole.desktop
   freedesktop-jshell.desktop
-  ppc64-not-power8-and-elfv2.patch
 )
-sha256sums=('f5d5496a2f9a81605681209d93fc99726313e5d9a9a2af059f1adaa3914b862d'
-            'b800c73efde1b5655fff8d6926c6390e306b375ea72a3066a946011faa05de5a'
-            'a308c7b85339a03718583ceb8b37140fb23c754c30e50f60cee19d7b04c747ba'
-            'cd83d0a053954ea46a37b057e73668d5933deac873630aeaca06dc072c532413'
-            '6423a9aca1f89bcbd9388abe03be89e9550d74b01e633cea43a91108e32d54a3')
+sha256sums=('93eb9316f5c932929cb91dd6781d5537e972661ac4b9f8037de35bef4e1181bc'
+            'b86c1585ecd1ad90f70088a42ff95e9b7a2089d78db1f41233058f57d2ed0d62'
+            '13e1223e633440f185720371282e58befc289faa156d4a7233f8c19102311ef5'
+            '5673ab7e4d30678d71e513331c6cb03c1972210ba098f25e507974d4cb7ec4e4')
 
 case "${CARCH}" in
   x86_64) _JARCH='x86_64';;
   i686)   _JARCH='x86';;
   riscv64)_JARCH='riscv64';;
-  aarch64)_JARCH='aarch64';;
-  powerpc64le) _JARCH=ppc64le; _DOC_ARCH=ppc64le; _JVM_TYPE=server ;;
-  powerpc64) _JARCH=ppc64; _DOC_ARCH=ppc; _JVM_TYPE=server ;;
-  powerpc) _JARCH=ppc; _DOC_ARCH=ppc; _JVM_TYPE=zero ;;
+  aarch64) _JARCH='aarch64';;
+  powerpc64le) _JARCH='ppc64le';;
 esac
 
 _jvmdir=/usr/lib/jvm/java-${_majorver}-openjdk
 _jdkdir=jdk${_majorver}u-${_git_tag//+/-}
-_imgdir=${_jdkdir}/build/linux-${_JARCH}-${_JVM_TYPE}-release/images
+_imgdir=${_jdkdir}/build/linux-${_JARCH}-server-release/images
 
 _nonheadless=(
   lib/libawt_xawt.so
@@ -101,23 +103,19 @@ _commondeps=(
   'java-runtime-common>=3'
   ca-certificates-utils
   freetype2
-  gcc-libs
   glibc
   harfbuzz
   lcms2
   libfreetype.so
+  libgcc
   libharfbuzz.so
   libjpeg.so
   libjpeg-turbo
   liblcms2.so
   libnet
+  libstdc++
   nss
 )
-
-prepare() {
-  cd ${_jdkdir}
-  patch -Np0 -i ${srcdir}/ppc64-not-power8-and-elfv2.patch
-}
 
 build() {
   cd ${_jdkdir}
@@ -127,22 +125,18 @@ build() {
   export MAKEFLAGS=${MAKEFLAGS/-j${MAKEFLAG_J}/}
 
   # Avoid optimization of HotSpot to be lowered from O3 to O2
+  # local _CFLAGS="${CFLAGS//-O2/-O3} ${CPPFLAGS} -fcommon"
   local _CFLAGS="${CFLAGS//-O2/-O3} ${CPPFLAGS} -fcommon"
   local _CXXFLAGS="${CXXFLAGS//-O2/-O3} ${CPPFLAGS} -fcommon"
   local _LDFLAGS=${LDFLAGS}
-  if [[ ${CARCH} = i686 ]]; then
-    echo "Removing '-fno-plt' from CFLAGS and CXXFLAGS to prevent build fail with this architecture"
-    _CFLAGS=${CFLAGS/-fno-plt/}
-    _CXXFLAGS=${CXXFLAGS/-fno-plt/}
-  fi
 
   # TODO: Should be rechecked for the next releases
   # compiling with -fexceptions leads to:
   # /usr/bin/ld: /build/java-openjdk/src/jdk17u-jdk-17.0.3-2/build/linux-x86_64-server-release/hotspot/variant-server/libjvm/objs/zPhysicalMemory.o: in function `ZList<ZMemory>::~ZList()':
   # /build/java-openjdk/src/jdk17u-jdk-17.0.3-2/src/hotspot/share/gc/z/zList.hpp:54: undefined reference to `ZListNode<ZMemory>::~ZListNode()'
   # collect2: error: ld returned 1 exit status
-  _CFLAGS=${CFLAGS/-fexceptions/}
-  _CXXFLAGS=${CXXFLAGS/-fexceptions/}
+  _CFLAGS=${_CFLAGS/-fexceptions/}
+  _CXXFLAGS=${_CXXFLAGS/-fexceptions/}
 
   # CFLAGS, CXXFLAGS and LDFLAGS are ignored as shown by a warning
   # in the output of ./configure unless used like such:
@@ -154,29 +148,27 @@ build() {
   unset CXXFLAGS
   unset LDFLAGS
 
-  case "${CARCH}" in
-    x86_64)
-      JVM_FEATURES="--with-jvm-features=zgc,shenandoahgc"
-      ;;
-    powerpc)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-variants=zero"
-      ;;
-    powerpc64)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-variants=server"
-      _CLFAGS+=' -DABI_ELFv2'
-      ;;
-    powerpc64le)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-features=zgc,shenandoahgc --with-jvm-variants=server"
-      ;;
-    *)
-      JVM_FEATURES=""
-  esac
-
-  if check_buildoption "ccache" "y"; then
-    export PATH=${PATH/\/usr\/lib\/ccache\/bin:/}
-    export CCACHE_ENABLE="--enable-ccache"
+  if check_option "lto" "y"; then
+    jvm_features="zgc,shenandoahgc,link-time-opt"
+  else
+    jvm_features="zgc,shenandoahgc"
   fi
 
+  local _ppc64le_opts=()
+  if [[ ${CARCH} = powerpc64le ]]; then
+    local _boot
+    for _boot in /usr/lib/jvm/java-{27,26}-openjdk; do
+      [[ -x ${_boot}/bin/javac ]] && break
+    done
+    [[ -x ${_boot}/bin/javac ]] || { error "no JDK 27 or 26 to boot from"; return 1; }
+    _ppc64le_opts=(--with-boot-jdk="${_boot}")
+    [[ -n ${MAKEFLAG_J} ]] && _ppc64le_opts+=(--with-jobs="${MAKEFLAG_J}")
+    if [[ :$PATH: == *:/usr/lib/ccache/bin:* ]]; then
+      PATH=$(tr ':' '\n' <<<"$PATH" | grep -vx /usr/lib/ccache/bin | paste -sd:)
+      export PATH
+      command -v ccache >/dev/null && _ppc64le_opts+=(--enable-ccache)
+    fi
+  fi
 
   bash configure \
     --with-version-string="${_majorver}.${_minorver}.${_securityver}" \
@@ -190,11 +182,12 @@ build() {
     --with-lcms=system \
     --with-zlib=system \
     --with-harfbuzz=system \
+    --with-jvm-features="${jvm_features}" \
     --with-native-debug-symbols=internal \
     --enable-unlimited-crypto \
     --disable-warnings-as-errors \
-    --with-vendor-name="Arch POWER" \
-    ${JVM_FEATURES}
+    --with-vendor-name="Arch Linux" \
+    "${_ppc64le_opts[@]}"
 
   make images legacy-jre-image docs
 

@@ -1,27 +1,28 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Sergej Pupykin <pupykin.s+arch@gmail.com>
 # Contributor: Andrej Gelenberg <andrej.gelenberg@udo.edu>
 
-pkgname="openbsd-netcat"
-pkgver=1.234_2
+pkgname=openbsd-netcat
+pkgver=1.239_1
 _ver="${pkgver/_/-}"
 pkgrel=1
 pkgdesc="TCP/IP swiss army knife. OpenBSD variant."
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
 url="https://salsa.debian.org/debian/netcat-openbsd"
+arch=(x86_64 powerpc64le)
 license=(
-  'BSD-2-Clause'
-  'BSD-3-Clause'
+  BSD-2-Clause
+  BSD-3-Clause
 )
 depends=(
-  'glibc'
-  'libbsd'
+  glibc
+  libbsd
 )
 provides=('netcat')
 conflicts=('gnu-netcat')
-source=("https://salsa.debian.org/debian/netcat-openbsd/-/archive/debian/${pkgver/_/-}/netcat-openbsd-debian-${pkgver/_/-}.tar.gz")
-sha256sums=('11a00e7cfb37dfd41ef6228ad4757efb45553f21f0f8709a676eb18e6f01b5ef')
-b2sums=('4bd465e0be97549cbec1f1e8062fced1043c0db765ee4750c57564ef723403f637705918af6d38bed61685afe58bc4143e1b1a226a556ca8625ca26ade79deda')
+source=(
+  "https://salsa.debian.org/debian/netcat-openbsd/-/archive/debian/${pkgver/_/-}/netcat-openbsd-debian-${pkgver/_/-}.tar.gz"
+)
+sha256sums=('2a5c1304047a69a680a45834756136bde6fb1f73f9e8610b18e9c1dbff09259f')
+b2sums=('2518fd05693040b3dda462f61d404e48f0775abdfe62bec30a41166f00c1a6dc2c2deb6f8e690b50616404141937a9dc98b9042535d2a252fc7b1572356d7770')
 _dir=netcat-openbsd-debian-$_ver
 
 prepare() {

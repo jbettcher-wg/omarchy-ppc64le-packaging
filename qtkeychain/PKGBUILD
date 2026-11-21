@@ -1,14 +1,13 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
 # Contributor: Kuba Serafinowski <zizzfizzix(at)gmail(dot)com>
 # Contributor: Teo Mrnjavac <teo@kde.org>
 
 pkgbase=qtkeychain
 pkgname=(qtkeychain-qt6)
-pkgver=0.16.0
+pkgver=0.18.0
 pkgrel=1
 pkgdesc='Provides support for secure credentials storage'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url='https://github.com/frankosterfeld/qtkeychain'
 license=(BSD-3-Clause)
 depends=(glib2
@@ -22,12 +21,11 @@ makedepends=(cmake
              qt6-declarative
              qt6-tools)
 source=(git+https://github.com/frankosterfeld/qtkeychain#tag=$pkgver)
-sha256sums=('27cb78ca44c9395a8b5e1e59dbc68896842d8b39a11d88973833afda1447cf76')
+sha256sums=('8da5173ffa4ee7388682f24c1e7e978083e6e2d4e45c81f65e186d5518585f75')
 
 build() {
   cmake -B build -S $pkgbase \
-    -DCMAKE_INSTALL_PREFIX=/usr \
-    -DBUILD_WITH_QT6=ON
+    -DCMAKE_INSTALL_PREFIX=/usr
   cmake --build build
 }
 

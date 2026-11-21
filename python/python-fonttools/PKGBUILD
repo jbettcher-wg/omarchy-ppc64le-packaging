@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Andrzej Giniewicz <gginiu@gmail.com>
 # Maintainer: Caleb Maclennan <caleb@alerque.com>
 # Contributor: Firmicus <firmicus āt gmx dōt net>
@@ -6,12 +5,12 @@
 
 pkgname=python-fonttools
 _pyname=${pkgname#python-}
-pkgver=4.63.0
+pkgver=4.68.0
 pkgrel=1
 pkgdesc='A library to manipulate font files from Python'
 url="https://github.com/fonttools/$_pyname"
 license=(MIT)
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 depends=(python)
 makedepends=(cython
              python-{build,installer}
@@ -35,7 +34,7 @@ optdepends=('python-brotli: to compress/decompress WOFF 2.0 web fonts'
             'python-zopfli: faster backend fom WOFF 1.0 web fonts compression')
 _archive="$_pyname-$pkgver"
 source=("$url/archive/$pkgver/$_archive.tar.gz")
-sha256sums=('fa9b285d407536e620b02365adb2c911d9d93237ea66404dfbbeb197199b9c8e')
+sha256sums=('1e3ba10c27088506768751740e3ae45769824b4d78eb37760b21c6e89ba57801')
 
 build() {
 	cd "$_archive"
@@ -43,9 +42,6 @@ build() {
 }
 
 check() {
-	case "${CARCH}" in
-		powerpc*) return 0 ;;
-	esac
 	cd "$_archive"
 	# Disable test that requires python-skia-pathops which to date is AUR only (and binary wheel only)
 	PYTHONPATH=Lib pytest --deselect Tests/svgLib/path/path_test

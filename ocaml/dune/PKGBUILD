@@ -1,62 +1,78 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
+# Maintainer: Jürgen Hötzel <juergen@archlinux.org>
+# Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Maintainer: Konstantin Gizdov <arch at kge dot pw>
 # Maintainer: Bruno Pagani <archange@archlinux.org>
 # Contributor: Jakob Gahde <j5lx@fmail.co.uk>
 
 pkgname=dune
-pkgver=3.14.2
+pkgver=3.25.0
 pkgrel=1
 pkgdesc="A composable build system for OCaml (formerly jbuilder)"
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64)
+arch=(x86_64 powerpc64le)
 url="https://github.com/ocaml/dune"
-license=('Apache')
-depends=('glibc')
-makedepends=('ocaml' 'ocaml-compiler-libs' 'ocaml-csexp' 'ocaml-pp' 'ocaml-findlib')
-optdepends=('ocaml: Dune standard library')
-source=("${url}/archive/${pkgver}/${pkgname}-${pkgver}.tar.gz")
-b2sums=('cb8442f499df0314c078266734073599d253d18c7d168f93354b2d46523384ff200adfd53148334fd40828599549e69a0e8ba99ad3b57366310b9e2af112e093')
+license=('MIT')
+depends=('glibc' 'ocaml' 'ocaml-csexp' 'ocaml-pp' 'ocaml-re')
+makedepends=('git' 'ocaml-compiler-libs' 'ocaml-findlib')
+optdepends=()
+provides=('dune-configurator')
+source=("git+https://github.com/ocaml/dune.git#tag=${pkgver}")
+sha256sums=('4af89ce483c6df5d828d09d06dec8cc8f0f9077d1825305dc476f088fcd735c3')
 
+# Packages to install from the dune release
+_dune_release_pkgs=(
+    'dune'
+    'dune-build-info'
+    'dune-configurator'
+    'dune-private-libs'
+    'dune-rpc'
+    'dune-site'
+    'chrome-trace'
+    'dyn'
+    'fs-io'
+    'ordering'
+    'stdune'
+    'xdg'
+    'top-closure'
+    'ocamlc-loc'
+)
 
-_dune_release_pkgs=('dune' 'dune-action-plugin' 'dune-build-info' 'dune-configurator' 'dune-glob' 'dune-private-libs'
-                    'dune-site' 'dune-rpc' 'dyn' 'stdune' 'ordering' 'xdg' 'chrome-trace' 'ocamlc-loc')
+prepare() {
+    cd "${srcdir}/dune"
+    # Git checkouts lack the release archive's package version metadata.
+    sed -i "/^(name dune)$/a (version ${pkgver})" dune-project
+}
 
 build() {
-    cd "${srcdir}/${pkgname}-${pkgver}"
+    cd "${srcdir}/dune"
+    local IFS=,
 
-    # FS#74061
-    ./configure --libdir /usr/lib/ocaml
-
-    make _boot/dune.exe  # this runs `ocaml bootstrap.ml`, but keeps upstream's choice
-
-    # dune build needs a comma separated list of packages
-    local dune_release_pkgs='dummy'
-    for _pkg in "${_dune_release_pkgs[@]}"; do
-      dune_release_pkgs+=",${_pkg}"
-    done
-    dune_release_pkgs="${dune_release_pkgs#dummy,}"
-    echo "Building packages: ${dune_release_pkgs}"
-
-    ./dune.exe build -p "${dune_release_pkgs}" --profile dune-bootstrap
+    ./configure --prefix=/usr --libdir=/usr/lib/ocaml
+    make ./_boot/dune.exe
+    ./_boot/dune.exe build "${_dune_release_pkgs[@]/%/.install}" -p "${_dune_release_pkgs[*]}" --profile dune-bootstrap
 }
 
 # Tests require a bunch of (currently) unpackaged dependencies
-# check() {
-#     cd "${srcdir}/${pkgname}-${pkgver}"
-#     make test
-# }
+#check() {
+#    cd "${srcdir}/dune"
+#    make test
+#}
 
 package() {
-    cd "${srcdir}/${pkgname}-${pkgver}"
+    cd "${srcdir}/dune"
+    local IFS=,
 
-    # we need to install packages one by one
-	for _pkg in "${_dune_release_pkgs[@]}"; do
-      ./dune.exe install "${_pkg}" --destdir="${pkgdir}" --prefix="/usr" --libdir="$(ocamlfind printconf destdir)"
-    done
+    # Install main dune
+    make install DESTDIR="${pkgdir}"
+
+    # Install additional packages
+    ./dune.exe install -p "${_dune_release_pkgs[*]}" --destdir="${pkgdir}" --prefix=/usr --libdir=/usr/lib/ocaml
 
     # Fix doc and man install
     install -d "${pkgdir}"/usr/share
-    mv "${pkgdir}"/usr/{doc,share/}
-    mv "${pkgdir}"/usr/{man,share/}
-    install -dm755 "${pkgdir}/usr/share/licenses/${pkgname}"
-    ln -s /usr/share/doc/pp/LICENSE.md "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+    mv -v  "${pkgdir}"/usr/{doc,share/}
+    mv -v "${pkgdir}"/usr/{man,share/}
+
+    # Install license
+    install -Dm644 "${srcdir}/dune/LICENSE.md" \
+        "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE.md"
 }

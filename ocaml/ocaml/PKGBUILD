@@ -1,37 +1,26 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Jürgen Hötzel <juergen@archlinux.org>
 
 pkgbase='ocaml'
 pkgname=('ocaml' 'ocaml-compiler-libs')
-pkgver=4.14.2
-pkgrel=1.3
+pkgver=5.5.0
+pkgrel=1
 pkgdesc="A functional language with OO extensions"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 license=('LGPL2.1' 'custom: QPL-1.0')
-url="https://caml.inria.fr/"
+url="https://ocaml.org/"
 makedepends=('ncurses>=5.6-7')
 optdepends=('ncurses: advanced ncurses features' 'tk: advanced tk features')
-source=(https://caml.inria.fr/distrib/ocaml-${pkgver%.*}/${pkgname}-${pkgver}.tar.xz
-        ocaml-4.08.0-elfv2-ppc64.patch)
-sha512sums=('acd0c0434d3e98fd97c22b77cabdb02f46e5b68504b751e0fce4886b35b751c1ac89030d380c2b94b096b73ea96b419168c4ecd1b4c8651535cae93de0e81e58'
-            'a6dd3a2cfef21c1df7286ec2f4ad6ca48deac1f450232e7533a46e00867b0b1521d228345b5ee7212dc86c8e39295d152aed27c3e7f374b4c6a5595c425422a6')
+source=(https://github.com/ocaml/ocaml/releases/download/${pkgver}/ocaml-${pkgver}.tar.gz)
+sha256sums=('c018052c8264a3791a8f54f84179e6bcc78ed82eb889bacc2773df445259aed3')
 options=('!makeflags' '!emptydirs' 'staticlibs')
 
-prepare() {
-  cd "${srcdir}/${pkgname}-${pkgver}"
-  patch -Np1 -i ${srcdir}/ocaml-4.08.0-elfv2-ppc64.patch
-}
+
 
 build() {
   cd "${srcdir}/${pkgname}-${pkgver}"
   CFLAGS+=' -ffat-lto-objects'
   CXXFLAGS+=' -ffat-lto-objects'
-
-  case "${CARCH}" in
-    x86_64) _configure_flags=(--enable-frame-pointers)
-  esac
-
-  ./configure --prefix /usr --mandir /usr/share/man --disable-force-safe-string ${_configure_flags[@]}
+  ./configure --prefix /usr --mandir /usr/share/man -enable-frame-pointers
   make --debug=v world.opt
 }
 
@@ -59,11 +48,8 @@ optdepends=()
   cd "${srcdir}/${pkgbase}-${pkgver}"
   make DESTDIR="${pkgdir}" install
   # Remove non-compiler-libs
-  rm -rf   "${pkgdir}/usr/bin"  "${pkgdir}/usr/lib/ocaml/caml" \
-     "${pkgdir}/usr/lib/ocaml/ocamldoc" "${pkgdir}/usr/lib/ocaml/stublibs" \
-     "${pkgdir}/usr/lib/ocaml/threads" "${pkgdir}/usr/share"
-  find "${pkgdir}/usr/lib/ocaml/" -maxdepth 1 -type f -delete
-
+  find "${pkgdir}/usr/lib/ocaml/" -mindepth 1 -maxdepth 1 -not -name "compiler-libs" -execdir rm -rf "{}" "+"
+  rm -rf   "${pkgdir}/usr/bin" "${pkgdir}/usr/share"
   install -m755 -d "${pkgdir}/usr/share/licenses/${pkgname}"
   install -m644 LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/"
 }

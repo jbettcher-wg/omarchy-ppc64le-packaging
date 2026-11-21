@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: George Rawlinson <grawlinson@archlinux.org>
 # Contributor: Felix Yan <felixonmars@archlinux.org>
 # Contributor: Daniel Wallace <danielwallace at gtmanfred.com>
@@ -27,6 +26,19 @@ makedepends=(
   python-hatch-vcs
   python-hatch-fancy-pypi-readme
 )
+checkdepends=(
+  python-pip
+  python-twisted
+  python-isoduration
+  python-fqdn
+  python-idna
+  python-jsonpointer
+  python-jsonpath-ng
+  python-rfc3339-validator
+  python-rfc3987
+  python-uri-template
+  python-webcolors
+)
 optdepends=(
   'python-isoduration: for duration format'
   'python-fqdn: for hostname format'
@@ -45,6 +57,17 @@ build() {
   cd "$pkgname"
 
   python -m build --wheel --no-isolation
+}
+
+check() {
+  cd "$pkgname"
+
+  # install to temporary directory
+  python -m installer --destdir="$PWD/tmp_install" dist/*.whl
+  local site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
+
+  PYTHONPATH="$PWD/tmp_install$site_packages" \
+    JSON_SCHEMA_TEST_SUITE=json trial jsonschema
 }
 
 package() {

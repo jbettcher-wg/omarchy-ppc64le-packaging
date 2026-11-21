@@ -1,15 +1,18 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Maxime Gauduin <alucryd@archlinux.org>
 # Contributor: Felix Yan <felixonmars@archlinux.org>
 
 pkgname=python-pyjwt
-pkgver=2.12.1
+pkgver=2.15.1
 pkgrel=1
 pkgdesc='JSON Web Token implementation in Python'
 arch=(any)
 url=https://github.com/jpadilla/pyjwt
 license=(MIT)
-depends=(python)
+depends=(
+  python
+  python-cryptography
+  python-typing_extensions
+)
 makedepends=(
   git
   python-build
@@ -21,14 +24,8 @@ checkdepends=(
   python-cryptography
   python-pytest
 )
-_tag=a4e1a3d1218b01c5806420b8f16d9308ac4adc30
-source=(git+https://github.com/jpadilla/pyjwt.git#tag=${_tag})
-b2sums=('9bd30a52709b2647ea1b7d5349fa2df596176668b0b87916b946408e2b01ded79c18f690e1463711d0033bdf10bc7c1450c8cd42ad0bddd8862a541db56e62bd')
-
-pkgver() {
-  cd pyjwt
-  git describe --tags
-}
+source=(git+https://github.com/jpadilla/pyjwt.git#tag=${pkgver})
+b2sums=('2f464a32347c2102ba7b99692957ddc9e6aeb0467d560b42c9a28483d04e5088bba8defbdb66743aab71d6ffcc5afa7009e377b04f1516bd0d2a2e25e794d67b')
 
 build() {
   cd pyjwt

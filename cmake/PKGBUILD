@@ -1,15 +1,14 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Contributor: Andrea Scarpino <andrea@archlinux.org>
 # Contributor: Pierre Schmitz <pierre@archlinux.de>
 
 pkgname=cmake
-pkgver=4.4.0
+pkgver=4.5.1
 pkgrel=1
 pkgdesc='A cross-platform open-source make system'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url="https://www.cmake.org/"
-license=('BSD-3-Clause')
+license=('BSD-3-Clause' 'MIT')
 depends=(cppdap
          curl
          expat
@@ -34,14 +33,8 @@ optdepends=(
   'qt6-base: cmake-gui'
 )
 source=(git+https://gitlab.kitware.com/cmake/cmake.git#tag=v$pkgver?signed)
-sha512sums=('00afae8df8edfa1173c779a744d295d2eafdba37ed48a1e3862d2ff615346b62396a961e3d14961902119f02690ea17663c44100a337c2432586c814ca7809de')
+sha512sums=('b695f06ede0ebe36f98bc59bdc24d019ac20831488763eaa6a018fa11ef99856cf39fa76cbf72550cff59ff959e12dc9b5fd8d63ed3406d9fc1ab62c0ff9c5ec')
 validpgpkeys=(CBA23971357C2E6590D9EFD3EC8FEF3A7BFB4EDA) # Brad King <brad.king@kitware.com>
-
-prepare() {
-  cd $pkgname
-
-  rm -fr .git # Avoid dirty version number
-}
 
 build() {
   cd ${pkgname}
@@ -64,4 +57,5 @@ package() {
   rm -r "$pkgdir"/usr/share/doc/cmake/html/_sources
   emacs -batch -f batch-byte-compile "${pkgdir}"/usr/share/emacs/site-lisp/cmake-mode.el
   install -Dm644 LICENSE.rst -t "${pkgdir}"/usr/share/licenses/$pkgname
+  install -Dm644 Utilities/cmrapidhash/LICENSE "${pkgdir}"/usr/share/licenses/$pkgname/LICENSE.rapidhash
 }

@@ -1,11 +1,10 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Sven-Hendrik Haase <svenstaro@archlinux.org>
 
 pkgname=alembic
 pkgver=1.8.12
 pkgrel=1
 pkgdesc="An open framework for storing and sharing scene data"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url="http://www.alembic.io/"
 license=('BSD-3-Clause')
 depends=('glibc' 'libgcc' 'libstdc++' 'imath' 'hdf5')
@@ -15,10 +14,6 @@ sha512sums=('88e3f2adec67fa844655b612345df6be7e9734710525d82bbe927d8e159906a086b
 
 build() {
   cd "${pkgname}-${pkgver}"
-
-  case "${CARCH}" in
-    powerpc) export CXXFLAGS=' -latomic' ;;
-  esac
 
   cmake \
     -Bbuild \

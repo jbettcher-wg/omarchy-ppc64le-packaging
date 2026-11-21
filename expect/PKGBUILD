@@ -1,12 +1,11 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer:  Bartłomiej Piotrowski <bpiotrowski@archlinux.org>
 # Contributor: Allan McRae <allan@archlinux.org>
 
 pkgname=expect
 pkgver=5.45.4
-pkgrel=5.1
+pkgrel=5.2
 pkgdesc='A tool for automating interactive applications'
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64)
+arch=(x86_64 powerpc64le)
 url='https://www.nist.gov/el/msid/expect.cfm'
 license=(custom)
 depends=(tcl)
@@ -33,7 +32,7 @@ prepare() {
 
 build() {
   cd expect${pkgver}
-  ./configure --prefix=/usr --mandir=/usr/share/man --build=${CHOST}
+  ./configure --prefix=/usr --mandir=/usr/share/man
   make
 }
 

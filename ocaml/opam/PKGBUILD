@@ -1,31 +1,28 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Alexander F. Rødseth <xyproto@archlinux.org>
 # Contributor: Vincent B. <vb@luminar.eu.org>
 
 pkgname=opam
-pkgver=2.1.5
-pkgrel=3.1
+pkgver=2.6.1
+pkgrel=1
 pkgdesc='OCaml package manager'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url='https://opam.ocaml.org/'
-license=(GPL)
-depends=(bubblewrap ocaml-compiler-libs unzip)
+license=(LGPL-2.1-only)
+depends=(bubblewrap libgcc libstdc++ glibc ocaml-compiler-libs unzip)
 makedepends=(git)
 optdepends=('darcs: For downloading packages with darcs'
             'git: For downloading packages with git'
             'mercurial: For downloading packages with mercurial'
             'rsync: For downloading packages with rsync')
-source=("https://github.com/ocaml/opam/releases/download/$pkgver/opam-full-$pkgver.tar.gz")
-b2sums=('5e6b1140e279931dfb61f68d0c4888cb14d05ff610e2b151115efe6b6420d74e7079894b6f4360f377b155008530ba4ace9708bc9d1e1d8c13950c0a5be4de11')
+source=("https://github.com/ocaml/opam/releases/download/${pkgver%_*}/opam-full-${pkgver/_/-}.tar.gz")
+b2sums=('27a33f25322fcf326b36921840744dbf4d63b3b4b4943d6198e43afa34a7b7f28e78207de40d6c4bd38fcd7135c453430b3f96c6afdac958e694a3d4dd627231')
 
 build() {
-  cd opam-full-$pkgver
-  ./configure --prefix=/usr
-  make lib-ext all -j1 \
-    OCAMLC='ocamlc -unsafe-string' \
-    OCAMLOPT='ocamlopt -unsafe-string'
+  cd opam-full-${pkgver%_*}
+  ./configure --prefix=/usr --with-mccs --with-vendored-deps
+  make all -j1
 }
 
 package() {
-  make -C opam-full-$pkgver DESTDIR="$pkgdir" install
+  make -C opam-full-${pkgver%_*} DESTDIR="$pkgdir" install
 }

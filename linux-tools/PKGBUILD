@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Sébastien Luttringer
 # Maintainer: Christian Heusel <gromit@archlinux.org>
 
@@ -7,19 +6,21 @@ pkgname=(
   'bootconfig'
   'bpf'
   'cpupower'
+  'hyperv'
+  'intel-speed-select'
+  'kcpuid'
   'linux-tools-meta'
   'perf'
   'tmon'
+  'turbostat'
   'usbip'
+  'x86_energy_perf_policy'
 )
-case "${CARCH}" in
-  x86_64) pkgname+=('hyperv' 'intel-speed-test' 'kcpuid' 'turbostat' 'x86_energy_perf_policy') ;;
-esac
-pkgver=6.19.12
+pkgver=7.3.5
 pkgrel=1
 _srcname=linux-${pkgver}
 license=('GPL-2.0-only')
-arch=(powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://www.kernel.org'
 options=('!strip' '!lto')
 makedepends=('git')
@@ -38,11 +39,11 @@ makedepends+=('ncurses')
 # bpf deps
 makedepends+=('readline' 'zlib' 'libelf' 'libcap' 'python-docutils')
 # turbostat deps
-makedepends+=('libcap')
+makedepends_x86_64=('libcap')
 # bpftool
 makedepends+=('llvm' 'clang')
 # intel-speed-select
-makedepends+=('libnl')
+makedepends_x86_64+=('libnl')
 groups=("$pkgbase")
 source=(https://cdn.kernel.org/pub/linux/kernel/v${pkgver%%.*}.x/${_srcname}.tar.{xz,sign}
         'usbipd.service'
@@ -53,7 +54,7 @@ validpgpkeys=(
   'ABAF11C65A2970B130ABE3C479BE3E4300411886'  # Linus Torvalds
   '647F28654894E3BD457199BE38DBBDC86092693E'  # Greg Kroah-Hartman
 )
-sha256sums=('ce5c4f1205f9729286b569b037649591555f31ca1e03cc504bd3b70b8e58a8d5'
+sha256sums=('8f293f83d54f0b7b9be56863ebc5e4ea79d73e530b4ae55c572be97ef39f0990'
             'SKIP'
             '2e187734d8aec58a3046d79883510d779aa93fb3ab20bd3132c1a607ebe5498f'
             'b1315cb77a35454e1af9172f821a52e2a0cb18561be05a340d21cf337b01ae61'
@@ -82,11 +83,6 @@ EOF
 build() {
   export CFLAGS="${CFLAGS} -Wno-error=discarded-qualifiers"
 
-  case "${CARCH}" in
-    powerpc*) SRCARCH=powerpc ;;
-    riscv64)  SRCARCH=riscv ;;
-  esac
-
   echo ':: perf'
   pushd "$_srcname"/tools/perf
   make -f Makefile.perf \
@@ -99,7 +95,6 @@ build() {
     PYTHON=python \
     NO_LIBLLVM=1 \
     PYTHON_CONFIG=python-config \
-    SRCARCH=${SRCARCH} \
     LIBPFM4=1 \
     DESTDIR="$pkgdir"
   popd
@@ -109,14 +104,12 @@ build() {
   make VERSION=$pkgver-$pkgrel
   popd
 
-  case "${CARCH}" in
-    x86_64)
-      echo ':: x86_energy_perf_policy'
-      pushd linux/tools/power/x86/x86_energy_perf_policy
-      make
-      popd
-    ;;
-  esac
+  if [[ ${CARCH} == x86_64* ]]; then
+    echo ':: x86_energy_perf_policy'
+    pushd "$_srcname"/tools/power/x86/x86_energy_perf_policy
+    make
+    popd
+  fi
 
   echo ':: usbip'
   pushd "$_srcname"/tools/usb/usbip
@@ -132,30 +125,29 @@ build() {
   make
   popd
 
-  case "${CARCH}" in
-    x86_64)
-      echo ':: turbostat'
-      pushd "$_srcname"/tools/power/x86/turbostat
-      make
-      popd
+  if [[ ${CARCH} == x86_64* ]]; then
+    echo ':: turbostat'
+    pushd "$_srcname"/tools/power/x86/turbostat
+    make
+    popd
+  fi
 
-      echo ':: hv'
-      pushd "$_srcname"/tools/hv
-      CFLAGS+=' -DKVP_SCRIPTS_PATH=\"/usr/lib/hypervkvpd/\"' make
-      popd
-    ;;
-  esac
+  echo ':: hv'
+  pushd "$_srcname"/tools/hv
+  CFLAGS+=' -DKVP_SCRIPTS_PATH=\"/usr/lib/hypervkvpd/\"' make
+  popd
 
   echo ':: bpf'
-  # work around uapi header issues with the __vector128 type
+  # ppc64le (from Arch POWER): tools/include's uapi types.h lacks the
+  # __vector128 type that powerpc's asm/ptrace.h uses.
   case "${CARCH}" in
-    powerpc*) cp /usr/include/linux/types.h "$_srcname"/tools/include/uapi/linux/types.h ;;
+    powerpc64le) cp /usr/include/linux/types.h "$_srcname"/tools/include/uapi/linux/types.h ;;
   esac
-  
   pushd "$_srcname"/tools/bpf
   # doesn't compile when we don't first compile bpftool in its own directory and
   # man pages require to be also launch from the subdirectory
-  make -C bpftool all doc
+  # -j1 added to check for potential repro issues
+  make -j1 -C bpftool all doc
   # runqslower, require kernel binary path to build, skip it
   make -W runqslower
   popd
@@ -165,19 +157,19 @@ build() {
   make
   popd
 
-  case "${CARCH}" in
-    x86_64)
-      echo ':: intel-speed-select'
-      pushd "$_srcname"/tools/power/x86/intel-speed-select
-      make
-      popd
+  if [[ ${CARCH} == x86_64* ]]; then
+    echo ':: intel-speed-select'
+    pushd "$_srcname"/tools/power/x86/intel-speed-select
+    make
+    popd
+  fi
 
-      echo ':: kcpuid'
-      pushd "$_srcname"/tools/arch/x86/kcpuid
-      make
-      popd
-    ;;
-  esac
+  if [[ ${CARCH} == x86_64* ]]; then
+    echo ':: kcpuid'
+    pushd "$_srcname"/tools/arch/x86/kcpuid
+    make
+    popd
+  fi
 }
 
 package_linux-tools-meta() {
@@ -187,12 +179,12 @@ package_linux-tools-meta() {
     'bootconfig'
     'bpf'
     'cpupower'
+    'hyperv'
     'perf'
     'tmon'
     'usbip'
   )
   depends_x86_64=(
-    'hyperv'
     'intel-speed-select'
     'kcpuid'
     'turbostat'
@@ -207,7 +199,7 @@ package_perf() {
   pkgdesc='Linux kernel performance auditing tool'
   depends=('glibc' 'perl' 'python' 'slang' 'elfutils' 'libunwind' 'binutils'
            'numactl' 'audit' 'coreutils' 'glib2' 'xz' 'zlib' 'libelf' 'bash'
-           'zstd' 'libcap' 'libtraceevent' 'openssl' 'llvm-libs' 'libpfm')
+           'zstd' 'libcap' 'libtraceevent' 'openssl' 'libsframe.so' 'llvm-libs' 'libpfm')
 
   cd "$_srcname"/tools/perf
   make -f Makefile.perf \
@@ -240,7 +232,6 @@ package_cpupower() {
   depends=('glibc' 'bash' 'pciutils')
   conflicts=('cpufrequtils')
   replaces=('cpufrequtils')
-  install=cpupower.install
 
   pushd "$_srcname"/tools/power/cpupower
   make \
@@ -258,6 +249,7 @@ package_cpupower() {
 package_x86_energy_perf_policy() {
   pkgdesc='Read or write MSR_IA32_ENERGY_PERF_BIAS'
   depends=('glibc')
+  arch=(x86_64)
 
   cd "$_srcname"/tools/power/x86/x86_energy_perf_policy
   install -Dm 755 x86_energy_perf_policy "$pkgdir/usr/bin/x86_energy_perf_policy"
@@ -289,6 +281,7 @@ package_tmon() {
 package_turbostat() {
   pkgdesc='Report processor frequency and idle statistics'
   depends=('glibc' 'libcap')
+  arch=(x86_64)
 
   cd "$_srcname"/tools/power/x86/turbostat
   make install DESTDIR="$pkgdir"
@@ -307,7 +300,7 @@ package_hyperv() {
 
 package_bpf() {
   pkgdesc='BPF tools'
-  depends=('glibc' 'readline' 'zlib' 'libelf' 'libcap' 'zstd' 'llvm-libs' 'binutils')
+  depends=('glibc' 'readline' 'zlib' 'libelf' 'libcap' 'zstd' 'llvm-libs' 'binutils' 'libsframe.so')
 
   cd "$_srcname"/tools/bpf
   # skip runsqlower until disabled in build
@@ -331,6 +324,7 @@ package_bootconfig() {
 package_intel-speed-select() {
   pkgdesc='Intel Speed Select'
   depends=('libnl')
+  arch=(x86_64)
 
   cd "$_srcname"/tools/power/x86/intel-speed-select
   make install DESTDIR="$pkgdir"
@@ -339,6 +333,7 @@ package_intel-speed-select() {
 package_kcpuid() {
   pkgdesc='Kernel tool for various cpu debug outputs'
   depends=('glibc')
+  arch=(x86_64)
 
   make BINDIR=/usr/bin HWDATADIR="/usr/share/misc" DESTDIR="$pkgdir" -C "$_srcname"/tools/arch/x86/kcpuid install
 }

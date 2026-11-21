@@ -1,53 +1,35 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
-# Maintainer: Adrià Arrufat <swiftscythe AT gmail DOT com>
-# Contributor: Chocobo1 <chocobo1 AT archlinux DOT net>
+# Maintainer: George Hu <integral@archlinux.org>
+# Contributor: Antonio Rojas <arojas@archlinux.org>
 
 pkgname=simdutf
-pkgver=6.5.0
+pkgver=9.2.2
 pkgrel=1
-pkgdesc="Unicode validation and transcoding at billions of characters per second"
-arch=(i686 x86_64 powerpc64le powerpc64 powerpc espresso)
-url="https://simdutf.github.io/simdutf/"
-license=('Apache-2.0' 'MIT')
-depends=('gcc-libs')
-makedepends=('git' 'cmake' 'ninja')
-provides=("simdutf=$pkgver")
-conflicts=('simdutf')
-source=("https://github.com/simdutf/simdutf/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('26348c9b60bcf64b98dc598e0b8ccb3f0928cb991110ae82730e563ae85f2c05')
+pkgdesc="Unicode routines (UTF8, UTF16, UTF32) and Base64"
+arch=('x86_64' powerpc64le)
+url="https://${pkgname}.github.io/${pkgname}/"
+license=('Apache-2.0 OR MIT')
+depends=('glibc' 'libgcc' 'libstdc++')
+makedepends=('cmake' 'git')
+provides=('libsimdutf.so')
+source=("git+https://github.com/${pkgname}/${pkgname}.git#tag=v${pkgver}")
+sha256sums=('042df50de88d7a50ca27fcd4f7029fe3382f1dac58de08922a286bce4aeb3c89')
 
 build() {
-  cd "${pkgname}-${pkgver}"
+	cmake -B build \
+		-S "${pkgname}" \
+		-D CMAKE_BUILD_TYPE=None \
+		-D CMAKE_INSTALL_PREFIX=/usr \
+		-D BUILD_SHARED_LIBS=ON \
+		-D SIMDUTF_CXX_STANDARD=20
 
-  case "${CARCH}" in
-    powerpc64)
-      export CFLAGS='-O2 -pipe'
-      export CXXFLAGS='-O2 -pipe'
-    ;;
-  esac
-
-  CFLAGS="$CFLAGS -ffat-lto-objects" \
-  CXXFLAGS="$CXXFLAGS -ffat-lto-objects" \
-  cmake -G Ninja\
-    -B "_build" \
-    -DCMAKE_BUILD_TYPE=Release \
-    -DBUILD_SHARED_LIBS=ON \
-    -DCMAKE_INSTALL_PREFIX="/usr" \
-    -DCMAKE_INSTALL_LIBDIR="lib" \
-    -DSIMDUTF_TESTS=OFF \
-    ./
-  cmake --build "_build"
+	cmake --build build
 }
 
 check() {
-  cd "${pkgname}-${pkgver}"
-
-  cmake --build "_build" --target test
+	ctest --test-dir build --output-on-failure
 }
 
 package() {
-  cd "${pkgname}-${pkgver}"
-
-  DESTDIR="$pkgdir" cmake --install "_build"
-  install -Dm644 "LICENSE-MIT" -t "$pkgdir/usr/share/licenses/simdutf"
+	DESTDIR="${pkgdir}" cmake --install build
+	install -Dm644 "${pkgname}/LICENSE-MIT" -t "${pkgdir}/usr/share/licenses/${pkgname}/"
 }

@@ -1,12 +1,11 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Jakub Klinkovský <lahwaacz at archlinux dot org>
 # Contributor: Felix Yan <felixonmars@archlinux.org>
 
 pkgname=rdma-core
-pkgver=64.0
+pkgver=66.0
 pkgrel=1
 pkgdesc="RDMA core userspace libraries and daemons"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url="https://github.com/linux-rdma/rdma-core"
 license=(
   'GPL-2.0-or-later OR LicenseRef-OpenIB.org-BSD-MIT'
@@ -36,9 +35,11 @@ makedepends=(
   systemd
   valgrind
 )
-makedepends_x86_64=(
-  pandoc
-)
+# ppc64le: no pandoc (no GHC). The release tarball carries upstream's
+# pandoc-prebuilt man pages, which CMake uses when pandoc is absent; the tag
+# archive Arch fetches does not, and fails with "Failed to load prebuilt
+# pandoc output".
+makedepends_x86_64=(pandoc)
 optdepends=(
   'python: for the Python API (pyverbs)'
 )
@@ -65,8 +66,8 @@ provides=("${_provides[@]}")
 conflicts=("${_provides[@]}")
 replaces=("${_provides[@]}")
 backup=(etc/rdma/{rdma.conf,mlx4.conf})
-source=("https://github.com/linux-rdma/rdma-core/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha512sums=('8956612b51940ff20c6586cfb0f19134704b9a4e3349623942f273cad78328dec4873ed47c5628e5a5a8bcdbc3d8aafcd64ba018716a90bc4871e84c0c08f09c')
+source=("$pkgname-$pkgver-release.tar.gz::https://github.com/linux-rdma/rdma-core/releases/download/v$pkgver/$pkgname-$pkgver.tar.gz")
+sha512sums=('bc7a4940218b9665cc1299e5d9dd8ef9f0e9f078ebe77bbce607a7439054400863e7d7d2ac005404e6bba96f13da5920bac09ec555958b15a2bb6203bfb89f4f')
 
 prepare() {
     cd $pkgname-$pkgver
@@ -91,17 +92,9 @@ build() {
         -DCMAKE_INSTALL_SBINDIR=/usr/bin
         -DCMAKE_INSTALL_LIBEXECDIR=/usr/lib/rdma
         -DCMAKE_INSTALL_SYSCONFDIR=/etc
-        -DCMAKE_INSTALL_PERLDIR=/usr/share/perl5/vendor_perl
         -DCMAKE_INSTALL_MODPROBEDIR=/usr/lib/modprobe.d
+        -DCMAKE_INSTALL_PERLDIR=/usr/share/perl5/vendor_perl
     )
-
-    case "${CARCH}" in
-      powerpc*)
-        cmake_options+=(-DNO_MAN_PAGES=1)
-        export CFLAGS+=' -latomic'
-      ;;
-    esac
-
     cmake "${cmake_options[@]}"
     cmake --build build
 }

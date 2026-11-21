@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Caleb Maclennan <caleb@alerque.com>
 # Maintainer: George Rawlinson <grawlinson@archlinux.org>
 # Contributor: Kyle Keen <keenerd@gmail.com>
@@ -8,7 +7,7 @@
 # Contributor: Chaiwat Suttipongsakul <cwt at bashell dot com>
 
 pkgname=python-markdown
-pkgver=3.10.2
+pkgver=3.11.3
 pkgrel=1
 pkgdesc="Python implementation of John Gruber's Markdown"
 arch=(any)
@@ -28,8 +27,8 @@ optdepends=(
 )
 checkdepends=(python-yaml python-pygments)
 source=("$pkgname::git+https://github.com/Python-Markdown/markdown#tag=$pkgver")
-sha512sums=('63b6d165015c94bd837cd8cbf6f7df3bf2b142eb569efcc7a6d12783417fc650f1b25b751d56e0601220fc7d3c78ee245fd26712e2367db642100e2a57a53e26')
-b2sums=('ae3c36d39eae9885782375265e581b19de2335e0c42f51ec60db17d3b6a9df837e7e38289ca9197efc7c8160959837b8c4d2654ce5002820cea340acf9af481f')
+sha512sums=('319955b1cc3bbe78f5ac9e740394620819c3b2053f62f43a2a26ddaa1d9cd4c35237104b08fa002ac4e7044da9241fccc9ce3b910ad8c87bda029c26be7e8427')
+b2sums=('c17a45f3d9b1bd26d2fc851107619e87c1caac5719c84f6093c90364d48815dadc5f8d7283dfe2e800b8f1e4507bd8d5192475dd9cb9e29979597f745e74c85e')
 
 build() {
   cd "$pkgname"
@@ -38,10 +37,6 @@ build() {
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc*) return 0 ;;
-  esac
-
   cd "$pkgname"
 
   python -m unittest discover tests

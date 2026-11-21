@@ -1,12 +1,18 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Maintainer: Frederik Schwan <freswa at archlinux dot org>
 # Contributor: Guillaume ALAUX <guillaume@archlinux.org>
 
 # TODO add test, see about packaging jtreg and using it here
 
-# zero builds take a while
-apb_output_timeout=7200
+# ppc64le: Omarchy -- Arch's recipe with the ppc64le changes our java25-openjdk
+# carries; Arch POWER's ppc64-elfv2 patch is big-endian only and is not taken.
+#   - Boot JDK: 17 (or 16), named outright: bq's sysroot never runs the
+#     archlinux-java hook, and newer JDKs are visible under /usr/lib/jvm too.
+#   - pandoc does not exist on POWER; without it the man pages are not
+#     generated, and package() already installs only those that exist.
+#   - OpenJDK's make runs its own job count; it follows makepkg's -j here so
+#     bq's budget holds. bq's ccache symlinks come off PATH for configure,
+#     which rejects them, and --enable-ccache replaces them.
 
 pkgbase=java17-openjdk
 pkgname=(
@@ -18,12 +24,12 @@ pkgname=(
 )
 _majorver=17
 _minorver=0
-_securityver=19
-_updatever=10
+_securityver=21.1
+_updatever=2
 pkgver=${_majorver}.${_minorver}.${_securityver}.u${_updatever}
 pkgrel=1
  _git_tag=jdk-${_majorver}.${_minorver}.${_securityver}+${_updatever}
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://openjdk.java.net/'
 license=('LicenseRef-Java')
 makedepends=(
@@ -56,6 +62,7 @@ makedepends=(
 optdepends=(
   'gvfs: open links e.g. hyperlinks'
 )
+makedepends_x86_64=(pandoc)
 # https://bugs.openjdk.org/browse/JDK-8340215
 options=(
   !lto
@@ -65,27 +72,22 @@ source=(
   freedesktop-java.desktop
   freedesktop-jconsole.desktop
   freedesktop-jshell.desktop
-  ppc64-elfv2.patch
 )
-sha256sums=('87dfd1c72a3c9edec212176fd051dec2249bc42202b539b1cb308f0cc7565b74'
+sha256sums=('1358a7fbe258370744a11a4be8017bd9d30a00a5fc5b784f9221815bb7444a4d'
             '85c4742764590783160af74587a47269e6797fbdf17ec485c7644bd239adf61d'
             'abac1ab09a33a3654378bc69be5a7cf075263ab3ae9efec1eb25cf388e711bb7'
-            'e7cce0ecf868f656d8dc2eb25ab82ab665526a0a28aba20f02632dd29962dac3'
-            'ec2f8d27c9c519c3d895da0f60e84e6c1679dc18b9e4ac824b7e7c0cd886b719')
+            'e7cce0ecf868f656d8dc2eb25ab82ab665526a0a28aba20f02632dd29962dac3')
 
 case "${CARCH}" in
   x86_64) _JARCH='x86_64';;
-  i686)   _JARCH='x86';;
   riscv64)_JARCH='riscv64';;
   aarch64)_JARCH='aarch64';;
-  powerpc64le) _JARCH=ppc64le; _DOC_ARCH=ppc64le; _JVM_TYPE=server ;;
-  powerpc64) _JARCH=ppc64; _DOC_ARCH=ppc; _JVM_TYPE=server ;;
-  powerpc) _JARCH=ppc; _DOC_ARCH=ppc; _JVM_TYPE=zero ;;
+  powerpc64le) _JARCH='ppc64le';;
 esac
 
 _jvmdir=/usr/lib/jvm/java-${_majorver}-openjdk
 _jdkdir=jdk${_majorver}u-${_git_tag//+/-}
-_imgdir=${_jdkdir}/build/linux-${_JARCH}-${_JVM_TYPE}-release/images
+_imgdir=${_jdkdir}/build/linux-${_JARCH}-server-release/images
 
 _nonheadless=(
   lib/libawt_xawt.so
@@ -108,14 +110,8 @@ _commondeps=(
   libjpeg-turbo
   liblcms2.so
   libnet
-  libstdc++
   nss
 )
-
-prepare() {
-  cd ${_jdkdir}
-  patch -Np0 -i ${srcdir}/ppc64-elfv2.patch
-}
 
 build() {
   cd ${_jdkdir}
@@ -128,19 +124,14 @@ build() {
   local _CFLAGS="${CFLAGS//-O2/-O3} ${CPPFLAGS} -fcommon"
   local _CXXFLAGS="${CXXFLAGS//-O2/-O3} ${CPPFLAGS} -fcommon"
   local _LDFLAGS=${LDFLAGS}
-  if [[ ${CARCH} = i686 ]]; then
-    echo "Removing '-fno-plt' from CFLAGS and CXXFLAGS to prevent build fail with this architecture"
-    _CFLAGS=${CFLAGS/-fno-plt/}
-    _CXXFLAGS=${CXXFLAGS/-fno-plt/}
-  fi
 
   # TODO: Should be rechecked for the next releases
   # compiling with -fexceptions leads to:
   # /usr/bin/ld: /build/java-openjdk/src/jdk17u-jdk-17.0.3-2/build/linux-x86_64-server-release/hotspot/variant-server/libjvm/objs/zPhysicalMemory.o: in function `ZList<ZMemory>::~ZList()':
   # /build/java-openjdk/src/jdk17u-jdk-17.0.3-2/src/hotspot/share/gc/z/zList.hpp:54: undefined reference to `ZListNode<ZMemory>::~ZListNode()'
   # collect2: error: ld returned 1 exit status
-  _CFLAGS=${CFLAGS/-fexceptions/}
-  _CXXFLAGS=${CXXFLAGS/-fexceptions/}
+  _CFLAGS=${_CFLAGS/-fexceptions/}
+  _CXXFLAGS=${_CXXFLAGS/-fexceptions/}
 
   # CFLAGS, CXXFLAGS and LDFLAGS are ignored as shown by a warning
   # in the output of ./configure unless used like such:
@@ -152,27 +143,26 @@ build() {
   unset CXXFLAGS
   unset LDFLAGS
 
-  case "${CARCH}" in
-    x86_64)
-      JVM_FEATURES="--with-jvm-features=zgc,shenandoahgc"
-      ;;
-    powerpc)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-variants=zero"
-      ;;
-    powerpc64)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-variants=server"
-      _CLFAGS+=' -DABI_ELFv2'
-      ;;
-    powerpc64le)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-features=zgc,shenandoahgc --with-jvm-variants=server"
-      ;;
-    *)
-      JVM_FEATURES=""
-  esac
+  if check_option "lto" "y"; then
+    jvm_features="zgc,shenandoahgc,link-time-opt"
+  else
+    jvm_features="zgc,shenandoahgc"
+  fi
 
-  if check_buildoption "ccache" "y"; then
-    export PATH=${PATH/\/usr\/lib\/ccache\/bin:/}
-    export CCACHE_ENABLE="--enable-ccache"
+  local _ppc64le_opts=()
+  if [[ ${CARCH} = powerpc64le ]]; then
+    local _boot
+    for _boot in /usr/lib/jvm/java-{17,16}-openjdk; do
+      [[ -x ${_boot}/bin/javac ]] && break
+    done
+    [[ -x ${_boot}/bin/javac ]] || { error "no JDK 17 or 16 to boot from"; return 1; }
+    _ppc64le_opts=(--with-boot-jdk="${_boot}")
+    [[ -n ${MAKEFLAG_J} ]] && _ppc64le_opts+=(--with-jobs="${MAKEFLAG_J}")
+    if [[ :$PATH: == *:/usr/lib/ccache/bin:* ]]; then
+      PATH=$(tr ':' '\n' <<<"$PATH" | grep -vx /usr/lib/ccache/bin | paste -sd:)
+      export PATH
+      command -v ccache >/dev/null && _ppc64le_opts+=(--enable-ccache)
+    fi
   fi
 
   bash configure \
@@ -189,11 +179,12 @@ build() {
     --with-lcms=system \
     --with-zlib=system \
     --with-harfbuzz=system \
+    --with-jvm-features="${jvm_features}" \
     --with-native-debug-symbols=internal \
     --enable-unlimited-crypto \
     --disable-warnings-as-errors \
-    --with-vendor-name="Arch POWER" \
-    ${JVM_FEATURES} ${CCACHE_ENABLE}
+    --with-vendor-name="Arch Linux" \
+    "${_ppc64le_opts[@]}"
 
   make images legacy-jre-image docs
 
@@ -493,4 +484,3 @@ package_openjdk17-doc() {
 }
 
 # vim: ts=2 sw=2 et:
-
