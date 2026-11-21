@@ -1,18 +1,17 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Konstantin Gizdov <arch at kge dot pw>
 _pkgname='pp'
 pkgname="ocaml-${_pkgname}"
-pkgver=1.1.2
-pkgrel=6.1
+pkgver=2.0.0
+pkgrel=6
 pkgdesc="OCaml Pretty printing: a lean alternative to the Format module of the OCaml standard library."
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url="https://github.com/ocaml-dune/pp"
 license=('MIT')
-makedepends=('dune')
-depends=('glibc' 'ocaml')
-options=('!strip')
+makedepends=('dune' 'ocaml')
+depends=('glibc')
+options=('!strip' '!debug')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/${pkgver}/${pkgname}-${pkgver}.tar.gz")
-sha512sums=('8c4dbce6930c62f5cee26ebef907b7b862b03fb57a07a3c6bebc31ee40ef16a6fe2b9450a7fe7016dd48bcf9807009c411f5ea8e587550644495bd7970c63085')
+sha512sums=('0a407e2674e71050ba17b768e473e9e856c7a050c7e9d712e7649424b9207d272a0091f97452ae8939693c74d5007e2616398a2dc7e9de6c5880588510887d29')
 
 build() {
     cd "${srcdir}/${_pkgname}-${pkgver}"

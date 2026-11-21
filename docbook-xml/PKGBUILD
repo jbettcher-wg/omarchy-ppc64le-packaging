@@ -12,12 +12,14 @@ arch=(any)
 license=(MIT)
 depends=(libxml2)
 install=docbook-xml.install
-source=(https://docbook.org/xml/4.1.2/docbkx412.zip
+# docbook.org now 404s for every version; OASIS serves the same files (the
+# checksums below are unchanged and verify them).
+source=(https://www.oasis-open.org/docbook/xml/4.1.2/docbkx412.zip
         license-from-upstream)
 noextract=(docbkx412.zip)
 
 for _ver in ${_vers[@]}; do
-  source+=("https://docbook.org/xml/$_ver/docbook-xml-$_ver.zip")
+  source+=("https://www.oasis-open.org/docbook/xml/$_ver/docbook-xml-$_ver.zip")
   noextract+=("docbook-xml-$_ver.zip")
 done
 

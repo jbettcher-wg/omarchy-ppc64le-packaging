@@ -31,7 +31,9 @@ prepare() {
 
 build() {
   cd cdparanoia-III-$pkgver
-  ./configure --prefix=/usr --mandir=/usr/share/man
+  # --build: the bundled config.guess predates ppc64le ("cannot guess build
+  # type"); Arch POWER passes it the same way.
+  ./configure --prefix=/usr --mandir=/usr/share/man --build=${CHOST}
   make
 }
 

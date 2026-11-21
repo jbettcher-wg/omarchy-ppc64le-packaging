@@ -83,6 +83,13 @@ package() {
   )
 
   DESTDIR="$pkgdir" cmake --install build
+  # UseFLTK1.3.cmake is generated with the BUILD tree as its include path;
+  # point it at the installed headers (bq's elf-pathguard refuses the leak).
+  sed -i 's|^include_directories(".*")$|include_directories("/usr/include/fltk1.3")|' \
+    "$pkgdir/usr/share/cmake/fltk1.3/UseFLTK1.3.cmake"
+  if grep -q "$srcdir" "$pkgdir/usr/share/cmake/fltk1.3/UseFLTK1.3.cmake"; then
+    error "UseFLTK1.3.cmake still names the build tree"; return 1
+  fi
   install -vDm 644 $_name-release-$pkgver/COPYING -t "$pkgdir/usr/share/licenses/$pkgname/"
 
   # expose relevant symlinks and shared object files in the global library directory
