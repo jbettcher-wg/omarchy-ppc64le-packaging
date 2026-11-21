@@ -1,0 +1,167 @@
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
+index 244fceb..4bbe7bd 100644
+--- a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
++++ b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayer.cpp
+@@ -1161,7 +1161,7 @@ sk_sp<SkImage> SkiaCompositingLayer::maskImage()
+ 
+     auto* grContext = PlatformDisplay::sharedDisplay().skiaGrContext();
+     auto imageInfo = SkImageInfo::Make(rect.width(), rect.height(), kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+-    auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kNo, imageInfo, 0, kTopLeft_GrSurfaceOrigin, nullptr);
++    auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, 0, kTopLeft_GrSurfaceOrigin, nullptr);
+     if (!surface)
+         return nullptr;
+ 
+@@ -1173,7 +1173,7 @@ sk_sp<SkImage> SkiaCompositingLayer::maskImage()
+     SkPaint paint;
+     surfaceCanvas->scale(scale, scale);
+     m_backingStore->paintToCanvas(*surfaceCanvas, paint);
+-    grContext->flushAndSubmit(surface.get(), GrSyncCpu::kNo);
++    grContext->flush();
+     m_maskImage = surface->makeImageSnapshot();
+     return m_maskImage;
+ }
+@@ -1197,7 +1197,7 @@ void SkiaCompositingLayer::paintWithIntermediateSurface(SkCanvas& canvas, PaintC
+ 
+     auto* grContext = PlatformDisplay::sharedDisplay().skiaGrContext();
+     auto imageInfo = SkImageInfo::Make(surfaceRect.width(), surfaceRect.height(), kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+-    auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kNo, imageInfo, 0, kTopLeft_GrSurfaceOrigin, nullptr);
++    auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, 0, kTopLeft_GrSurfaceOrigin, nullptr);
+     if (!surface)
+         return;
+ 
+@@ -1217,7 +1217,7 @@ void SkiaCompositingLayer::paintWithIntermediateSurface(SkCanvas& canvas, PaintC
+         paintFunction(*surfaceCanvas, context);
+         context.imageSetBatch.flushIfNeeded(*surfaceCanvas);
+     }
+-    grContext->flushAndSubmit(surface.get(), GrSyncCpu::kNo);
++    grContext->flush();
+ 
+     auto snapshot = surface->makeImageSnapshot();
+ 
+@@ -1427,7 +1427,7 @@ void SkiaCompositingLayer::paintWithFilter(SkCanvas& canvas, PaintContext& conte
+     }
+ 
+     auto imageInfo = SkImageInfo::Make(surfaceRect.width(), surfaceRect.height(), kRGBA_8888_SkColorType, kPremul_SkAlphaType, SkColorSpace::MakeSRGB());
+-    auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kNo, imageInfo, 0, kTopLeft_GrSurfaceOrigin, nullptr);
++    auto surface = SkSurfaces::RenderTarget(grContext, skgpu::Budgeted::kYes, imageInfo, 0, kTopLeft_GrSurfaceOrigin, nullptr);
+     if (!surface)
+         return;
+ 
+diff --git a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayerFilters.cpp b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayerFilters.cpp
+index efbaf5b..ac4b71d 100644
+--- a/Source/WebCore/platform/graphics/skia/SkiaCompositingLayerFilters.cpp
++++ b/Source/WebCore/platform/graphics/skia/SkiaCompositingLayerFilters.cpp
+@@ -38,50 +38,43 @@ namespace WebCore {
+ 
+ namespace SkiaCompositingLayerFilters {
+ 
+-sk_sp<SkImageFilter> create(const FilterOperation& filterOperation, sk_sp<SkImageFilter> input, SkTileMode blurTileMode)
++static sk_sp<SkColorFilter> createColorFilter(const FilterOperation& filterOperation)
+ {
+     switch (filterOperation.type()) {
+     case FilterOperation::Type::Grayscale: {
+         ColorMatrix<5, 4> matrix(grayscaleColorMatrix(downcast<BasicColorMatrixFilterOperation>(filterOperation).amount()));
+-        return SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix.data().data()), input);
++        return SkColorFilters::Matrix(matrix.data().data());
+     }
+     case FilterOperation::Type::Sepia: {
+         ColorMatrix<5, 4> matrix(sepiaColorMatrix(downcast<BasicColorMatrixFilterOperation>(filterOperation).amount()));
+-        return SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix.data().data()), input);
++        return SkColorFilters::Matrix(matrix.data().data());
+     }
+     case FilterOperation::Type::Saturate: {
+         ColorMatrix<5, 4> matrix(saturationColorMatrix(downcast<BasicColorMatrixFilterOperation>(filterOperation).amount()));
+-        return SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix.data().data()), input);
++        return SkColorFilters::Matrix(matrix.data().data());
+     }
+     case FilterOperation::Type::HueRotate: {
+         ColorMatrix<5, 4> matrix(hueRotateColorMatrix(downcast<BasicColorMatrixFilterOperation>(filterOperation).amount()));
+-        return SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix.data().data()), input);
++        return SkColorFilters::Matrix(matrix.data().data());
+     }
+     case FilterOperation::Type::Invert: {
+         const auto matrix = invertColorMatrix(downcast<BasicComponentTransferFilterOperation>(filterOperation).amount());
+-        return SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix.data().data()), input);
++        return SkColorFilters::Matrix(matrix.data().data());
+     }
+     case FilterOperation::Type::Opacity: {
+         const auto matrix = opacityColorMatrix(downcast<BasicComponentTransferFilterOperation>(filterOperation).amount());
+-        return SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix.data().data()), input);
++        return SkColorFilters::Matrix(matrix.data().data());
+     }
+     case FilterOperation::Type::Brightness: {
+         ColorMatrix<5, 4> matrix(brightnessColorMatrix(downcast<BasicComponentTransferFilterOperation>(filterOperation).amount()));
+-        return SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix.data().data()), input);
++        return SkColorFilters::Matrix(matrix.data().data());
+     }
+     case FilterOperation::Type::Contrast: {
+         const auto matrix = contrastColorMatrix(downcast<BasicComponentTransferFilterOperation>(filterOperation).amount());
+-        return SkImageFilters::ColorFilter(SkColorFilters::Matrix(matrix.data().data()), input);
+-    }
+-    case FilterOperation::Type::Blur: {
+-        auto sigma = downcast<BlurFilterOperation>(filterOperation).stdDeviation();
+-        // FIXME: do we need to add crop rect?
+-        return SkImageFilters::Blur(sigma, sigma, blurTileMode, input);
+-    }
+-    case FilterOperation::Type::DropShadow: {
+-        auto& dropShadow = downcast<DropShadowFilterOperation>(filterOperation);
+-        return SkImageFilters::DropShadow(dropShadow.x(), dropShadow.y(), dropShadow.stdDeviation(), dropShadow.stdDeviation(), dropShadow.color(), input);
++        return SkColorFilters::Matrix(matrix.data().data());
+     }
++    case FilterOperation::Type::Blur:
++    case FilterOperation::Type::DropShadow:
+     case FilterOperation::Type::Passthrough:
+     case FilterOperation::Type::Default:
+     case FilterOperation::Type::None:
+@@ -91,11 +84,49 @@ sk_sp<SkImageFilter> create(const FilterOperation& filterOperation, sk_sp<SkImag
+     return nullptr;
+ }
+ 
++sk_sp<SkImageFilter> create(const FilterOperation& filterOperation, sk_sp<SkImageFilter> input, SkTileMode blurTileMode)
++{
++    if (auto colorFilter = createColorFilter(filterOperation))
++        return SkImageFilters::ColorFilter(WTF::move(colorFilter), WTF::move(input));
++
++    switch (filterOperation.type()) {
++    case FilterOperation::Type::Blur: {
++        auto sigma = downcast<BlurFilterOperation>(filterOperation).stdDeviation();
++        // FIXME: do we need to add crop rect?
++        return SkImageFilters::Blur(sigma, sigma, blurTileMode, input);
++    }
++    case FilterOperation::Type::DropShadow: {
++        auto& dropShadow = downcast<DropShadowFilterOperation>(filterOperation);
++        return SkImageFilters::DropShadow(dropShadow.x(), dropShadow.y(), dropShadow.stdDeviation(), dropShadow.stdDeviation(), dropShadow.color(), input);
++    }
++    default:
++        break;
++    }
++
++    return nullptr;
++}
++
+ sk_sp<SkImageFilter> create(const FilterOperations& filterOperations, SkTileMode blurTileMode)
+ {
+     sk_sp<SkImageFilter> filter;
+-    for (const auto& filterOperation : filterOperations)
+-        filter = create(filterOperation, filter, blurTileMode);
++    sk_sp<SkColorFilter> pendingColorFilter;
++
++    auto flushColorFilter = [&] {
++        if (pendingColorFilter) {
++            filter = SkImageFilters::ColorFilter(WTF::move(pendingColorFilter), WTF::move(filter));
++            pendingColorFilter = nullptr;
++        }
++    };
++
++    for (const auto& filterOperation : filterOperations) {
++        if (auto colorFilter = createColorFilter(filterOperation)) {
++            pendingColorFilter = pendingColorFilter ? SkColorFilters::Compose(WTF::move(colorFilter), WTF::move(pendingColorFilter)) : WTF::move(colorFilter);
++            continue;
++        }
++        flushColorFilter();
++        filter = create(filterOperation, WTF::move(filter), blurTileMode);
++    }
++    flushColorFilter();
+     return filter;
+ }
+ 

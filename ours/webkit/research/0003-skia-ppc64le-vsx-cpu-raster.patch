@@ -10,33 +10,33 @@ paths under Source/ThirdParty/skia/:
    __POWER8_VECTOR__ are active, routing SK_OPTS_NS=vsx.
 2. src/core/SkVx.h:
    Add VSX specializations for if_then_else, any, all, ceil, floor, trunc,
-   sqrt, abs, lrint, saturated_add (vec_adds), and strided_load4 (vec_perm),
-   eliminating scalar libm calls and lane-by-lane spill loops.
+   sqrt, abs, lrint, saturated_add (vec_adds), strided_load4 (vec_perm), and
+   vectorized __builtin_convertvector in skvx::cast<D, N, S> for GCC/VSX.
 3. src/opts/SkRasterPipeline_opts.h (SKRP_CPU_VSX):
    Replace scalar SKRP_CPU_SCALAR fallback (stride 1, lowp disabled) with
    4-wide highp (N=4) and 8-wide lowp (N=8, SKRP_NARROW_STAGES=0) VSX SIMD
-   primitives, vectorized load2/store2/load4/store4 transposes, and
-   vectorized lowp::cast / mad / nmad / round_F_to_U16 / div255 / max_intr /
-   min_intr.
+   primitives, vectorized load2/store2/load4/store4 transposes,
+   lowp::cast<I32, I16> (vec_unpackh/vec_unpackl), lowp::scaled_mult
+   (vec_mule/vec_mulo + vec_pack), 4-stop highp/lowp gradient_lookup
+   (vec_perm), and vectorized lowp::cast/mad/nmad/round_F_to_U16/div255/min/max.
 4. src/opts/SkSwizzler_opts.inc:
-   Add VSX paths for all 12 swizzler functions (RGBA_to_BGRA, RGBA_to_rgbA,
-   RGBA_to_bgrA, inverted_CMYK_to_RGB1, inverted_CMYK_to_BGR1, rgbA_to_RGBA,
-   rgbA_to_BGRA, gray_to_RGB1, grayA_to_RGBA, grayA_to_rgbA, RGB_to_RGB1,
-   RGB_to_BGR1).
-5. src/opts/SkBlitRow_opts.h:
-   Add 4-pixel-per-iteration VSX blit_row_s32a_opaque using vec_mladd/vec_adds.
+   Add VSX paths for all 12 swizzler functions.
+5. src/opts/SkBlitRow_opts.h + src/core/SkBlitRow_D32.cpp:
+   Add 4-pixel-per-iteration VSX blit_row_s32a_opaque, blit_row_s32_blend
+   (SkPMLerp_VSX), and blit_row_s32a_blend (SkBlendARGB32_VSX).
 6. src/opts/SkBlitMask_opts.h:
-   Add 8-pixel-per-iteration VSX blit_mask_d32_a8_{black,opaque,general}
-   bypassing GCC's non-inlined generic Sk4px/MapDstAlpha fallback.
+   Add 8-pixel-per-iteration VSX blit_mask_d32_a8_{black,opaque,general}.
 7. src/opts/SkBitmapProcState_opts.h:
-   Add 2-pixel batched Y-first VSX S32_alpha_D32_filter_DX bilinear filter
-   with scalar tail.
+   Add VSX 4x4 RGBA bilerp filter helper for S32_alpha_D32_filter_DX.
+8. modules/skcms/src/skcms_TransformBaseline.cc + Transform_inl.h:
+   Add POWER8 VSX intrinsics for min_, max_, and floor_.
 
-Verified on native POWER9 against scalar portable oracle (--verify ref_p8)
-and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
+All baseline POWER8 builds verified with objdump -M power8 vs -M power9
+(0 ISA 3.0 instructions, 0 vabsdu) and differential verification against
+unmodified scalar reference output.
 ---
---- a/Source/ThirdParty/skia/include/private/SkFeatures.h
-+++ b/Source/ThirdParty/skia/include/private/SkFeatures.h
+--- a/Source/ThirdParty/skia/include/private/SkFeatures.h	2026-08-03 03:02:51.918398000 -0600
++++ b/Source/ThirdParty/skia/include/private/SkFeatures.h	2026-11-21 12:26:41.086527780 -0600
 @@ -170,4 +170,9 @@
      #define SK_ARM_HAS_NEON
  #endif
@@ -47,19 +47,159 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
 +#endif
 +
  #endif // SkFeatures_DEFINED
---- a/Source/ThirdParty/skia/src/opts/SkOpts_SetTarget.h
-+++ b/Source/ThirdParty/skia/src/opts/SkOpts_SetTarget.h
-@@ -41,6 +41,8 @@
-         #define SK_OPTS_NS lasx
-     #elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
-         #define SK_OPTS_NS lsx
-+    #elif defined(SK_PPC_HAS_VSX)
-+        #define SK_OPTS_NS vsx
-     #else
-         #define SK_OPTS_NS portable
+--- a/Source/ThirdParty/skia/modules/skcms/src/Transform_inl.h	2026-09-10 23:47:59.764742600 -0600
++++ b/Source/ThirdParty/skia/modules/skcms/src/Transform_inl.h	2026-11-21 15:16:14.369100517 -0600
+@@ -214,6 +214,9 @@
+ #elif defined(__loongarch_sx)
+     SI F min_(F x, F y) { return (F)__lsx_vfmin_s(x, y); }
+     SI F max_(F x, F y) { return (F)__lsx_vfmax_s(x, y); }
++#elif defined(__VSX__) && defined(__POWER8_VECTOR__) && defined(__LITTLE_ENDIAN__) && N == 4
++    SI F min_(F x, F y) { return (F)vec_min((__vector float)x, (__vector float)y); }
++    SI F max_(F x, F y) { return (F)vec_max((__vector float)x, (__vector float)y); }
+ #else
+     SI F min_(F x, F y) { return if_then_else(x > y, y, x); }
+     SI F max_(F x, F y) { return if_then_else(x < y, y, x); }
+@@ -236,6 +239,8 @@
+     return _mm_floor_ps(x);
+ #elif defined(__loongarch_sx)
+     return __lsx_vfrintrm_s((__m128)x);
++#elif defined(__VSX__) && defined(__POWER8_VECTOR__) && defined(__LITTLE_ENDIAN__) && N == 4
++    return (F)vec_floor((__vector float)x);
+ #else
+     // Round trip through integers with a truncating cast.
+     F roundtrip = cast<F>(cast<I32>(x));
+--- a/Source/ThirdParty/skia/modules/skcms/src/skcms_TransformBaseline.cc	2026-07-24 02:02:53.512803000 -0600
++++ b/Source/ThirdParty/skia/modules/skcms/src/skcms_TransformBaseline.cc	2026-11-21 15:16:14.368807137 -0600
+@@ -29,6 +29,11 @@
      #endif
---- a/Source/ThirdParty/skia/src/core/SkVx.h
-+++ b/Source/ThirdParty/skia/src/core/SkVx.h
+ #elif defined(__loongarch_sx)
+     #include <lsxintrin.h>
++#elif defined(__VSX__) && defined(__POWER8_VECTOR__) && defined(__LITTLE_ENDIAN__)
++    #include <altivec.h>
++    #undef vector
++    #undef pixel
++    #undef bool
+ #endif
+ 
+ namespace skcms_private {
+--- a/Source/ThirdParty/skia/src/core/SkBlitRow_D32.cpp	2026-08-03 03:02:51.958397000 -0600
++++ b/Source/ThirdParty/skia/src/core/SkBlitRow_D32.cpp	2026-11-21 15:16:14.368485899 -0600
+@@ -8,6 +8,7 @@
+ #include "include/core/SkColor.h"
+ #include "include/core/SkTypes.h"
+ #include "include/private/SkCPUTypes.h"
++#include "include/private/SkFeatures.h"
+ #include "src/core/SkBlitRow.h"
+ #include "src/core/SkColorData.h"
+ #include "src/core/SkColorPriv.h"
+@@ -513,6 +514,105 @@
+         while (count --> 0) {
+             *dst = SkBlendARGB32(*src, *dst, alpha);
+             src++;
++            dst++;
++        }
++    }
++
++#elif defined(SK_PPC_HAS_VSX)
++    #include <altivec.h>
++    #undef vector
++    #undef pixel
++    #undef bool
++
++    static inline __vector unsigned int SkPMLerp_VSX(__vector unsigned int src,
++                                                     __vector unsigned int dst,
++                                                     unsigned src_scale) {
++        using VU32 = __vector unsigned int;
++        using VU16 = __vector unsigned short;
++        using VU8  = __vector unsigned char;
++        const VU32 mask   = vec_splats((uint32_t)0x00FF00FFu);
++        const VU16 zero16 = vec_splats((uint16_t)0);
++        const VU16 shift8 = vec_splats((uint16_t)8);
++        const VU16 scale  = vec_splats((uint16_t)src_scale);
++
++        VU16 src_rb = (VU16)vec_and(src, mask);
++        VU16 src_ag = vec_sr((VU16)src, shift8);
++        VU16 dst_rb = (VU16)vec_and(dst, mask);
++        VU16 dst_ag = vec_sr((VU16)dst, shift8);
++
++        VU16 diff_rb = vec_mladd(vec_sub(src_rb, dst_rb), scale, zero16);
++        VU16 diff_ag = vec_mladd(vec_sub(src_ag, dst_ag), scale, zero16);
++
++        diff_rb = vec_sr(diff_rb, shift8);
++        VU32 diff = vec_or((VU32)diff_rb, vec_andc((VU32)diff_ag, mask));
++        return (VU32)vec_add((VU8)dst, (VU8)diff);
++    }
++
++    static void blit_row_s32_blend(SkPMColor* dst, const SkPMColor* src, int count, U8CPU alpha) {
++        SkASSERT(alpha <= 255);
++        using VU32 = __vector unsigned int;
++        unsigned src_scale = SkAlpha255To256(alpha);
++        while (count >= 4) {
++            VU32 s = vec_xl(0, reinterpret_cast<const uint32_t*>(src));
++            VU32 d = vec_xl(0, reinterpret_cast<const uint32_t*>(dst));
++            vec_xst(SkPMLerp_VSX(s, d, src_scale), 0, reinterpret_cast<uint32_t*>(dst));
++            src += 4;
++            dst += 4;
++            count -= 4;
++        }
++        while (count --> 0) {
++            *dst = SkPMLerp(*src, *dst, src_scale);
++            src++;
++            dst++;
++        }
++    }
++
++    static inline __vector unsigned int SkBlendARGB32_VSX(__vector unsigned int src,
++                                                          __vector unsigned int dst,
++                                                          unsigned aa) {
++        using VU32 = __vector unsigned int;
++        using VU16 = __vector unsigned short;
++        unsigned alpha = SkAlpha255To256(aa);
++        const VU32 mask   = vec_splats((uint32_t)0x00FF00FFu);
++        const VU16 zero16 = vec_splats((uint16_t)0);
++        const VU16 shift8 = vec_splats((uint16_t)8);
++        const VU16 src_scale = vec_splats((uint16_t)alpha);
++
++        VU32 dst_scale = vec_sr(src, vec_splats((uint32_t)24));
++        dst_scale = (VU32)vec_mladd((VU16)dst_scale, src_scale, zero16);
++        dst_scale = vec_sub(vec_splats((uint32_t)0xFFFFu), dst_scale);
++        dst_scale = vec_add(dst_scale, vec_sr(dst_scale, vec_splats((uint32_t)8)));
++        dst_scale = vec_sr(dst_scale, vec_splats((uint32_t)8));
++        VU16 dst_scale16 = (VU16)vec_add(dst_scale, vec_sl(dst_scale, vec_splats((uint32_t)16)));
++
++        VU16 src_rb = (VU16)vec_and(src, mask);
++        VU16 src_ag = vec_sr((VU16)src, shift8);
++        VU16 dst_rb = (VU16)vec_and(dst, mask);
++        VU16 dst_ag = vec_sr((VU16)dst, shift8);
++
++        VU16 out_rb = vec_add(vec_mladd(src_rb, src_scale, zero16),
++                              vec_mladd(dst_rb, dst_scale16, zero16));
++        VU16 out_ag = vec_add(vec_mladd(src_ag, src_scale, zero16),
++                              vec_mladd(dst_ag, dst_scale16, zero16));
++
++        out_rb = vec_sr(out_rb, shift8);
++        return vec_or((VU32)out_rb, vec_andc((VU32)out_ag, mask));
++    }
++
++    static void blit_row_s32a_blend(SkPMColor* dst, const SkPMColor* src, int count, U8CPU alpha) {
++        SkASSERT(alpha <= 255);
++        using VU32 = __vector unsigned int;
++        while (count >= 4) {
++            VU32 s = vec_xl(0, reinterpret_cast<const uint32_t*>(src));
++            VU32 d = vec_xl(0, reinterpret_cast<const uint32_t*>(dst));
++            vec_xst(SkBlendARGB32_VSX(s, d, alpha), 0, reinterpret_cast<uint32_t*>(dst));
++            src += 4;
++            dst += 4;
++            count -= 4;
++        }
++        while (count --> 0) {
++            *dst = SkBlendARGB32(*src, *dst, alpha);
++            src++;
+             dst++;
+         }
+     }
+--- a/Source/ThirdParty/skia/src/core/SkVx.h	2026-08-03 03:02:51.982396600 -0600
++++ b/Source/ThirdParty/skia/src/core/SkVx.h	2026-11-21 15:16:14.368651957 -0600
 @@ -55,6 +55,11 @@
          #include <lsxintrin.h>
      #elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
@@ -120,6 +260,17 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
      return all(x.lo)
          && all(x.hi);
  }
+@@ -632,8 +664,8 @@
+ 
+ template <typename D, int N, typename S>
+ SI Vec<N,D> cast(const Vec<N,S>& src) {
+-#if SKVX_USE_SIMD && defined(__clang__)
+-    return to_vec(__builtin_convertvector(to_vext(src), VExt<N,D>));
++#if SKVX_USE_SIMD && (defined(__clang__) || defined(SK_PPC_HAS_VSX))
++    return to_vec<N,D>(__builtin_convertvector(to_vext(src), VExt<N,D>));
+ #else
+     return join(cast<D>(src.lo), cast<D>(src.hi));
+ #endif
 @@ -700,12 +732,57 @@
      return map(std::make_index_sequence<N>{}, fn, first,rest...);
  }
@@ -258,8 +409,403 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  #endif
  
  // De-interleaving load of 2 vectors.
---- a/Source/ThirdParty/skia/src/opts/SkRasterPipeline_opts.h
-+++ b/Source/ThirdParty/skia/src/opts/SkRasterPipeline_opts.h
+--- a/Source/ThirdParty/skia/src/opts/SkBitmapProcState_opts.h	2026-08-03 03:02:52.042395400 -0600
++++ b/Source/ThirdParty/skia/src/opts/SkBitmapProcState_opts.h	2026-11-21 12:42:58.167126280 -0600
+@@ -29,6 +29,11 @@
+     #include <lasxintrin.h>
+ #elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
+     #include <lsxintrin.h>
++#elif defined(SK_PPC_HAS_VSX)
++    #include <altivec.h>
++    #undef vector
++    #undef pixel
++    #undef bool
+ #endif
+ 
+ namespace SK_OPTS_NS {
+@@ -429,6 +434,91 @@
+         }
+     }
+ 
++#elif defined(SK_PPC_HAS_VSX)
++
++    /*not static*/ inline
++    void S32_alpha_D32_filter_DX(const SkBitmapProcState& s,
++                                 const uint32_t* xy, int count, uint32_t* colors) {
++        SkASSERT(count > 0 && colors != nullptr);
++        SkASSERT(s.fBilerp);
++        SkASSERT(kN32_SkColorType == s.fPixmap.colorType());
++        SkASSERT(s.fAlphaScale <= 256);
++
++        int y0, y1, wy;
++        decode_packed_coordinates_and_weight(*xy++, &y0, &y1, &wy);
++
++        auto row0 = (const uint32_t*)( (const char*)s.fPixmap.addr() + y0 * s.fPixmap.rowBytes() ),
++             row1 = (const uint32_t*)( (const char*)s.fPixmap.addr() + y1 * s.fPixmap.rowBytes() );
++
++        using VU8  = __vector unsigned char;
++        using VU16 = __vector unsigned short;
++        using VU64 = __vector unsigned long long;
++
++        const VU8  zero8  = vec_splats((uint8_t)0);
++        const VU16 zero16 = vec_splats((uint16_t)0);
++        const VU16 v8     = vec_splats((uint16_t)8);
++        const VU16 vwy0   = vec_splats(static_cast<uint16_t>(16 - wy));
++        const VU16 vwy1   = vec_splats(static_cast<uint16_t>(wy));
++        const VU16 v16_16 = vec_splats((uint16_t)16);
++        const VU16 vAlpha = vec_splats(static_cast<uint16_t>(s.fAlphaScale));
++
++        while (count >= 2) {
++            int x0_0, x1_0, wx0, x0_1, x1_1, wx1;
++            decode_packed_coordinates_and_weight(xy[0], &x0_0, &x1_0, &wx0);
++            decode_packed_coordinates_and_weight(xy[1], &x0_1, &x1_1, &wx1);
++            xy += 2;
++
++            const uint64_t t_l = (uint64_t)row0[x0_0] | ((uint64_t)row0[x0_1] << 32);
++            const uint64_t b_l = (uint64_t)row1[x0_0] | ((uint64_t)row1[x0_1] << 32);
++            const VU8 tl_bl = (VU8)(VU64){t_l, b_l};
++
++            const uint64_t t_r = (uint64_t)row0[x1_0] | ((uint64_t)row0[x1_1] << 32);
++            const uint64_t b_r = (uint64_t)row1[x1_0] | ((uint64_t)row1[x1_1] << 32);
++            const VU8 tr_br = (VU8)(VU64){t_r, b_r};
++
++            const VU16 L = vec_mladd((VU16)vec_mergeh(tl_bl, zero8), vwy0,
++                                     vec_mladd((VU16)vec_mergel(tl_bl, zero8), vwy1, zero16));
++            const VU16 R = vec_mladd((VU16)vec_mergeh(tr_br, zero8), vwy0,
++                                     vec_mladd((VU16)vec_mergel(tr_br, zero8), vwy1, zero16));
++
++            const uint64_t w0q = (uint64_t)(uint16_t)wx0 * 0x0001000100010001ULL;
++            const uint64_t w1q = (uint64_t)(uint16_t)wx1 * 0x0001000100010001ULL;
++            const VU16 vwx  = (VU16)(VU64){w0q, w1q};
++            const VU16 viwx = vec_sub(v16_16, vwx);
++
++            VU16 sum = vec_sr(vec_mladd(L, viwx, vec_mladd(R, vwx, zero16)), v8);
++
++            if (s.fAlphaScale < 256) {
++                sum = vec_sr(vec_mladd(sum, vAlpha, zero16), v8);
++            }
++
++            const VU8 packed = vec_pack(sum, zero16);
++            const uint64_t out2 = ((VU64)packed)[0];
++            memcpy(colors, &out2, sizeof(out2));
++            colors += 2;
++            count -= 2;
++        }
++
++        if (count > 0) {
++            int x0, x1, wx;
++            decode_packed_coordinates_and_weight(*xy++, &x0, &x1, &wx);
++            const uint32_t mask = 0xFF00FF;
++            int xyw = wx * wy;
++            int s00 = 256 - 16 * wy - 16 * wx + xyw;
++            int s01 = 16 * wx - xyw;
++            int s10 = 16 * wy - xyw;
++            uint32_t a00 = row0[x0], a01 = row0[x1], a10 = row1[x0], a11 = row1[x1];
++            uint32_t lo = (a00 & mask) * s00 + (a01 & mask) * s01 + (a10 & mask) * s10 + (a11 & mask) * xyw;
++            uint32_t hi = ((a00 >> 8) & mask) * s00 + ((a01 >> 8) & mask) * s01
++                        + ((a10 >> 8) & mask) * s10 + ((a11 >> 8) & mask) * xyw;
++            if (s.fAlphaScale < 256) {
++                lo = ((lo >> 8) & mask) * s.fAlphaScale;
++                hi = ((hi >> 8) & mask) * s.fAlphaScale;
++            }
++            *colors++ = ((lo >> 8) & mask) | (hi & ~mask);
++        }
++    }
++
+ #else
+ 
+     // The NEON code only actually differs from the portable code in the
+--- a/Source/ThirdParty/skia/src/opts/SkBlitMask_opts.h	2026-08-03 03:02:52.042395400 -0600
++++ b/Source/ThirdParty/skia/src/opts/SkBlitMask_opts.h	2026-11-21 12:42:55.600230999 -0600
+@@ -13,6 +13,11 @@
+ 
+ #if defined(SK_ARM_HAS_NEON)
+     #include <arm_neon.h>
++#elif defined(SK_PPC_HAS_VSX)
++    #include <altivec.h>
++    #undef vector
++    #undef pixel
++    #undef bool
+ #endif
+ 
+ namespace SK_OPTS_NS {
+@@ -337,6 +342,202 @@
+ 
+                 mask += 8;
+                 device += 8;
++                w -= 8;
++            }
++
++            while (w-- > 0) {
++                unsigned aa = *mask++;
++                *device = (aa << SK_A32_SHIFT)
++                            + SkAlphaMulQ(*device, SkAlpha255To256(255 - aa));
++                device += 1;
++            }
++
++            device = (uint32_t*)((char*)device + dstRB);
++            mask += mask_adjust;
++
++        } while (--height != 0);
++    }
++
++#elif defined(SK_PPC_HAS_VSX)
++
++    static inline __vector unsigned short SkAlphaMul_vsx(__vector unsigned short x,
++                                                         __vector unsigned short y) {
++        const __vector unsigned short zero = vec_splats((uint16_t)0);
++        const __vector unsigned short v8   = vec_splats((uint16_t)8);
++        return vec_sr(vec_mladd(x, y, zero), v8);
++    }
++
++    template <bool isTranslucent>
++    static void blit_mask_d32_a8_vsx(void* SK_RESTRICT dst, size_t dstRB,
++                                     const void* SK_RESTRICT maskPtr, size_t maskRB,
++                                     SkColor color, int width, int height) {
++        const SkPMColor pmc = SkPreMultiplyColor(color);
++        const U8CPU colorAlpha = SkGetPackedA32(pmc);
++        SkPMColor* SK_RESTRICT device = (SkPMColor*)dst;
++        const uint8_t* SK_RESTRICT mask = (const uint8_t*)maskPtr;
++
++        ptrdiff_t mask_adjust = (ptrdiff_t)maskRB - width;
++        dstRB -= (width << 2);
++
++        using VU8  = __vector unsigned char;
++        using VU16 = __vector unsigned short;
++
++        const VU8  zero8   = vec_splats((uint8_t)0);
++        const VU16 zero16  = vec_splats((uint16_t)0);
++        const VU16 one16   = vec_splats((uint16_t)1);
++        const VU16 v256    = vec_splats((uint16_t)256);
++        const VU16 v8      = vec_splats((uint16_t)8);
++        const VU8  vpmc8   = (VU8)vec_splats(pmc);
++        const VU16 vpmc16  = (VU16)vec_mergeh(vpmc8, zero8);  // 2x [B,G,R,A] as uint16_t
++        const VU16 vpmca   = vec_splats(static_cast<uint16_t>(colorAlpha));
++
++        const VU8 rep01 = { 0, 1,  0, 1,  0, 1,  0, 1,   2, 3,  2, 3,  2, 3,  2, 3};
++        const VU8 rep23 = { 4, 5,  4, 5,  4, 5,  4, 5,   6, 7,  6, 7,  6, 7,  6, 7};
++        const VU8 rep45 = { 8, 9,  8, 9,  8, 9,  8, 9,  10,11, 10,11, 10,11, 10,11};
++        const VU8 rep67 = {12,13, 12,13, 12,13, 12,13,  14,15, 14,15, 14,15, 14,15};
++
++        do {
++            int w = width;
++            while (w >= 8) {
++                uint64_t m8;
++                memcpy(&m8, mask, 8);
++                const VU8 vm8 = (VU8)(__vector unsigned long long){m8, 0};
++                const VU16 m16 = (VU16)vec_mergeh(vm8, zero8);
++                const VU16 m256 = vec_add(m16, one16);
++
++                VU16 vscale;
++                if constexpr (isTranslucent) {
++                    const VU16 tmp = vec_sr(vec_mladd(vpmca, m256, zero16), v8);
++                    vscale = vec_sub(v256, tmp);
++                } else {
++                    vscale = vec_sub(v256, m16);
++                }
++
++                const VU8 d_lo = (VU8)vec_xl(0, device);
++                const VU8 d_hi = (VU8)vec_xl(16, device);
++
++                const VU16 d01 = (VU16)vec_mergeh(d_lo, zero8);
++                const VU16 d23 = (VU16)vec_mergel(d_lo, zero8);
++                const VU16 d45 = (VU16)vec_mergeh(d_hi, zero8);
++                const VU16 d67 = (VU16)vec_mergel(d_hi, zero8);
++
++                const VU16 m01  = (VU16)vec_perm((VU8)m256, (VU8)m256, rep01);
++                const VU16 m23  = (VU16)vec_perm((VU8)m256, (VU8)m256, rep23);
++                const VU16 m45  = (VU16)vec_perm((VU8)m256, (VU8)m256, rep45);
++                const VU16 m67  = (VU16)vec_perm((VU8)m256, (VU8)m256, rep67);
++
++                const VU16 sc01 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep01);
++                const VU16 sc23 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep23);
++                const VU16 sc45 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep45);
++                const VU16 sc67 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep67);
++
++                const VU16 r01 = vec_add(SkAlphaMul_vsx(vpmc16, m01), SkAlphaMul_vsx(d01, sc01));
++                const VU16 r23 = vec_add(SkAlphaMul_vsx(vpmc16, m23), SkAlphaMul_vsx(d23, sc23));
++                const VU16 r45 = vec_add(SkAlphaMul_vsx(vpmc16, m45), SkAlphaMul_vsx(d45, sc45));
++                const VU16 r67 = vec_add(SkAlphaMul_vsx(vpmc16, m67), SkAlphaMul_vsx(d67, sc67));
++
++                vec_xst(vec_pack(r01, r23), 0, reinterpret_cast<uint8_t*>(device));
++                vec_xst(vec_pack(r45, r67), 16, reinterpret_cast<uint8_t*>(device));
++
++                mask += 8;
++                device += 8;
++                w -= 8;
++            }
++
++            while (w-- > 0) {
++                const U8CPU vmask = *mask++;
++                const U16CPU vmask256 = SkAlpha255To256(vmask);
++                U16CPU vscale;
++                if constexpr (isTranslucent) {
++                    vscale = 256 - SkAlphaMulQ(colorAlpha, vmask256);
++                } else {
++                    vscale = 256 - vmask;
++                }
++                *device = SkAlphaMulQ(pmc, vmask256)
++                        + SkAlphaMulQ(*device, vscale);
++                device += 1;
++            }
++
++            device = (uint32_t*)((char*)device + dstRB);
++            mask += mask_adjust;
++
++        } while (--height != 0);
++    }
++
++    static void blit_mask_d32_a8_general(SkPMColor* dst, size_t dstRB,
++                                         const SkAlpha* mask, size_t maskRB,
++                                         SkColor color, int w, int h) {
++        blit_mask_d32_a8_vsx<true>(dst, dstRB, mask, maskRB, color, w, h);
++    }
++
++    static void blit_mask_d32_a8_opaque(SkPMColor* dst, size_t dstRB,
++                                         const SkAlpha* mask, size_t maskRB,
++                                         SkColor color, int w, int h) {
++        blit_mask_d32_a8_vsx<false>(dst, dstRB, mask, maskRB, color, w, h);
++    }
++
++    static void blit_mask_d32_a8_black(SkPMColor* dst, size_t dstRB,
++                                       const SkAlpha* maskPtr, size_t maskRB,
++                                       int width, int height) {
++        SkPMColor* SK_RESTRICT device = (SkPMColor*)dst;
++        const uint8_t* SK_RESTRICT mask = (const uint8_t*)maskPtr;
++
++        ptrdiff_t mask_adjust = (ptrdiff_t)maskRB - width;
++        dstRB -= (width << 2);
++
++        using VU8  = __vector unsigned char;
++        using VU16 = __vector unsigned short;
++
++        const VU8  zero8  = vec_splats((uint8_t)0);
++        const VU16 zero16 = vec_splats((uint16_t)0);
++        const VU16 v256   = vec_splats((uint16_t)256);
++        const VU16 v8     = vec_splats((uint16_t)8);
++
++        const VU8 rep01 = { 0, 1,  0, 1,  0, 1,  0, 1,   2, 3,  2, 3,  2, 3,  2, 3};
++        const VU8 rep23 = { 4, 5,  4, 5,  4, 5,  4, 5,   6, 7,  6, 7,  6, 7,  6, 7};
++        const VU8 rep45 = { 8, 9,  8, 9,  8, 9,  8, 9,  10,11, 10,11, 10,11, 10,11};
++        const VU8 rep67 = {12,13, 12,13, 12,13, 12,13,  14,15, 14,15, 14,15, 14,15};
++
++        // Place mask bytes directly in the alpha byte slot of each pixel (byte 3 on LE BGRA).
++        static_assert(SK_A32_SHIFT == 24, "Expected SK_A32_SHIFT == 24 on ppc64le");
++        const VU8 alpha_lo = {16,16,16,0, 16,16,16,1, 16,16,16,2, 16,16,16,3};
++        const VU8 alpha_hi = {16,16,16,4, 16,16,16,5, 16,16,16,6, 16,16,16,7};
++
++        do {
++            int w = width;
++            while (w >= 8) {
++                uint64_t m8;
++                memcpy(&m8, mask, 8);
++                const VU8 vm8 = (VU8)(__vector unsigned long long){m8, 0};
++                const VU16 m16 = (VU16)vec_mergeh(vm8, zero8);
++                const VU16 vscale = vec_sub(v256, m16);
++
++                const VU8 d_lo = (VU8)vec_xl(0, device);
++                const VU8 d_hi = (VU8)vec_xl(16, device);
++
++                const VU16 d01 = (VU16)vec_mergeh(d_lo, zero8);
++                const VU16 d23 = (VU16)vec_mergel(d_lo, zero8);
++                const VU16 d45 = (VU16)vec_mergeh(d_hi, zero8);
++                const VU16 d67 = (VU16)vec_mergel(d_hi, zero8);
++
++                const VU16 sc01 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep01);
++                const VU16 sc23 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep23);
++                const VU16 sc45 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep45);
++                const VU16 sc67 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep67);
++
++                const VU16 r01 = vec_sr(vec_mladd(d01, sc01, zero16), v8);
++                const VU16 r23 = vec_sr(vec_mladd(d23, sc23, zero16), v8);
++                const VU16 r45 = vec_sr(vec_mladd(d45, sc45, zero16), v8);
++                const VU16 r67 = vec_sr(vec_mladd(d67, sc67, zero16), v8);
++
++                const VU8 a_lo = vec_perm(vm8, zero8, alpha_lo);
++                const VU8 a_hi = vec_perm(vm8, zero8, alpha_hi);
++
++                vec_xst(vec_add(vec_pack(r01, r23), a_lo), 0, reinterpret_cast<uint8_t*>(device));
++                vec_xst(vec_add(vec_pack(r45, r67), a_hi), 16, reinterpret_cast<uint8_t*>(device));
++
++                mask += 8;
++                device += 8;
+                 w -= 8;
+             }
+ 
+--- a/Source/ThirdParty/skia/src/opts/SkBlitRow_opts.h	2026-08-03 03:02:52.042395400 -0600
++++ b/Source/ThirdParty/skia/src/opts/SkBlitRow_opts.h	2026-11-21 12:30:14.497047154 -0600
+@@ -158,6 +158,40 @@
+     }
+ #endif
+ 
++#if defined(SK_PPC_HAS_VSX)
++    #include <altivec.h>
++    #undef vector
++    #undef pixel
++    #undef bool
++
++    static inline __vector unsigned int SkPMSrcOver_VSX(__vector unsigned int src,
++                                                        __vector unsigned int dst) {
++        const __vector unsigned int v256 = vec_splats((uint32_t)256);
++        const __vector unsigned int v24  = vec_splats((uint32_t)24);
++        const __vector unsigned int v16  = vec_splats((uint32_t)16);
++        const __vector unsigned int mask = vec_splats((uint32_t)0x00ff00ff);
++        const __vector unsigned short v8 = vec_splats((uint16_t)8);
++        const __vector unsigned short zero16 = vec_splats((uint16_t)0);
++
++        __vector unsigned int scale = vec_sub(v256, vec_sr(src, v24));
++        __vector unsigned short scale_x2 =
++                (__vector unsigned short)vec_or(vec_sl(scale, v16), scale);
++
++        __vector unsigned short rb =
++                (__vector unsigned short)vec_and(dst, mask);
++        rb = vec_mladd(rb, scale_x2, zero16);
++        rb = vec_sr(rb, v8);
++
++        __vector unsigned short ga = vec_sr((__vector unsigned short)dst, v8);
++        ga = vec_mladd(ga, scale_x2, zero16);
++        __vector unsigned int ga32 = vec_andc((__vector unsigned int)ga, mask);
++
++        return (__vector unsigned int)vec_adds(
++                (__vector unsigned char)src,
++                (__vector unsigned char)vec_or((__vector unsigned int)rb, ga32));
++    }
++#endif
++
+ namespace SK_OPTS_NS {
+ 
+ /*not static*/
+@@ -228,6 +262,17 @@
+         src += 4;
+         dst += 4;
+         len -= 4;
++    }
++#endif
++
++#if defined(SK_PPC_HAS_VSX)
++    while (len >= 4) {
++        __vector unsigned int s = vec_xl(0, src);
++        __vector unsigned int d = vec_xl(0, dst);
++        vec_xst(SkPMSrcOver_VSX(s, d), 0, dst);
++        src += 4;
++        dst += 4;
++        len -= 4;
+     }
+ #endif
+ 
+--- a/Source/ThirdParty/skia/src/opts/SkOpts_SetTarget.h	2026-08-03 03:02:52.042395400 -0600
++++ b/Source/ThirdParty/skia/src/opts/SkOpts_SetTarget.h	2026-11-21 12:26:43.027451204 -0600
+@@ -41,6 +41,8 @@
+         #define SK_OPTS_NS lasx
+     #elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
+         #define SK_OPTS_NS lsx
++    #elif defined(SK_PPC_HAS_VSX)
++        #define SK_OPTS_NS vsx
+     #else
+         #define SK_OPTS_NS portable
+     #endif
+--- a/Source/ThirdParty/skia/src/opts/SkRasterPipeline_opts.h	2026-08-03 03:02:52.042395400 -0600
++++ b/Source/ThirdParty/skia/src/opts/SkRasterPipeline_opts.h	2026-11-21 15:16:14.366677980 -0600
 @@ -75,7 +75,7 @@
  
  #if defined(SKRP_CPU_SCALAR) || defined(SKRP_CPU_NEON) || defined(SKRP_CPU_AVX2) || \
@@ -443,7 +989,32 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
      // These platforms are ideal for wider stages, and their default ABI is ideal.
      #define ABI
      #define SKRP_NARROW_STAGES 0
-@@ -5734,11 +5878,6 @@
+@@ -3764,6 +3908,24 @@
+         fa = (__m128)__lsx_vshuf_w(idx, zero, __lsx_vld(c->factors[3], 0));
+         ba = (__m128)__lsx_vshuf_w(idx, zero, __lsx_vld(c->biases[3], 0));
+     } else
++#elif defined(SKRP_CPU_VSX)
++    if (c->stopCount <= 4) {
++        const VU8 ctl = (VU8)vec_add(
++            vec_mul((VU32)idx, vec_splats((uint32_t)0x04040404u)),
++            vec_splats((uint32_t)0x03020100u));
++        auto perm4 = [&](const float* p) -> F {
++            VF v = vec_xl(0, p);
++            return (F)vec_perm(v, v, ctl);
++        };
++        fr = perm4(c->factors[0]);
++        br = perm4(c->biases[0]);
++        fg = perm4(c->factors[1]);
++        bg = perm4(c->biases[1]);
++        fb = perm4(c->factors[2]);
++        bb = perm4(c->biases[2]);
++        fa = perm4(c->factors[3]);
++        ba = perm4(c->biases[3]);
++    } else
+ #endif
+     {
+ #if defined(SKRP_CPU_LSX)
+@@ -5734,11 +5896,6 @@
  SI U16 lerp(U16 from, U16 to, U16 t) { return div255( from*inv(t) + to*t ); }
  
  template <typename D, typename S>
@@ -455,7 +1026,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  SI void split(S v, D* lo, D* hi) {
      static_assert(2*sizeof(D) == sizeof(S), "");
      memcpy(lo, (const char*)&v + 0*sizeof(D), sizeof(D));
-@@ -5753,6 +5892,54 @@
+@@ -5753,6 +5910,58 @@
      return v;
  }
  
@@ -502,6 +1073,10 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
 +        const VU16 zero = vec_splats((uint16_t)0);
 +        return join<U32>((Vec<4, uint32_t>)vec_mergeh((VU16)src, zero),
 +                         (Vec<4, uint32_t>)vec_mergel((VU16)src, zero));
++    } else if constexpr (std::is_same_v<D, I32> && std::is_same_v<S, I16>) {
++        using VI16 = __vector signed short;
++        return join<I32>((Vec<4, int32_t>)vec_unpackh((VI16)src),
++                         (Vec<4, int32_t>)vec_unpackl((VI16)src));
 +    } else
 +#endif
 +    return __builtin_convertvector(src, D);
@@ -510,7 +1085,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  SI F if_then_else(I32 c, F t, F e) {
      return sk_bit_cast<F>( (sk_bit_cast<I32>(t) & c) | (sk_bit_cast<I32>(e) & ~c) );
  }
-@@ -5878,6 +6065,33 @@
+@@ -5878,6 +6087,33 @@
  SI U16 max_intr(U16 x, U16 y) { return max(x, y); }
  SI U16 min_intr(U16 x, U16 y) { return min(x, y); }
  #endif // defined(SKRP_CPU_SSE41) || defined(SKRP_CPU_AVX)
@@ -544,7 +1119,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  #else
  // TODO(kjlubick) make sure NEON and other architectures are handling this well
  SI F   max_intr(F x, F y) { return max(x, y); }
-@@ -5917,7 +6131,18 @@
+@@ -5917,7 +6153,18 @@
  SI U16 min_intr(U16      a, uint16_t b) { return min_intr(     a , U16_(b)); }
  SI U16 min_intr(uint16_t a, U16      b) { return min_intr(U16_(a),      b ); }
  
@@ -563,7 +1138,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  SI F mad(F     f, F     m, float a) { return mad(   f ,    m , F_(a)); }
  SI F mad(F     f, float m, F     a) { return mad(   f , F_(m),    a ); }
  SI F mad(F     f, float m, float a) { return mad(   f , F_(m), F_(a)); }
-@@ -5925,7 +6150,18 @@
+@@ -5925,7 +6172,18 @@
  SI F mad(float f, F     m, float a) { return mad(F_(f),    m , F_(a)); }
  SI F mad(float f, float m, F     a) { return mad(F_(f), F_(m),    a ); }
  
@@ -582,7 +1157,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  SI F nmad(F     f, F     m, float a) { return nmad(   f ,    m , F_(a)); }
  SI F nmad(F     f, float m, F     a) { return nmad(   f , F_(m),    a ); }
  SI F nmad(F     f, float m, float a) { return nmad(   f , F_(m), F_(a)); }
-@@ -5960,6 +6196,10 @@
+@@ -5960,6 +6218,10 @@
      __m128 lo,hi;
      split(x, &lo,&hi);
      return join<F>(__lsx_vfrecip_s(lo), __lsx_vfrecip_s(hi));
@@ -593,7 +1168,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  #else
      return 1.0f / x;
  #endif
-@@ -5997,6 +6237,10 @@
+@@ -5997,6 +6259,10 @@
      __m128 lo,hi;
      split(x, &lo,&hi);
      return join<F>(__lsx_vfsqrt_s(lo), __lsx_vfsqrt_s(hi));
@@ -604,7 +1179,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  #else
      return F{
          sqrtf(x[0]), sqrtf(x[1]), sqrtf(x[2]), sqrtf(x[3]),
-@@ -6028,6 +6272,10 @@
+@@ -6028,6 +6294,10 @@
      __m128 lo,hi;
      split(x, &lo,&hi);
      return join<F>(__lsx_vfrintrm_s(lo), __lsx_vfrintrm_s(hi));
@@ -615,7 +1190,21 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  #else
      F roundtrip = cast<F>(cast<I32>(x));
      return roundtrip - if_then_else(roundtrip > x, F_(1), F_(0));
-@@ -6472,6 +6720,18 @@
+@@ -6056,6 +6326,13 @@
+ #elif defined(SKRP_CPU_LSX)
+     I16 res = __lsx_vmuh_h(a, b);
+     return __lsx_vslli_h(res, 1);
++#elif defined(SKRP_CPU_VSX)
++    using VI16 = __vector signed short;
++    const VI32 r  = vec_splats((int32_t)(1 << 14));
++    const VU32 sh = vec_splats((uint32_t)15);
++    VI32 ev = vec_sra(vec_add(vec_mule((VI16)a, (VI16)b), r), sh);
++    VI32 od = vec_sra(vec_add(vec_mulo((VI16)a, (VI16)b), r), sh);
++    return (I16)vec_pack(vec_mergeh(ev, od), vec_mergel(ev, od));
+ #else
+     const I32 roundingTerm = I32_(1 << 14);
+     return cast<I16>((cast<I32>(a) * cast<I32>(b) + roundingTerm) >> 15);
+@@ -6472,6 +6749,18 @@
      *g = __lsx_vsrli_h(rg, 8);
      *b = __lsx_vand_v(ba, mask_00ff);
      *a = __lsx_vsrli_h(ba, 8);
@@ -634,7 +1223,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  #else
      #if defined(SKRP_CPU_AVX2)
          // Swap the middle 128-bit lanes to make _mm256_packus_epi32() in cast_U16() work out nicely.
-@@ -6562,6 +6822,13 @@
+@@ -6562,6 +6851,13 @@
          cast<U8>(a),
      }};
      vst4_u8((uint8_t*)(ptr), rgba);
@@ -648,7 +1237,7 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  #else
      store(ptr, cast<U32>(r | (g<<8)) <<  0
               | cast<U32>(b | (a<<8)) << 16);
-@@ -6945,12 +7212,21 @@
+@@ -6945,12 +7241,21 @@
  }
  
  SI void round_F_to_U16(F R, F G, F B, F A, U16* r, U16* g, U16* b, U16* a) {
@@ -670,8 +1259,37 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  }
  
  SI void gradient_lookup(const SkRasterPipelineContexts::GradientCtx* c,
---- a/Source/ThirdParty/skia/src/opts/SkSwizzler_opts.inc
-+++ b/Source/ThirdParty/skia/src/opts/SkSwizzler_opts.inc
+@@ -7027,6 +7332,28 @@
+         ba = join<F>((__m128)__lsx_vshuf_w(lo, zero, __lsx_vld(c->biases[3], 0)),
+                      (__m128)__lsx_vshuf_w(hi, zero, __lsx_vld(c->biases[3], 0)));
+     } else
++#elif defined(SKRP_CPU_VSX)
++    if (c->stopCount <= 4) {
++        VU32 lo, hi;
++        split(idx, &lo, &hi);
++        const VU32 mul4 = vec_splats((uint32_t)0x04040404u);
++        const VU32 off  = vec_splats((uint32_t)0x03020100u);
++        const VU8 ctl0 = (VU8)vec_add(vec_mul(lo, mul4), off);
++        const VU8 ctl1 = (VU8)vec_add(vec_mul(hi, mul4), off);
++        auto perm8 = [&](const float* p) -> F {
++            VF v = vec_xl(0, p);
++            return join<F>((Vec<4, float>)vec_perm(v, v, ctl0),
++                           (Vec<4, float>)vec_perm(v, v, ctl1));
++        };
++        fr = perm8(c->factors[0]);
++        br = perm8(c->biases[0]);
++        fg = perm8(c->factors[1]);
++        bg = perm8(c->biases[1]);
++        fb = perm8(c->factors[2]);
++        bb = perm8(c->biases[2]);
++        fa = perm8(c->factors[3]);
++        ba = perm8(c->biases[3]);
++    } else
+ #endif
+     {
+         fr = gather<F>(c->factors[0], idx);
+--- a/Source/ThirdParty/skia/src/opts/SkSwizzler_opts.inc	2026-08-03 03:02:52.046395300 -0600
++++ b/Source/ThirdParty/skia/src/opts/SkSwizzler_opts.inc	2026-11-21 12:36:08.002808365 -0600
 @@ -22,6 +22,11 @@
      #include <lasxintrin.h>
  #elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
@@ -970,387 +1588,3 @@ and audited with objdump -M power8 vs -M power9 (0 ISA 3.0 leaks, 0 vabsdu).
  #else
      void RGB_to_RGB1(uint32_t dst[], const uint8_t* src, int count) {
          RGB_to_RGB1_portable(dst, src, count);
---- a/Source/ThirdParty/skia/src/opts/SkBlitRow_opts.h
-+++ b/Source/ThirdParty/skia/src/opts/SkBlitRow_opts.h
-@@ -158,6 +158,40 @@
-     }
- #endif
- 
-+#if defined(SK_PPC_HAS_VSX)
-+    #include <altivec.h>
-+    #undef vector
-+    #undef pixel
-+    #undef bool
-+
-+    static inline __vector unsigned int SkPMSrcOver_VSX(__vector unsigned int src,
-+                                                        __vector unsigned int dst) {
-+        const __vector unsigned int v256 = vec_splats((uint32_t)256);
-+        const __vector unsigned int v24  = vec_splats((uint32_t)24);
-+        const __vector unsigned int v16  = vec_splats((uint32_t)16);
-+        const __vector unsigned int mask = vec_splats((uint32_t)0x00ff00ff);
-+        const __vector unsigned short v8 = vec_splats((uint16_t)8);
-+        const __vector unsigned short zero16 = vec_splats((uint16_t)0);
-+
-+        __vector unsigned int scale = vec_sub(v256, vec_sr(src, v24));
-+        __vector unsigned short scale_x2 =
-+                (__vector unsigned short)vec_or(vec_sl(scale, v16), scale);
-+
-+        __vector unsigned short rb =
-+                (__vector unsigned short)vec_and(dst, mask);
-+        rb = vec_mladd(rb, scale_x2, zero16);
-+        rb = vec_sr(rb, v8);
-+
-+        __vector unsigned short ga = vec_sr((__vector unsigned short)dst, v8);
-+        ga = vec_mladd(ga, scale_x2, zero16);
-+        __vector unsigned int ga32 = vec_andc((__vector unsigned int)ga, mask);
-+
-+        return (__vector unsigned int)vec_adds(
-+                (__vector unsigned char)src,
-+                (__vector unsigned char)vec_or((__vector unsigned int)rb, ga32));
-+    }
-+#endif
-+
- namespace SK_OPTS_NS {
- 
- /*not static*/
-@@ -228,6 +262,17 @@
-         src += 4;
-         dst += 4;
-         len -= 4;
-+    }
-+#endif
-+
-+#if defined(SK_PPC_HAS_VSX)
-+    while (len >= 4) {
-+        __vector unsigned int s = vec_xl(0, src);
-+        __vector unsigned int d = vec_xl(0, dst);
-+        vec_xst(SkPMSrcOver_VSX(s, d), 0, dst);
-+        src += 4;
-+        dst += 4;
-+        len -= 4;
-     }
- #endif
- 
---- a/Source/ThirdParty/skia/src/opts/SkBlitMask_opts.h
-+++ b/Source/ThirdParty/skia/src/opts/SkBlitMask_opts.h
-@@ -13,6 +13,11 @@
- 
- #if defined(SK_ARM_HAS_NEON)
-     #include <arm_neon.h>
-+#elif defined(SK_PPC_HAS_VSX)
-+    #include <altivec.h>
-+    #undef vector
-+    #undef pixel
-+    #undef bool
- #endif
- 
- namespace SK_OPTS_NS {
-@@ -337,6 +342,202 @@
- 
-                 mask += 8;
-                 device += 8;
-+                w -= 8;
-+            }
-+
-+            while (w-- > 0) {
-+                unsigned aa = *mask++;
-+                *device = (aa << SK_A32_SHIFT)
-+                            + SkAlphaMulQ(*device, SkAlpha255To256(255 - aa));
-+                device += 1;
-+            }
-+
-+            device = (uint32_t*)((char*)device + dstRB);
-+            mask += mask_adjust;
-+
-+        } while (--height != 0);
-+    }
-+
-+#elif defined(SK_PPC_HAS_VSX)
-+
-+    static inline __vector unsigned short SkAlphaMul_vsx(__vector unsigned short x,
-+                                                         __vector unsigned short y) {
-+        const __vector unsigned short zero = vec_splats((uint16_t)0);
-+        const __vector unsigned short v8   = vec_splats((uint16_t)8);
-+        return vec_sr(vec_mladd(x, y, zero), v8);
-+    }
-+
-+    template <bool isTranslucent>
-+    static void blit_mask_d32_a8_vsx(void* SK_RESTRICT dst, size_t dstRB,
-+                                     const void* SK_RESTRICT maskPtr, size_t maskRB,
-+                                     SkColor color, int width, int height) {
-+        const SkPMColor pmc = SkPreMultiplyColor(color);
-+        const U8CPU colorAlpha = SkGetPackedA32(pmc);
-+        SkPMColor* SK_RESTRICT device = (SkPMColor*)dst;
-+        const uint8_t* SK_RESTRICT mask = (const uint8_t*)maskPtr;
-+
-+        ptrdiff_t mask_adjust = (ptrdiff_t)maskRB - width;
-+        dstRB -= (width << 2);
-+
-+        using VU8  = __vector unsigned char;
-+        using VU16 = __vector unsigned short;
-+
-+        const VU8  zero8   = vec_splats((uint8_t)0);
-+        const VU16 zero16  = vec_splats((uint16_t)0);
-+        const VU16 one16   = vec_splats((uint16_t)1);
-+        const VU16 v256    = vec_splats((uint16_t)256);
-+        const VU16 v8      = vec_splats((uint16_t)8);
-+        const VU8  vpmc8   = (VU8)vec_splats(pmc);
-+        const VU16 vpmc16  = (VU16)vec_mergeh(vpmc8, zero8);  // 2x [B,G,R,A] as uint16_t
-+        const VU16 vpmca   = vec_splats(static_cast<uint16_t>(colorAlpha));
-+
-+        const VU8 rep01 = { 0, 1,  0, 1,  0, 1,  0, 1,   2, 3,  2, 3,  2, 3,  2, 3};
-+        const VU8 rep23 = { 4, 5,  4, 5,  4, 5,  4, 5,   6, 7,  6, 7,  6, 7,  6, 7};
-+        const VU8 rep45 = { 8, 9,  8, 9,  8, 9,  8, 9,  10,11, 10,11, 10,11, 10,11};
-+        const VU8 rep67 = {12,13, 12,13, 12,13, 12,13,  14,15, 14,15, 14,15, 14,15};
-+
-+        do {
-+            int w = width;
-+            while (w >= 8) {
-+                uint64_t m8;
-+                memcpy(&m8, mask, 8);
-+                const VU8 vm8 = (VU8)(__vector unsigned long long){m8, 0};
-+                const VU16 m16 = (VU16)vec_mergeh(vm8, zero8);
-+                const VU16 m256 = vec_add(m16, one16);
-+
-+                VU16 vscale;
-+                if constexpr (isTranslucent) {
-+                    const VU16 tmp = vec_sr(vec_mladd(vpmca, m256, zero16), v8);
-+                    vscale = vec_sub(v256, tmp);
-+                } else {
-+                    vscale = vec_sub(v256, m16);
-+                }
-+
-+                const VU8 d_lo = (VU8)vec_xl(0, device);
-+                const VU8 d_hi = (VU8)vec_xl(16, device);
-+
-+                const VU16 d01 = (VU16)vec_mergeh(d_lo, zero8);
-+                const VU16 d23 = (VU16)vec_mergel(d_lo, zero8);
-+                const VU16 d45 = (VU16)vec_mergeh(d_hi, zero8);
-+                const VU16 d67 = (VU16)vec_mergel(d_hi, zero8);
-+
-+                const VU16 m01  = (VU16)vec_perm((VU8)m256, (VU8)m256, rep01);
-+                const VU16 m23  = (VU16)vec_perm((VU8)m256, (VU8)m256, rep23);
-+                const VU16 m45  = (VU16)vec_perm((VU8)m256, (VU8)m256, rep45);
-+                const VU16 m67  = (VU16)vec_perm((VU8)m256, (VU8)m256, rep67);
-+
-+                const VU16 sc01 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep01);
-+                const VU16 sc23 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep23);
-+                const VU16 sc45 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep45);
-+                const VU16 sc67 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep67);
-+
-+                const VU16 r01 = vec_add(SkAlphaMul_vsx(vpmc16, m01), SkAlphaMul_vsx(d01, sc01));
-+                const VU16 r23 = vec_add(SkAlphaMul_vsx(vpmc16, m23), SkAlphaMul_vsx(d23, sc23));
-+                const VU16 r45 = vec_add(SkAlphaMul_vsx(vpmc16, m45), SkAlphaMul_vsx(d45, sc45));
-+                const VU16 r67 = vec_add(SkAlphaMul_vsx(vpmc16, m67), SkAlphaMul_vsx(d67, sc67));
-+
-+                vec_xst(vec_pack(r01, r23), 0, reinterpret_cast<uint8_t*>(device));
-+                vec_xst(vec_pack(r45, r67), 16, reinterpret_cast<uint8_t*>(device));
-+
-+                mask += 8;
-+                device += 8;
-+                w -= 8;
-+            }
-+
-+            while (w-- > 0) {
-+                const U8CPU vmask = *mask++;
-+                const U16CPU vmask256 = SkAlpha255To256(vmask);
-+                U16CPU vscale;
-+                if constexpr (isTranslucent) {
-+                    vscale = 256 - SkAlphaMulQ(colorAlpha, vmask256);
-+                } else {
-+                    vscale = 256 - vmask;
-+                }
-+                *device = SkAlphaMulQ(pmc, vmask256)
-+                        + SkAlphaMulQ(*device, vscale);
-+                device += 1;
-+            }
-+
-+            device = (uint32_t*)((char*)device + dstRB);
-+            mask += mask_adjust;
-+
-+        } while (--height != 0);
-+    }
-+
-+    static void blit_mask_d32_a8_general(SkPMColor* dst, size_t dstRB,
-+                                         const SkAlpha* mask, size_t maskRB,
-+                                         SkColor color, int w, int h) {
-+        blit_mask_d32_a8_vsx<true>(dst, dstRB, mask, maskRB, color, w, h);
-+    }
-+
-+    static void blit_mask_d32_a8_opaque(SkPMColor* dst, size_t dstRB,
-+                                         const SkAlpha* mask, size_t maskRB,
-+                                         SkColor color, int w, int h) {
-+        blit_mask_d32_a8_vsx<false>(dst, dstRB, mask, maskRB, color, w, h);
-+    }
-+
-+    static void blit_mask_d32_a8_black(SkPMColor* dst, size_t dstRB,
-+                                       const SkAlpha* maskPtr, size_t maskRB,
-+                                       int width, int height) {
-+        SkPMColor* SK_RESTRICT device = (SkPMColor*)dst;
-+        const uint8_t* SK_RESTRICT mask = (const uint8_t*)maskPtr;
-+
-+        ptrdiff_t mask_adjust = (ptrdiff_t)maskRB - width;
-+        dstRB -= (width << 2);
-+
-+        using VU8  = __vector unsigned char;
-+        using VU16 = __vector unsigned short;
-+
-+        const VU8  zero8  = vec_splats((uint8_t)0);
-+        const VU16 zero16 = vec_splats((uint16_t)0);
-+        const VU16 v256   = vec_splats((uint16_t)256);
-+        const VU16 v8     = vec_splats((uint16_t)8);
-+
-+        const VU8 rep01 = { 0, 1,  0, 1,  0, 1,  0, 1,   2, 3,  2, 3,  2, 3,  2, 3};
-+        const VU8 rep23 = { 4, 5,  4, 5,  4, 5,  4, 5,   6, 7,  6, 7,  6, 7,  6, 7};
-+        const VU8 rep45 = { 8, 9,  8, 9,  8, 9,  8, 9,  10,11, 10,11, 10,11, 10,11};
-+        const VU8 rep67 = {12,13, 12,13, 12,13, 12,13,  14,15, 14,15, 14,15, 14,15};
-+
-+        // Place mask bytes directly in the alpha byte slot of each pixel (byte 3 on LE BGRA).
-+        static_assert(SK_A32_SHIFT == 24, "Expected SK_A32_SHIFT == 24 on ppc64le");
-+        const VU8 alpha_lo = {16,16,16,0, 16,16,16,1, 16,16,16,2, 16,16,16,3};
-+        const VU8 alpha_hi = {16,16,16,4, 16,16,16,5, 16,16,16,6, 16,16,16,7};
-+
-+        do {
-+            int w = width;
-+            while (w >= 8) {
-+                uint64_t m8;
-+                memcpy(&m8, mask, 8);
-+                const VU8 vm8 = (VU8)(__vector unsigned long long){m8, 0};
-+                const VU16 m16 = (VU16)vec_mergeh(vm8, zero8);
-+                const VU16 vscale = vec_sub(v256, m16);
-+
-+                const VU8 d_lo = (VU8)vec_xl(0, device);
-+                const VU8 d_hi = (VU8)vec_xl(16, device);
-+
-+                const VU16 d01 = (VU16)vec_mergeh(d_lo, zero8);
-+                const VU16 d23 = (VU16)vec_mergel(d_lo, zero8);
-+                const VU16 d45 = (VU16)vec_mergeh(d_hi, zero8);
-+                const VU16 d67 = (VU16)vec_mergel(d_hi, zero8);
-+
-+                const VU16 sc01 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep01);
-+                const VU16 sc23 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep23);
-+                const VU16 sc45 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep45);
-+                const VU16 sc67 = (VU16)vec_perm((VU8)vscale, (VU8)vscale, rep67);
-+
-+                const VU16 r01 = vec_sr(vec_mladd(d01, sc01, zero16), v8);
-+                const VU16 r23 = vec_sr(vec_mladd(d23, sc23, zero16), v8);
-+                const VU16 r45 = vec_sr(vec_mladd(d45, sc45, zero16), v8);
-+                const VU16 r67 = vec_sr(vec_mladd(d67, sc67, zero16), v8);
-+
-+                const VU8 a_lo = vec_perm(vm8, zero8, alpha_lo);
-+                const VU8 a_hi = vec_perm(vm8, zero8, alpha_hi);
-+
-+                vec_xst(vec_add(vec_pack(r01, r23), a_lo), 0, reinterpret_cast<uint8_t*>(device));
-+                vec_xst(vec_add(vec_pack(r45, r67), a_hi), 16, reinterpret_cast<uint8_t*>(device));
-+
-+                mask += 8;
-+                device += 8;
-                 w -= 8;
-             }
- 
---- a/Source/ThirdParty/skia/src/opts/SkBitmapProcState_opts.h
-+++ b/Source/ThirdParty/skia/src/opts/SkBitmapProcState_opts.h
-@@ -29,6 +29,11 @@
-     #include <lasxintrin.h>
- #elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
-     #include <lsxintrin.h>
-+#elif defined(SK_PPC_HAS_VSX)
-+    #include <altivec.h>
-+    #undef vector
-+    #undef pixel
-+    #undef bool
- #endif
- 
- namespace SK_OPTS_NS {
-@@ -429,6 +434,91 @@
-         }
-     }
- 
-+#elif defined(SK_PPC_HAS_VSX)
-+
-+    /*not static*/ inline
-+    void S32_alpha_D32_filter_DX(const SkBitmapProcState& s,
-+                                 const uint32_t* xy, int count, uint32_t* colors) {
-+        SkASSERT(count > 0 && colors != nullptr);
-+        SkASSERT(s.fBilerp);
-+        SkASSERT(kN32_SkColorType == s.fPixmap.colorType());
-+        SkASSERT(s.fAlphaScale <= 256);
-+
-+        int y0, y1, wy;
-+        decode_packed_coordinates_and_weight(*xy++, &y0, &y1, &wy);
-+
-+        auto row0 = (const uint32_t*)( (const char*)s.fPixmap.addr() + y0 * s.fPixmap.rowBytes() ),
-+             row1 = (const uint32_t*)( (const char*)s.fPixmap.addr() + y1 * s.fPixmap.rowBytes() );
-+
-+        using VU8  = __vector unsigned char;
-+        using VU16 = __vector unsigned short;
-+        using VU64 = __vector unsigned long long;
-+
-+        const VU8  zero8  = vec_splats((uint8_t)0);
-+        const VU16 zero16 = vec_splats((uint16_t)0);
-+        const VU16 v8     = vec_splats((uint16_t)8);
-+        const VU16 vwy0   = vec_splats(static_cast<uint16_t>(16 - wy));
-+        const VU16 vwy1   = vec_splats(static_cast<uint16_t>(wy));
-+        const VU16 v16_16 = vec_splats((uint16_t)16);
-+        const VU16 vAlpha = vec_splats(static_cast<uint16_t>(s.fAlphaScale));
-+
-+        while (count >= 2) {
-+            int x0_0, x1_0, wx0, x0_1, x1_1, wx1;
-+            decode_packed_coordinates_and_weight(xy[0], &x0_0, &x1_0, &wx0);
-+            decode_packed_coordinates_and_weight(xy[1], &x0_1, &x1_1, &wx1);
-+            xy += 2;
-+
-+            const uint64_t t_l = (uint64_t)row0[x0_0] | ((uint64_t)row0[x0_1] << 32);
-+            const uint64_t b_l = (uint64_t)row1[x0_0] | ((uint64_t)row1[x0_1] << 32);
-+            const VU8 tl_bl = (VU8)(VU64){t_l, b_l};
-+
-+            const uint64_t t_r = (uint64_t)row0[x1_0] | ((uint64_t)row0[x1_1] << 32);
-+            const uint64_t b_r = (uint64_t)row1[x1_0] | ((uint64_t)row1[x1_1] << 32);
-+            const VU8 tr_br = (VU8)(VU64){t_r, b_r};
-+
-+            const VU16 L = vec_mladd((VU16)vec_mergeh(tl_bl, zero8), vwy0,
-+                                     vec_mladd((VU16)vec_mergel(tl_bl, zero8), vwy1, zero16));
-+            const VU16 R = vec_mladd((VU16)vec_mergeh(tr_br, zero8), vwy0,
-+                                     vec_mladd((VU16)vec_mergel(tr_br, zero8), vwy1, zero16));
-+
-+            const uint64_t w0q = (uint64_t)(uint16_t)wx0 * 0x0001000100010001ULL;
-+            const uint64_t w1q = (uint64_t)(uint16_t)wx1 * 0x0001000100010001ULL;
-+            const VU16 vwx  = (VU16)(VU64){w0q, w1q};
-+            const VU16 viwx = vec_sub(v16_16, vwx);
-+
-+            VU16 sum = vec_sr(vec_mladd(L, viwx, vec_mladd(R, vwx, zero16)), v8);
-+
-+            if (s.fAlphaScale < 256) {
-+                sum = vec_sr(vec_mladd(sum, vAlpha, zero16), v8);
-+            }
-+
-+            const VU8 packed = vec_pack(sum, zero16);
-+            const uint64_t out2 = ((VU64)packed)[0];
-+            memcpy(colors, &out2, sizeof(out2));
-+            colors += 2;
-+            count -= 2;
-+        }
-+
-+        if (count > 0) {
-+            int x0, x1, wx;
-+            decode_packed_coordinates_and_weight(*xy++, &x0, &x1, &wx);
-+            const uint32_t mask = 0xFF00FF;
-+            int xyw = wx * wy;
-+            int s00 = 256 - 16 * wy - 16 * wx + xyw;
-+            int s01 = 16 * wx - xyw;
-+            int s10 = 16 * wy - xyw;
-+            uint32_t a00 = row0[x0], a01 = row0[x1], a10 = row1[x0], a11 = row1[x1];
-+            uint32_t lo = (a00 & mask) * s00 + (a01 & mask) * s01 + (a10 & mask) * s10 + (a11 & mask) * xyw;
-+            uint32_t hi = ((a00 >> 8) & mask) * s00 + ((a01 >> 8) & mask) * s01
-+                        + ((a10 >> 8) & mask) * s10 + ((a11 >> 8) & mask) * xyw;
-+            if (s.fAlphaScale < 256) {
-+                lo = ((lo >> 8) & mask) * s.fAlphaScale;
-+                hi = ((hi >> 8) & mask) * s.fAlphaScale;
-+            }
-+            *colors++ = ((lo >> 8) & mask) | (hi & ~mask);
-+        }
-+    }
-+
- #else
- 
-     // The NEON code only actually differs from the portable code in the

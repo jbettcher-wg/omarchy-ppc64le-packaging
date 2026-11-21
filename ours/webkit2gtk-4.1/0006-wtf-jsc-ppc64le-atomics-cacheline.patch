@@ -1,0 +1,79 @@
+diff --git a/Source/JavaScriptCore/assembler/CPU.h b/Source/JavaScriptCore/assembler/CPU.h
+index 399d7a1..64a3177 100644
+--- a/Source/JavaScriptCore/assembler/CPU.h
++++ b/Source/JavaScriptCore/assembler/CPU.h
+@@ -237,7 +237,11 @@ constexpr size_t prologueStackPointerDelta()
+ #endif
+ }
+ 
++#if CPU(PPC64LE) || CPU(PPC64)
++#define JSC_CACHE_LINE_SIZE 128
++#else
+ #define JSC_CACHE_LINE_SIZE 64
++#endif
+ #define JSC_CACHE_LINE_ALIGNED alignas(JSC_CACHE_LINE_SIZE)
+ 
+ } // namespace JSC
+diff --git a/Source/JavaScriptCore/runtime/Options.cpp b/Source/JavaScriptCore/runtime/Options.cpp
+index 4ad1895..957c9b4 100644
+--- a/Source/JavaScriptCore/runtime/Options.cpp
++++ b/Source/JavaScriptCore/runtime/Options.cpp
+@@ -837,9 +837,9 @@ void Options::notifyOptionsChanged()
+ #endif
+ 
+ #if !CPU(X86_64) && !CPU(ARM64)
+-    Options::useConcurrentGC() = false;
+     Options::forceUnlinkedDFG() = false;
+ #if !CPU(PPC64LE)
++    Options::useConcurrentGC() = false;
+     // ppc64le keeps both of these. IPInt has a PPC64 arm throughout
+     // llint/InPlaceInterpreter64.asm and offlineasm/ppc64.rb lowers the
+     // vector register class its ipint_simd_* handlers use; wasm SIMD is
+diff --git a/Source/WTF/wtf/Atomics.h b/Source/WTF/wtf/Atomics.h
+index 14a4467..291a9a7 100644
+--- a/Source/WTF/wtf/Atomics.h
++++ b/Source/WTF/wtf/Atomics.h
+@@ -297,6 +297,14 @@ inline void storeLoadFence() { x86_ortop(); }
+ inline void storeStoreFence() { compilerFence(); }
+ inline void crossModifyingCodeFence() { x86_cpuid(); }
+ 
++#elif CPU(PPC64LE) || CPU(PPC64)
++
++inline void loadLoadFence() { asm volatile("lwsync" ::: "memory"); }
++inline void loadStoreFence() { asm volatile("lwsync" ::: "memory"); }
++inline void storeLoadFence() { asm volatile("sync" ::: "memory"); }
++inline void storeStoreFence() { asm volatile("lwsync" ::: "memory"); }
++inline void crossModifyingCodeFence() { asm volatile("sync; isync" ::: "memory"); }
++
+ #else
+ 
+ inline void loadLoadFence() { std::atomic_thread_fence(std::memory_order_seq_cst); }
+@@ -307,7 +315,7 @@ inline void crossModifyingCodeFence() { std::atomic_thread_fence(std::memory_ord
+ 
+ #endif
+ 
+-#if CPU(ARM64) || CPU(X86) || CPU(X86_64)
++#if CPU(ARM64) || CPU(X86) || CPU(X86_64) || CPU(PPC64LE) || CPU(PPC64)
+ // Use this fence if you want a fence between loads that are already depdendent.
+ inline void dependentLoadLoadFence() { compilerFence(); }
+ #else
+@@ -390,6 +398,10 @@ public:
+         __asm__("eor %[out], %[in], %[in]"
+             : [out] "=r"(output)
+             : [in] "r"(input));
++#elif CPU(PPC64LE) || CPU(PPC64)
++        __asm__("xor %[out], %[in], %[in]"
++            : [out] "=r"(output)
++            : [in] "r"(input));
+ #else
+         // No dependency is needed for this architecture.
+         loadLoadFence();
+@@ -437,7 +449,7 @@ public:
+     template<typename T>
+     static Dependency loadAndFence(const T* pointer, T& output)
+     {
+-#if CPU(ARM64) || CPU(ARM)
++#if CPU(ARM64) || CPU(ARM) || CPU(PPC64LE) || CPU(PPC64)
+         T value = *opaque(pointer);
+         Dependency dependency = Dependency::fence(value);
+         output = opaque(value);

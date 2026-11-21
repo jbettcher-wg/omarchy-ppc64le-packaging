@@ -1,0 +1,72 @@
+diff --git i/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h w/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h
+index 137a19d..19bb381 100644
+--- i/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h
++++ w/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h
+@@ -1547,9 +1547,10 @@ public:
+ 
+     void load16(ExtendedAddress address, RegisterID dest)
+     {
+-        auto temp = temps<Memory>();
+-        auto resolution = resolveAddress(address, temp.memory(), false);
+-        m_assembler.lhz(dest, resolution.base, resolution.offset);
++        auto temp = temps<Data, Memory>();
++        m_assembler.loadImmediate64(temp.memory(), static_cast<int64_t>(address.offset));
++        m_assembler.sldi(temp.data(), address.base, 1);
++        m_assembler.lhzx(dest, temp.memory(), temp.data());
+     }
+ 
+     // POWER8+ does unaligned accesses in hardware; there is nothing to do
+diff --git i/Source/JavaScriptCore/yarr/YarrJIT.cpp w/Source/JavaScriptCore/yarr/YarrJIT.cpp
+index b30d84e..d55cea6 100644
+--- i/Source/JavaScriptCore/yarr/YarrJIT.cpp
++++ w/Source/JavaScriptCore/yarr/YarrJIT.cpp
+@@ -1625,7 +1625,7 @@ class YarrGenerator final : public YarrJITInfo {
+         m_jit.storePtr(imm, frameAddress().withOffset(frameLocation * sizeof(void*)));
+     }
+ 
+-#if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64)
++#if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(PPC64LE)
+     void storeToFrame(MacroAssembler::TrustedImmPtr imm, unsigned frameLocation)
+     {
+         m_jit.storePtr(imm, frameAddress().withOffset(frameLocation * sizeof(void*)));
+@@ -7804,7 +7804,7 @@ void jitCompile(YarrPattern& pattern, StringView patternString, CharSize charSiz
+ }
+ 
+ #if ENABLE(YARR_JIT_REGEXP_TEST_INLINE)
+-#if !(CPU(ARM64) || CPU(X86_64) || CPU(RISCV64))
++#if !(CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(PPC64LE))
+ #error "No support for inlined JIT'ing of RegExp.test for this CPU / OS combination."
+ #endif
+ 
+diff --git i/Source/WTF/wtf/PlatformEnable.h w/Source/WTF/wtf/PlatformEnable.h
+index cf88936..6aa3d44 100644
+--- i/Source/WTF/wtf/PlatformEnable.h
++++ w/Source/WTF/wtf/PlatformEnable.h
+@@ -972,22 +972,23 @@
+ #endif
+ 
+ /* Enable JIT'ing Regular Expressions that have nested parenthesis . */
+-#if ENABLE(YARR_JIT) && (CPU(ARM64) || CPU(X86_64) || CPU(RISCV64))
++#if ENABLE(YARR_JIT) && (CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(PPC64LE))
+ #define ENABLE_YARR_JIT_ALL_PARENS_EXPRESSIONS 1
++#undef ENABLE_YARR_JIT_REGEXP_TEST_INLINE
+ #define ENABLE_YARR_JIT_REGEXP_TEST_INLINE 1
+ #endif
+ 
+ /* Enable JIT'ing Regular Expressions that have back references. */
+-#if ENABLE(YARR_JIT) && (CPU(ARM64) || CPU(X86_64) || CPU(RISCV64))
++#if ENABLE(YARR_JIT) && (CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(PPC64LE))
+ #define ENABLE_YARR_JIT_BACKREFERENCES 1
+-#if CPU(ARM64) || CPU(X86_64)
++#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+ #define ENABLE_YARR_JIT_BACKREFERENCES_FOR_16BIT_EXPRS 1
+ #else
+ #define ENABLE_YARR_JIT_BACKREFERENCES_FOR_16BIT_EXPRS 0
+ #endif
+ #endif
+ 
+-#if ENABLE(YARR_JIT) && (CPU(ARM64) || CPU(X86_64) || CPU(RISCV64))
++#if ENABLE(YARR_JIT) && (CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(PPC64LE))
+ #define ENABLE_YARR_JIT_UNICODE_EXPRESSIONS 1
+ #endif
+ 

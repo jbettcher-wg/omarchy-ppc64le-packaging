@@ -1,0 +1,477 @@
+diff --git i/Source/WTF/wtf/SIMDHelpers.h w/Source/WTF/wtf/SIMDHelpers.h
+index 1ef826a..acd5930 100644
+--- i/Source/WTF/wtf/SIMDHelpers.h
++++ w/Source/WTF/wtf/SIMDHelpers.h
+@@ -58,8 +58,24 @@ WTF_ALLOW_UNSAFE_BUFFER_USAGE_BEGIN
+ #include <wtf/simde/simde.h>
+ #include <wtf/text/Latin1Character.h>
+ 
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++#include <altivec.h>
++#undef vector
++#undef pixel
++#undef bool
++#endif
++
+ namespace WTF::SIMD {
+ 
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++ALWAYS_INLINE uint16_t ppcMovemask8(__vector unsigned char v)
++{
++    const __vector unsigned char permMask { 120, 112, 104, 96, 88, 80, 72, 64, 56, 48, 40, 32, 24, 16, 8, 0 };
++    auto r = reinterpret_cast<__vector unsigned long long>(vec_vbpermq(v, permMask));
++    return static_cast<uint16_t>(r[1]);
++}
++#endif
++
+ template<typename LaneType>
+ struct LaneToVector;
+ 
+@@ -367,6 +383,8 @@ ALWAYS_INLINE bool isNonZero(simde_uint8x16_t accumulated)
+ #if CPU(X86_64)
+     auto raw = simde_uint8x16_to_m128i(accumulated);
+     return !simde_mm_test_all_zeros(raw, raw);
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return vec_any_ne(std::bit_cast<__vector unsigned char>(accumulated), (__vector unsigned char) { });
+ #else
+     return simde_vmaxvq_u8(accumulated);
+ #endif
+@@ -377,6 +395,8 @@ ALWAYS_INLINE bool isNonZero(simde_uint16x8_t accumulated)
+ #if CPU(X86_64)
+     auto raw = simde_uint16x8_to_m128i(accumulated);
+     return !simde_mm_test_all_zeros(raw, raw);
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return vec_any_ne(std::bit_cast<__vector unsigned short>(accumulated), (__vector unsigned short) { });
+ #else
+     return simde_vmaxvq_u16(accumulated);
+ #endif
+@@ -387,6 +407,8 @@ ALWAYS_INLINE bool isNonZero(simde_uint32x4_t accumulated)
+ #if CPU(X86_64)
+     auto raw = simde_uint32x4_to_m128i(accumulated);
+     return !simde_mm_test_all_zeros(raw, raw);
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return vec_any_ne(std::bit_cast<__vector unsigned int>(accumulated), (__vector unsigned int) { });
+ #else
+     return simde_vmaxvq_u32(accumulated);
+ #endif
+@@ -397,6 +419,8 @@ ALWAYS_INLINE bool isNonZero(simde_uint64x2_t accumulated)
+ #if CPU(X86_64)
+     auto raw = simde_uint64x2_to_m128i(accumulated);
+     return !simde_mm_test_all_zeros(raw, raw);
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return vec_any_ne(std::bit_cast<__vector unsigned long long>(accumulated), (__vector unsigned long long) { });
+ #else
+     // There is no simde_vmaxvq_u64, so using simde_vmaxvq_u8.
+     // But this is fine since it only just checks if the input is all-zeros.
+@@ -412,6 +436,11 @@ ALWAYS_INLINE std::optional<uint8_t> findFirstNonZeroIndex(simde_uint8x16_t valu
+     if (!mask)
+         return std::nullopt;
+     return std::countr_zero(mask);
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    uint16_t mask = ppcMovemask8(std::bit_cast<__vector unsigned char>(value));
++    if (!mask)
++        return std::nullopt;
++    return std::countr_zero(mask);
+ #else
+     if (!isNonZero(value))
+         return std::nullopt;
+@@ -428,23 +457,16 @@ ALWAYS_INLINE std::optional<uint8_t> findFirstNonZeroIndex(simde_uint16x8_t valu
+     if (!mask)
+         return std::nullopt;
+     return std::countr_zero(mask) >> 1;
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    uint16_t mask = ppcMovemask8(std::bit_cast<__vector unsigned char>(value));
++    if (!mask)
++        return std::nullopt;
++    return std::countr_zero(mask) >> 1;
+ #else
+     // Incoming value is a comparison result, where each vector element is either all 1s or 0s.
+     if (!isNonZero(value))
+         return std::nullopt;
+     constexpr simde_uint16x8_t indexMask { 0, 1, 2, 3, 4, 5, 6, 7 };
+-    // Found elements are all-1 and the other elements are 0. But it is possible that this vector
+-    // includes multiple found characters. We perform [0, 1, 2, 3, 4, 5, 6, 7] OR-NOT with this value,
+-    // to assign the index to found characters.
+-    // Find the smallest value. Because of [0, 1, 2, 3, 4, 5, 6, 7], the value should be index in this vector.
+-    // If the index less than length, it is within the requested pointer. Otherwise, nullptr.
+-    //
+-    // Example
+-    //     value       |0|0|0|X|0|X|0|0| (X is all-one)
+-    //     not-value   |X|X|X|0|X|0|X|X|
+-    //     index-value |0|1|2|3|4|5|6|7|
+-    //     ranked      |X|X|X|3|X|5|X|X|
+-    //     index       3, the smallest number from this vector, and it is the same to the index.
+     return simde_vminvq_u16(simde_vornq_u16(indexMask, value));
+ #endif
+ }
+@@ -457,6 +479,11 @@ ALWAYS_INLINE std::optional<uint8_t> findFirstNonZeroIndex(simde_uint32x4_t valu
+     if (!mask)
+         return std::nullopt;
+     return std::countr_zero(mask) >> 2;
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    uint16_t mask = ppcMovemask8(std::bit_cast<__vector unsigned char>(value));
++    if (!mask)
++        return std::nullopt;
++    return std::countr_zero(mask) >> 2;
+ #else
+     if (!isNonZero(value))
+         return std::nullopt;
+@@ -473,6 +500,11 @@ ALWAYS_INLINE std::optional<uint8_t> findFirstNonZeroIndex(simde_uint64x2_t valu
+     if (!mask)
+         return std::nullopt;
+     return std::countr_zero(mask) >> 3;
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    uint16_t mask = ppcMovemask8(std::bit_cast<__vector unsigned char>(value));
++    if (!mask)
++        return std::nullopt;
++    return std::countr_zero(mask) >> 3;
+ #else
+     simde_uint32x2_t reducedMask = simde_vmovn_u64(value);
+     if (!simde_vget_lane_u64(simde_vreinterpret_u64_u32(reducedMask), 0))
+@@ -490,6 +522,11 @@ ALWAYS_INLINE std::optional<uint8_t> findLastNonZeroIndex(simde_uint8x16_t value
+     if (!mask)
+         return std::nullopt;
+     return 15 - std::countl_zero(mask);
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    uint16_t mask = ppcMovemask8(std::bit_cast<__vector unsigned char>(value));
++    if (!mask)
++        return std::nullopt;
++    return 15 - std::countl_zero(mask);
+ #else
+     if (!isNonZero(value))
+         return std::nullopt;
+@@ -506,6 +543,11 @@ ALWAYS_INLINE std::optional<uint8_t> findLastNonZeroIndex(simde_uint16x8_t value
+     if (!mask)
+         return std::nullopt;
+     return (15 - std::countl_zero(mask)) >> 1;
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    uint16_t mask = ppcMovemask8(std::bit_cast<__vector unsigned char>(value));
++    if (!mask)
++        return std::nullopt;
++    return (15 - std::countl_zero(mask)) >> 1;
+ #else
+     if (!isNonZero(value))
+         return std::nullopt;
+@@ -522,6 +564,11 @@ ALWAYS_INLINE std::optional<uint8_t> findLastNonZeroIndex(simde_uint32x4_t value
+     if (!mask)
+         return std::nullopt;
+     return (15 - std::countl_zero(mask)) >> 2;
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    uint16_t mask = ppcMovemask8(std::bit_cast<__vector unsigned char>(value));
++    if (!mask)
++        return std::nullopt;
++    return (15 - std::countl_zero(mask)) >> 2;
+ #else
+     if (!isNonZero(value))
+         return std::nullopt;
+@@ -538,6 +585,11 @@ ALWAYS_INLINE std::optional<uint8_t> findLastNonZeroIndex(simde_uint64x2_t value
+     if (!mask)
+         return std::nullopt;
+     return (15 - std::countl_zero(mask)) >> 3;
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    uint16_t mask = ppcMovemask8(std::bit_cast<__vector unsigned char>(value));
++    if (!mask)
++        return std::nullopt;
++    return (15 - std::countl_zero(mask)) >> 3;
+ #else
+     simde_uint32x2_t reducedMask = simde_vmovn_u64(value);
+     if (!simde_vget_lane_u64(simde_vreinterpret_u64_u32(reducedMask), 0))
+diff --git i/Source/WTF/wtf/text/FastCharacterComparison.h w/Source/WTF/wtf/text/FastCharacterComparison.h
+index 6644006..37a4bf0 100644
+--- i/Source/WTF/wtf/text/FastCharacterComparison.h
++++ w/Source/WTF/wtf/text/FastCharacterComparison.h
+@@ -76,7 +76,7 @@ namespace WTF {
+ #define COMPARE_2UCHARS(address, char1, char2) \
+     ((reinterpret_cast_ptr<const uint32_t*>(address))[0] == UCHARPAIR_TOUINT32(char1, char2))
+ 
+-#if CPU(X86_64) || CPU(ARM64)
++#if CPU(X86_64) || CPU(ARM64) || CPU(PPC64LE)
+ 
+ #define COMPARE_4CHARS(address, char1, char2, char3, char4) \
+     ((reinterpret_cast_ptr<const uint32_t*>(address))[0] == CHARQUAD_TOUINT32(char1, char2, char3, char4))
+diff --git i/Source/WTF/wtf/text/StringCommon.cpp w/Source/WTF/wtf/text/StringCommon.cpp
+index a22f2f9..93504ae 100644
+--- i/Source/WTF/wtf/text/StringCommon.cpp
++++ w/Source/WTF/wtf/text/StringCommon.cpp
+@@ -37,8 +37,6 @@ const float* findFloatAlignedImpl(const float* pointer, float target, size_t len
+ {
+     ASSERT(!(reinterpret_cast<uintptr_t>(pointer) & 0b11));
+ 
+-    constexpr simde_uint32x4_t indexMask { 0, 1, 2, 3 };
+-
+     ASSERT(length);
+     ASSERT(!(reinterpret_cast<uintptr_t>(pointer) & 0xf));
+     ASSERT((reinterpret_cast<uintptr_t>(pointer) & ~static_cast<uintptr_t>(0xf)) == reinterpret_cast<uintptr_t>(pointer));
+@@ -50,11 +48,8 @@ const float* findFloatAlignedImpl(const float* pointer, float target, size_t len
+     while (true) {
+         simde_float32x4_t value = simde_vld1q_f32(cursor);
+         simde_uint32x4_t mask = simde_vceqq_f32(value, targetsVector);
+-        if (simde_vget_lane_u64(simde_vreinterpret_u64_u16(simde_vmovn_u32(mask)), 0)) {
+-            simde_uint32x4_t ranked = simde_vornq_u32(indexMask, mask);
+-            uint32_t index = simde_vminvq_u32(ranked);
+-            return (index < length) ? cursor + index : nullptr;
+-        }
++        if (auto index = SIMD::findFirstNonZeroIndex(mask))
++            return (index.value() < length) ? cursor + index.value() : nullptr;
+         if (length <= stride)
+             return nullptr;
+         length -= stride;
+@@ -96,8 +91,6 @@ const double* findDoubleAlignedImpl(const double* pointer, double target, size_t
+ SUPPRESS_NODELETE SUPPRESS_ASAN
+ const Latin1Character* find8NonASCIIAlignedImpl(std::span<const Latin1Character> data)
+ {
+-    constexpr simde_uint8x16_t indexMask { 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15 };
+-
+     auto* pointer = data.data();
+     auto length = data.size();
+     ASSERT(length);
+@@ -111,11 +104,8 @@ const Latin1Character* find8NonASCIIAlignedImpl(std::span<const Latin1Character>
+     while (true) {
+         simde_uint8x16_t value = simde_vld1q_u8(cursor);
+         simde_uint8x16_t mask = simde_vcgeq_u8(value, charactersVector);
+-        if (simde_vmaxvq_u8(mask)) {
+-            simde_uint8x16_t ranked = simde_vornq_u8(indexMask, mask);
+-            uint8_t index = simde_vminvq_u8(ranked);
+-            return std::bit_cast<const Latin1Character*>((index < length) ? cursor + index : nullptr);
+-        }
++        if (auto index = SIMD::findFirstNonZeroIndex(mask))
++            return std::bit_cast<const Latin1Character*>((index.value() < length) ? cursor + index.value() : nullptr);
+         if (length <= stride)
+             return nullptr;
+         length -= stride;
+@@ -130,8 +120,6 @@ const char16_t* find16NonASCIIAlignedImpl(std::span<const char16_t> data)
+     auto length = data.size();
+     ASSERT(!(reinterpret_cast<uintptr_t>(pointer) & 0x1));
+ 
+-    constexpr simde_uint16x8_t indexMask { 0, 1, 2, 3, 4, 5, 6, 7 };
+-
+     ASSERT(length);
+     ASSERT(!(reinterpret_cast<uintptr_t>(pointer) & 0xf));
+     ASSERT((reinterpret_cast<uintptr_t>(pointer) & ~static_cast<uintptr_t>(0xf)) == reinterpret_cast<uintptr_t>(pointer));
+@@ -143,11 +131,8 @@ const char16_t* find16NonASCIIAlignedImpl(std::span<const char16_t> data)
+     while (true) {
+         simde_uint16x8_t value = simde_vld1q_u16(cursor);
+         simde_uint16x8_t mask = simde_vcgeq_u16(value, charactersVector);
+-        if (simde_vget_lane_u64(simde_vreinterpret_u64_u8(simde_vmovn_u16(mask)), 0)) {
+-            simde_uint16x8_t ranked = simde_vornq_u16(indexMask, mask);
+-            uint16_t index = simde_vminvq_u16(ranked);
+-            return std::bit_cast<const char16_t*>((index < length) ? cursor + index : nullptr);
+-        }
++        if (auto index = SIMD::findFirstNonZeroIndex(mask))
++            return std::bit_cast<const char16_t*>((index.value() < length) ? cursor + index.value() : nullptr);
+         if (length <= stride)
+             return nullptr;
+         length -= stride;
+diff --git i/Source/WTF/wtf/text/StringCommon.h w/Source/WTF/wtf/text/StringCommon.h
+index ae0e299..d6f8d5c 100644
+--- i/Source/WTF/wtf/text/StringCommon.h
++++ w/Source/WTF/wtf/text/StringCommon.h
+@@ -112,7 +112,7 @@ template<typename T>
+ concept OneByteCharacterType = std::is_same_v<std::remove_const_t<T>, Latin1Character> || std::is_same_v<std::remove_const_t<T>, char8_t> || std::is_same_v<std::remove_const_t<T>, char>;
+ 
+ // Do comparisons 8 or 4 bytes-at-a-time on architectures where it's safe.
+-#if (CPU(X86_64) || CPU(ARM64)) && !ASAN_ENABLED
++#if (CPU(X86_64) || CPU(ARM64) || CPU(PPC64LE)) && !ASAN_ENABLED
+ template<OneByteCharacterType CharacterType>
+ SUPPRESS_NODELETE ALWAYS_INLINE bool NODELETE equal(const CharacterType* a, std::span<const CharacterType> b)
+ {
+@@ -171,6 +171,30 @@ SUPPRESS_NODELETE ALWAYS_INLINE bool NODELETE equal(const CharacterType* a, std:
+         // Check last 16 bytes (may overlap with previous iteration).
+         return vminvq_u8(vceqq_u8(unalignedLoad<uint8x16_t>(a + length - 16), unalignedLoad<uint8x16_t>(b.data() + length - 16))) == 0xFF;
+     }
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    case 5: { // Length is between 17 and 32 inclusive.
++        auto v0a = unalignedLoad<__vector unsigned char>(a), v0b = unalignedLoad<__vector unsigned char>(b.data());
++        auto v1a = unalignedLoad<__vector unsigned char>(a + length - 16), v1b = unalignedLoad<__vector unsigned char>(b.data() + length - 16);
++        return vec_all_eq(v0a, v0b) && vec_all_eq(v1a, v1b);
++    }
++    case 6: { // Length is between 33 and 64 inclusive.
++        auto v0a = unalignedLoad<__vector unsigned char>(a), v0b = unalignedLoad<__vector unsigned char>(b.data());
++        auto v1a = unalignedLoad<__vector unsigned char>(a + 16), v1b = unalignedLoad<__vector unsigned char>(b.data() + 16);
++        auto v2a = unalignedLoad<__vector unsigned char>(a + length - 32), v2b = unalignedLoad<__vector unsigned char>(b.data() + length - 32);
++        auto v3a = unalignedLoad<__vector unsigned char>(a + length - 16), v3b = unalignedLoad<__vector unsigned char>(b.data() + length - 16);
++        return vec_all_eq(v0a, v0b) && vec_all_eq(v1a, v1b) && vec_all_eq(v2a, v2b) && vec_all_eq(v3a, v3b);
++    }
++    default: { // Length is longer than 64 bytes.
++        if (!vec_all_eq(unalignedLoad<__vector unsigned char>(a), unalignedLoad<__vector unsigned char>(b.data())))
++            return false;
++        unsigned i = 16;
++        unsigned end = length - 16;
++        for (; i < end; i += 16) {
++            if (!vec_all_eq(unalignedLoad<__vector unsigned char>(a + i), unalignedLoad<__vector unsigned char>(b.data() + i)))
++                return false;
++        }
++        return vec_all_eq(unalignedLoad<__vector unsigned char>(a + length - 16), unalignedLoad<__vector unsigned char>(b.data() + length - 16));
++    }
+ #else
+     default: // Length is longer than 16 bytes.
+         if (unalignedLoad<uint64_t>(a) != unalignedLoad<uint64_t>(b.data()))
+@@ -238,6 +262,30 @@ SUPPRESS_NODELETE ALWAYS_INLINE bool NODELETE equal(const char16_t* a, std::span
+         // Check last 8 char16_t (may overlap).
+         return vminvq_u16(vceqq_u16(unalignedLoad<uint16x8_t>(a + length - 8), unalignedLoad<uint16x8_t>(b.data() + length - 8))) == 0xFFFF;
+     }
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    case 4: { // Length is between 9 and 16 inclusive (18-32 bytes).
++        return vec_all_eq(unalignedLoad<__vector unsigned short>(a), unalignedLoad<__vector unsigned short>(b.data()))
++            && vec_all_eq(unalignedLoad<__vector unsigned short>(a + length - 8), unalignedLoad<__vector unsigned short>(b.data() + length - 8));
++    }
++    case 5: { // Length is between 17 and 32 inclusive (34-64 bytes).
++        return vec_all_eq(unalignedLoad<__vector unsigned short>(a), unalignedLoad<__vector unsigned short>(b.data()))
++            && vec_all_eq(unalignedLoad<__vector unsigned short>(a + 8), unalignedLoad<__vector unsigned short>(b.data() + 8))
++            && vec_all_eq(unalignedLoad<__vector unsigned short>(a + length - 16), unalignedLoad<__vector unsigned short>(b.data() + length - 16))
++            && vec_all_eq(unalignedLoad<__vector unsigned short>(a + length - 8), unalignedLoad<__vector unsigned short>(b.data() + length - 8));
++    }
++    default: { // Length is longer than 32 (64+ bytes).
++        if (!vec_all_eq(unalignedLoad<__vector unsigned short>(a), unalignedLoad<__vector unsigned short>(b.data())))
++            return false;
++        if (!vec_all_eq(unalignedLoad<__vector unsigned short>(a + 8), unalignedLoad<__vector unsigned short>(b.data() + 8)))
++            return false;
++        unsigned i = 16;
++        unsigned end = length - 8;
++        for (; i < end; i += 8) {
++            if (!vec_all_eq(unalignedLoad<__vector unsigned short>(a + i), unalignedLoad<__vector unsigned short>(b.data() + i)))
++                return false;
++        }
++        return vec_all_eq(unalignedLoad<__vector unsigned short>(a + length - 8), unalignedLoad<__vector unsigned short>(b.data() + length - 8));
++    }
+ #else
+     default: // Length is longer than 8 (16 bytes).
+         if (unalignedLoad<uint64_t>(a) != unalignedLoad<uint64_t>(b.data()))
+@@ -357,6 +405,46 @@ SUPPRESS_NODELETE ALWAYS_INLINE bool NODELETE equal(const Latin1Character* a, st
+     if (length == 1)
+         return *a == b.front();
+     return true;
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    ASSERT(b.size() <= std::numeric_limits<unsigned>::max());
++    unsigned length = b.size();
++    using VU8 = __vector unsigned char;
++    using VU64 = __vector unsigned long long;
++    const VU8 zero { };
++    if (length >= 8) {
++        auto widen8 = [&](const Latin1Character* p) ALWAYS_INLINE_LAMBDA {
++            uint64_t low8 = unalignedLoad<uint64_t>(p);
++            auto v8 = reinterpret_cast<VU8>(VU64 { low8, 0 });
++            return reinterpret_cast<__vector unsigned short>(vec_mergeh(v8, zero));
++        };
++        if (!vec_all_eq(widen8(a), unalignedLoad<__vector unsigned short>(b.data())))
++            return false;
++        for (unsigned i = length % 8; i < length; i += 8) {
++            if (!vec_all_eq(widen8(a + i), unalignedLoad<__vector unsigned short>(b.data() + i)))
++                return false;
++        }
++        return true;
++    }
++    if (length >= 4) {
++        auto read4 = [](const Latin1Character* p) ALWAYS_INLINE_LAMBDA {
++            uint64_t v64 = static_cast<uint64_t>(unalignedLoad<uint32_t>(p));
++            v64 = (v64 | (v64 << 16)) & 0x0000ffff0000ffffULL;
++            return (v64 | (v64 << 8)) & 0x00ff00ff00ff00ffULL;
++        };
++        return (read4(a) == unalignedLoad<uint64_t>(b.data()))
++            && (read4(a + (length % 4)) == unalignedLoad<uint64_t>(b.data() + (length % 4)));
++    }
++    if (length >= 2) {
++        auto read2 = [](const Latin1Character* p) ALWAYS_INLINE_LAMBDA {
++            uint32_t v32 = static_cast<uint32_t>(unalignedLoad<uint16_t>(p));
++            return (v32 | (v32 << 8)) & 0x00ff00ffUL;
++        };
++        return (read2(a) == unalignedLoad<uint32_t>(b.data()))
++            && (read2(a + (length % 2)) == unalignedLoad<uint32_t>(b.data() + (length % 2)));
++    }
++    if (length == 1)
++        return *a == b.front();
++    return true;
+ #else
+     for (size_t i = 0; i < b.size(); ++i) {
+         if (a[i] != b[i])
+@@ -463,7 +551,7 @@ template<typename CharacterTypeA, typename CharacterTypeB> SUPPRESS_NODELETE inl
+     ASSERT(a.size() >= lengthToCheck);
+     ASSERT(b.size() >= lengthToCheck);
+ 
+-#if CPU(ARM64) || CPU(X86_64)
++#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+     if constexpr (sizeof(CharacterTypeA) == sizeof(CharacterTypeB)) {
+         using UnsignedType = SameSizeUnsignedInteger<CharacterTypeA>;
+         constexpr size_t stride = SIMD::stride<UnsignedType>;
+@@ -1042,7 +1130,7 @@ ALWAYS_INLINE const Float16* NODELETE findFloat16(const Float16* pointer, Float1
+ 
+ WTF_EXPORT_PRIVATE const float* NODELETE findFloatAlignedImpl(const float* pointer, float target, size_t length);
+ 
+-#if CPU(ARM64)
++#if CPU(ARM64) || CPU(PPC64LE)
+ SUPPRESS_NODELETE ALWAYS_INLINE const float* NODELETE findFloat(const float* pointer, float target, size_t length)
+ {
+     constexpr size_t thresholdLength = 32;
+@@ -1112,7 +1200,7 @@ WTF_EXPORT_PRIVATE const char16_t* NODELETE find16NonASCIIAlignedImpl(std::span<
+ WTF_EXPORT_PRIVATE bool NODELETE isWellFormedUTF16(std::span<const char16_t>);
+ WTF_EXPORT_PRIVATE void NODELETE toWellFormedUTF16(std::span<const char16_t> input, std::span<char16_t> output);
+ 
+-#if CPU(ARM64)
++#if CPU(ARM64) || CPU(PPC64LE)
+ SUPPRESS_NODELETE ALWAYS_INLINE const Latin1Character* NODELETE find8NonASCII(std::span<const Latin1Character> data)
+ {
+     constexpr size_t thresholdLength = 16;
+@@ -1274,7 +1362,7 @@ SUPPRESS_NODELETE inline bool NODELETE equalLettersIgnoringASCIICaseWithLength(s
+     ASSERT(characters.size() >= length);
+     ASSERT(lowercaseLetters.size() >= length);
+ 
+-#if CPU(ARM64) || CPU(X86_64)
++#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+     if constexpr (sizeof(CharacterType) == sizeof(OneByteCharacterType)) {
+         using UnsignedType = SameSizeUnsignedInteger<CharacterType>;
+         constexpr size_t stride = SIMD::stride<UnsignedType>;
+@@ -1535,6 +1623,24 @@ inline void copyElements(std::span<uint16_t> destinationSpan, std::span<const ui
+     // Handle remaining elements.
+     while (destination != end)
+         *destination++ = *source++;
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    const auto* end = destination + length;
++    const __vector unsigned char zero { };
++    if (length >= 32) {
++        const auto* simdEnd = destination + (length & ~31);
++        do {
++            auto b0 = vec_xl(0, source);
++            auto b1 = vec_xl(16, source);
++            source += 32;
++            vec_xst(reinterpret_cast<__vector unsigned short>(vec_mergeh(b0, zero)), 0, destination);
++            vec_xst(reinterpret_cast<__vector unsigned short>(vec_mergel(b0, zero)), 16, destination);
++            vec_xst(reinterpret_cast<__vector unsigned short>(vec_mergeh(b1, zero)), 32, destination);
++            vec_xst(reinterpret_cast<__vector unsigned short>(vec_mergel(b1, zero)), 48, destination);
++            destination += 32;
++        } while (destination != simdEnd);
++    }
++    while (destination != end)
++        *destination++ = *source++;
+ #else
+     for (unsigned i = 0; i < length; ++i)
+         destination[i] = source[i];
+@@ -1616,6 +1722,20 @@ inline void copyElements(std::span<uint8_t> destinationSpan, std::span<const uin
+         } while (destination != simdEnd);
+     }
+ 
++    while (destination != end)
++        *destination++ = static_cast<uint8_t>(*source++);
++#elif CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    const uint8_t* const end = destination + length;
++    if (length >= 16) {
++        const uint8_t* const simdEnd = destination + (length & ~15);
++        do {
++            auto s0 = vec_xl(0, source);
++            auto s1 = vec_xl(16, source);
++            source += 16;
++            vec_xst(vec_pack(s0, s1), 0, destination);
++            destination += 16;
++        } while (destination != simdEnd);
++    }
+     while (destination != end)
+         *destination++ = static_cast<uint8_t>(*source++);
+ #else
+@@ -1806,7 +1926,7 @@ ALWAYS_INLINE bool charactersContain(std::span<const CharacterType> span)
+     auto* data = span.data();
+     size_t length = span.size();
+ 
+-#if CPU(ARM64) || CPU(X86_64)
++#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+     constexpr size_t stride = SIMD::stride<CharacterType>;
+     using UnsignedType = SameSizeUnsignedInteger<CharacterType>;
+     using BulkType = decltype(SIMD::load(static_cast<const UnsignedType*>(nullptr)));
