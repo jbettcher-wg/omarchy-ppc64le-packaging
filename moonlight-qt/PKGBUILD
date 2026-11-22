@@ -1,38 +1,22 @@
-# ppc64le: added powerpc64le to arch(). That was the only change needed.
-#
 # Maintainer: Sven-Hendrik Haase <svenstaro@archlinux.org>
 # Contributor: Konstantin Liberty <jon9097 at gmail dot com>
 # Contributor: Cedric Girard <cgirard [dot] archlinux [at] valinor [dot] fr>
 # Contributor: Michael Herzberg <{firstname}@{firstinitial}{lastname}.de>
 pkgname=moonlight-qt
-pkgver=6.1.0
-pkgrel=8
+pkgver=6.2.0
+pkgrel=3
 pkgdesc='GameStream client for PCs'
-arch=('x86_64' 'powerpc64le')
+arch=('x86_64' powerpc64le)
 license=('GPL-3.0-or-later')
 url='https://moonlight-stream.org'
 depends=('qt6-base' 'qt6-declarative' 'qt6-svg' 'ffmpeg' 'sdl2_ttf' 'sdl2')
 makedepends=('vulkan-headers')
 optdepends=('libva-intel-driver: hardware acceleration for Intel GPUs GMA 4500 (2008) up to Coffee Lake (2017)'
   'intel-media-driver: hardware acceleration for Intel GPUs starting from Broadwell (2014) and newer (e.g. Intel Arc)')
-source=("https://github.com/moonlight-stream/${pkgname}/releases/download/v${pkgver}/MoonlightSrc-${pkgver}.tar.gz"
-        13880353d8741ae331bf13433c5ad80071d5f44f.patch
-        6ce02616f04fb83cd7c5d1492b03367f2220ac46.patch)
-# The two ffmpeg 9 fixes were fetched from GitHub's generated
-# /commit/<sha>.patch endpoint, whose bytes are not stable: the recorded
-# sha512sums stopped matching what GitHub serves, failing the build on a
-# recipe that had not changed. Vendored here so the package builds from the
-# exact bytes it was tested against. Content is unchanged -- these are the
-# same two upstream commits, byte-for-byte what that endpoint serves today.
-sha512sums=('390fe3f686c86a52dd0ff4b67e8e8beb6edcb175ddf92bc5de11d92ffdaf0b6a8d76be781c483b685626c705e63f07e156506112923c848a4a798ba703254829'
-            'c96ba9a45941c091395f4f29949fbe7ff2063dfebf6270c5b3433f6b5e67d681b9238ad959d6852366facd44bc2948bfffcf6703d78cdff5127d561b0f9ea19e'
-            'c16343c518a138ac50cbce4d491590804413985ef28f63801bbfe792074730cc151c9e84e70369a6435d2637f8ef7a4a3320ba937ecaeb05799efb5e10553987')
+source=("https://github.com/moonlight-stream/${pkgname}/releases/download/v${pkgver}/MoonlightSrc-${pkgver}.tar.gz")
+sha512sums=('fcc3a3cc1d85e66029c44b380070414b7efee21156e00addd02caa7380e590b75afef5f2ce37628ce59c10a05d9f1fc27338474fd669fd69b023481b68063380')
 
 prepare() {
-  # Fix compilation with ffmpeg 9
-  patch -Np1 -i 13880353d8741ae331bf13433c5ad80071d5f44f.patch
-  patch -Np1 -i 6ce02616f04fb83cd7c5d1492b03367f2220ac46.patch
-
   qmake6 \
     QMAKE_CFLAGS="$CFLAGS" \
     QMAKE_CXXFLAGS="$CXXFLAGS" \

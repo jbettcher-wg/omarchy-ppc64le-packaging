@@ -3,12 +3,12 @@
 # Contributor: Stijn Segers <francesco dot borromini at gmail dot com>
 
 pkgname=freerdp
-pkgver=3.32.0
+pkgver=3.33.1
 _libver=${pkgver/.*/}
-pkgrel=1.1
+pkgrel=2
 epoch=2
 pkgdesc="Free implementation of the Remote Desktop Protocol (RDP)"
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 url="https://www.freerdp.com/"
 license=(Apache-2.0)
 depends=(
@@ -32,6 +32,7 @@ depends=(
   libxtst
   sdl3
   sdl3_ttf
+  sndio
   wayland
 )
 makedepends=(
@@ -69,8 +70,8 @@ provides=(
 source=(
   "git+https://github.com/$pkgname/$pkgname#tag=$pkgver"
 )
-sha512sums=('3804842514e39c4fa09d5e6348a08ac37e5c6f8d95e62a721ed141fb3b3cfced6eeedf9c06cf04c6af9066343b77e11c0fbde22d7caeaf4dee7adbbfaedc089b')
-b2sums=('fdc25bcf8ba9f3714e092a10ca856a59c1604b2a6ced2304bf05f7fcc5a80963f1587b52c75e8439eb8d80573653c8ad0ba101af305efcc392989cd63ac1ff84')
+sha512sums=('6b871f9ed565042a8b9b20ac658ae3131ab55618170d3f55e4bd5d25ad7f6fadc01b27aec6ee780eabcd5ae83a83a1b63f67b2176bc37c91610b6573fa32d5d3')
+b2sums=('4c4f77311824dc5f913544e7367b06918de49b4fcf5164216d3e665c716382b21b0e0ddec81a0442ad5e9cc88dbe8a5e2d1b4a0688d9062f58272100d18bf1cc')
 
 build() {
   # gcc14 buildfix

@@ -1,12 +1,11 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer : Daniel Bermond <dbermond@archlinux.org>
 # Contributor: Eric Bélanger <eric@archlinux.org>
 
 pkgname=xine-lib
 pkgver=1.2.13
-pkgrel=17
+pkgrel=26
 pkgdesc='Multimedia playback engine'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://www.xine-project.org'
 license=('GPL-2.0-or-later' 'LGPL-2.0-or-later')
 depends=('ffmpeg' 'libjpeg-turbo' 'libpng' 'libx11' 'libxcb' 'libxext'
@@ -71,8 +70,7 @@ build() {
         --prefix='/usr' \
         --enable-antialiasing \
         --with-external-dvdnav \
-        --with-wavpack \
-        --disable-sndio  # as in [base]; host sndio was autodetected, undeclared
+        --with-wavpack
     sed -i 's/ -shared / -Wl,-O1,--as-needed\0/g' libtool
     make
 }

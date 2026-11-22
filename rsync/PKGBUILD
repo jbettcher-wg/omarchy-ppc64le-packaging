@@ -1,12 +1,11 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Christian Hesse <mail@eworm.de>
 # Maintainer: T.J. Townsend <blakkheim@archlinux.org>
 
 pkgname=rsync
-pkgver=3.5.0
-pkgrel=1
+pkgver=3.5.2
+pkgrel=3
 pkgdesc='A fast and versatile file copying tool for remote and local files'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://rsync.samba.org/'
 license=('GPL-3.0-or-later')
 depends=('acl' 'libacl.so' 'lz4' 'openssl' 'popt' 'xxhash' 'libxxhash.so'
@@ -15,13 +14,17 @@ optdepends=('python: for rrsync')
 makedepends=('git' 'python-commonmark')
 backup=('etc/rsyncd.conf')
 validpgpkeys=('0048C8B026D4C96F0E589C2F6C859FB14B96A8C5'  # Wayne Davison <wayned@users.sourceforge.net>
-              '9FEF112DCE19A0DC7E882CB81BB24997A8535F6F') # Andrew Tridgell <andrew@tridgell.net
+              '9FEF112DCE19A0DC7E882CB81BB24997A8535F6F'  # Andrew Tridgell <andrew@tridgell.net
+              'C0E1054505704F757D925AB26A64E8AA2EFBCF5D') # Zen Dodd <mail@steadytao.com>
+              
 source=("git+https://github.com/RsyncProject/rsync.git?signed#tag=v${pkgver}"
         'rsyncd.conf')
-sha256sums=('d19b9582e87d31f71780fb7ad7971e12a6034ca51323c2e4a2982ba31f4ad9b1'
+sha256sums=('ecca327979d221f965942f6a052a9a5e821dea6c3353531588a3b374c9cf278a'
             '733ccb571721433c3a6262c58b658253ca6553bec79c2bdd0011810bb4f2156b')
 
 _backports=(
+ # syscall: skip unsupported symlink chmod
+ 'ea645201fefbba7f6b6b22b621856dba3c01cdd3'
 )
 
 _reverts=(
