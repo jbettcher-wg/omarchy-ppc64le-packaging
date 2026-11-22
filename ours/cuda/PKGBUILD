@@ -181,9 +181,9 @@ package_cuda() {
   cd "${_prepdir}"
   cp -al * "${pkgdir}"
 
-  # remove broken links
-  rm "${pkgdir}"/opt/cuda/include/include
-  rm "${pkgdir}"/opt/cuda/lib64/lib64
+  # remove broken links (the x86_64 payload has them; ppc64le may not)
+  rm -f "${pkgdir}"/opt/cuda/include/include
+  rm -f "${pkgdir}"/opt/cuda/lib64/lib64
 
   rm -r "${pkgdir}"/opt/cuda/{bin/nvvp,bin/computeprof,libnvvp,nsight*}
 }
