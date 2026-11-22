@@ -56,10 +56,14 @@ build() {
     --prefix=/usr \
     --sysconfdir=/etc \
     --localstatedir=/var \
-    --disable-ruby --disable-java --disable-csharp
+    --disable-ruby --disable-java --disable-csharp \
+    ac_cv_path_LATEX=no
   # (Arch's package has the C++ and Python bindings only; configure enables
   # whatever it can find, and a bq sysroot has Ruby -- whose binding does not
   # build under gcc 16: incompatible pointer types, implicit _caca_alloc2d.)
+  # ac_cv_path_LATEX=no: the doxygen HTML, as Arch's clean chroot builds it,
+  # and no PDF manual. The sysroot stages TeX Live, so configure found
+  # pdflatex and refman.tex failed to build.
   sed -i -e 's/ -shared / -Wl,-O1,--as-needed\0/g' libtool
   make
 }

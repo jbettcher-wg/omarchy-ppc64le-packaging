@@ -36,7 +36,12 @@ build() {
   CFLAGS+=" -std=gnu17"
   # --build: the bundled config.guess predates ppc64le ("cannot guess build
   # type"); Arch POWER passes it the same way.
-  ./configure --prefix=/usr --mandir=/usr/share/man --build=${CHOST}
+  # env -u CC: configure.in runs AC_PROG_CC only `if test -z "$CC"`, and this
+  # host's makepkg.conf exports CC. The compiler probe then never ran,
+  # $ac_objext stayed empty, every test looked for `conftest.` instead of
+  # conftest.o, and configure died on "No 16 bit type found". AC_PROG_CC
+  # finds the same gcc itself.
+  env -u CC ./configure --prefix=/usr --mandir=/usr/share/man --build=${CHOST}
   make
 }
 
