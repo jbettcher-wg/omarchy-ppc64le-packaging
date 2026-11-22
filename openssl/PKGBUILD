@@ -1,15 +1,10 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Pierre Schmitz <pierre@archlinux.de>
 
-# stripping takes ages due to docs
-apb_output_timeout=7200
-
 pkgname=openssl
-pkgver=3.6.3
+pkgver=4.1.0
 pkgrel=1
 pkgdesc='The Open Source toolkit for cryptography and Transport Layer Security'
-#arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
-arch=(powerpc64 powerpc64le)
+arch=('x86_64' powerpc64le)
 url='https://www.openssl.org'
 license=('Apache-2.0')
 depends=('brotli' 'glibc' 'zlib' 'zstd')
@@ -20,11 +15,10 @@ provides=('libcrypto.so' 'libssl.so')
 backup=('etc/ssl/openssl.cnf')
 source=("https://github.com/${pkgname}/${pkgname}/releases/download/${pkgname}-${pkgver}/${pkgname}-${pkgver}.tar.gz"{,.asc}
         'ca-dir.patch')
-sha256sums=('243a86649cf6f23eeb6a2ff2456e09e5d77dd9018a54d3d96b0c6bdd6ba6c7f1'
+sha256sums=('50c17baf54cb008f6ce42d50deb4b28050a1aad711636cabd4b241c7e90cc2fd'
             'SKIP'
             '0a32d9ca68e8d985ce0bfef6a4c20b46675e06178cc2d0bf6d91bd6865d648b7')
-validpgpkeys=('EFC0A467D613CB83C7ED6D30D894E2CE8B3D79F5'
-              'BA5473A2B0587B07FB27CF2D216094DFD0CB81EF')
+validpgpkeys=('B146647E45A7B33947AB226B2A2C87D161692D40')
 
 prepare() {
 	cd "$srcdir/$pkgname-$pkgver"
@@ -34,45 +28,29 @@ prepare() {
 }
 
 build() {
-	# bring pod2man into path
-	export PATH=$PATH:/usr/bin/core_perl
-
 	cd "$srcdir/$pkgname-$pkgver"
 
 	local _platform="linux-$CARCH"
-	local _options="enable-ec_nistp_64_gcc_128"
 	case "${CARCH}" in
-	riscv64)
+	"riscv64")
 		_platform="linux64-$CARCH"
-	;;
-	powerpc)
-		_platform="linux-ppc"
-		_options="no-asm"
-	;;
-	powerpc64)
-		_platform="linux-ppc64"
-		_options="no-asm no-tests no-unit-test"
-	;;
-	powerpc64le)
+		;;
+	"powerpc64le")
+		# OpenSSL's target is linux-ppc64le; linux-$CARCH is not one
 		_platform="linux-ppc64le"
-		_options="enable-ec_nistp_64_gcc_128"
-	;;
+		;;
 	esac
 
 
 	./Configure --prefix=/usr --openssldir=/etc/ssl --libdir=lib \
 		shared enable-ktls enable-brotli enable-zlib enable-zstd \
-		${_options} ${_platform}
+		enable-ec_nistp_64_gcc_128 ${_platform}
 
 	make depend
 	make
 }
 
 check() {
-	# these take waay too long, let them run on more major upgrades
-	# only
-	return 0
-
 	cd "$srcdir/$pkgbase-$pkgver"
 
 	# the test fails due to missing write permissions in /etc/ssl
