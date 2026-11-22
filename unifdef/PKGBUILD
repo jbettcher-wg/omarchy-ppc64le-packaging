@@ -13,6 +13,8 @@ sha256sums=('fba564a24db7b97ebe9329713ac970627b902e5e9e8b14e19e024eb6e278d10b')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
+  # unifdef.c names a variable constexpr, a keyword in C23 (gcc 16's default)
+  CFLAGS+=" -std=gnu17"
   make clean
   make
 }
