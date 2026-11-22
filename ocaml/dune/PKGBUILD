@@ -12,6 +12,13 @@ arch=(x86_64 powerpc64le)
 url="https://github.com/ocaml/dune"
 license=('MIT')
 depends=('glibc' 'ocaml' 'ocaml-csexp' 'ocaml-pp' 'ocaml-re')
+# Bootstrap: ocaml-re needs dune >= 3.15 to build, and this dune depends on
+# ocaml-re at run time. dune itself builds from its own bootstrap (_boot),
+# so a first pass with _bootstrap=1 in the environment leaves ocaml-re out
+# of depends; ocaml-re builds with it; then dune is built again normally.
+if (( ${_bootstrap:-0} )); then
+  depends=('glibc' 'ocaml' 'ocaml-csexp' 'ocaml-pp')
+fi
 makedepends=('git' 'ocaml-compiler-libs' 'ocaml-findlib')
 optdepends=()
 provides=('dune-configurator')
