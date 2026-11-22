@@ -80,6 +80,14 @@ build() {
     -S $pkgname-$pkgver
     -W no-dev
   )
+  # mixxx switches to lld or mold by itself whenever one is on PATH. Arch's
+  # clean chroot has neither, so it links with GNU ld; our build sandbox sees
+  # the whole pool, which includes lld 23, and lld cannot read GCC's LTO
+  # objects ("undefined symbol: main"). On ppc64le, LLD also mishandles TLS
+  # relaxation in GCC-built code. Pin the linker Arch actually uses.
+  case "${CARCH}" in
+    powerpc64le) cmake_options+=(-D LLD_SUPPORT=OFF -D MOLD_SUPPORT=OFF) ;;
+  esac
 
   export PKG_CONFIG_PATH=/usr/lib/taglib1/pkgconfig
   cmake "${cmake_options[@]}"
