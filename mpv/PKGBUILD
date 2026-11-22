@@ -58,6 +58,10 @@ build() {
     -Dsdl2-audio=enabled
     -Dsdl2-video=enabled
     -Dsdl2-gamepad=enabled
+    # The Lua this package depends on (luajit). With "auto", meson takes the
+    # first Lua it finds; a bq sysroot held a stray lua52.pc without its
+    # library, and the link failed on -llua5.2.
+    -Dlua=luajit
   )
 
   arch-meson "${pkgname}" build "${_meson_options[@]}"
