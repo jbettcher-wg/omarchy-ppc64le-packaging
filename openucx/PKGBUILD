@@ -24,7 +24,7 @@ makedepends=(
 # rocm-language-runtime is Arch's ROCm 10 meta; ppc64le's ROCm is the 7.2.4
 # stack in our pools, which has no such meta -- name its runtime directly.
 makedepends_x86_64=(rocm-language-runtime)
-makedepends_powerpc64le=(hsa-rocr hip-runtime-amd gcc13)
+makedepends_powerpc64le=(hsa-rocr hip-runtime-amd gcc13 patchelf)
 optdepends=(
   'rdma-core: for InfiniBand and RDMA support'
   'cuda: for CUDA support'
@@ -94,6 +94,22 @@ package() {
   export CXXFLAGS="${CXXFLAGS/_FORTIFY_SOURCE=3/_FORTIFY_SOURCE=2}"
 
   make DESTDIR="$pkgdir" install -C $_name-$pkgver
+
+  # ppc64le: UCX's ROCm check bakes RUNPATH /opt/rocm/{hip/lib,lib,lib64} into
+  # every ROCm module (libucm_rocm, libuct_rocm, libucx_perftest_rocm, ...),
+  # which elf-pathguard refuses. What they need (libhsa-runtime64.so.1) is in
+  # /opt/rocm/lib, which rocm-core's /etc/ld.so.conf.d/rocm.conf already gives
+  # the loader. Drop only the /opt/rocm entries, from whatever ELF has them.
+  if [[ ${CARCH} == powerpc64le ]]; then
+    local _so _rp _new
+    while IFS= read -r -d '' _so; do
+      _rp=$(patchelf --print-rpath "$_so" 2>/dev/null) || continue
+      [[ $_rp == */opt/rocm* ]] || continue
+      _new=$(tr ':' '\n' <<< "$_rp" | grep -v '^/opt/rocm' | paste -sd:)
+      if [[ -n $_new ]]; then patchelf --set-rpath "$_new" "$_so"
+      else patchelf --remove-rpath "$_so"; fi
+    done < <(find "$pkgdir"/usr -type f \( -name '*.so*' -o -perm -u+x \) -print0)
+  fi
 
   # install the license
   install -vDm 644 $_name-$pkgver/LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
