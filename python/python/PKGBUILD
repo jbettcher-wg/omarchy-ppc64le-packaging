@@ -9,19 +9,19 @@ shopt -s extglob
 
 pkgbase=python
 pkgname=(python python-tests)
-pkgver=3.14.7
+pkgver=3.14.10
 pkgrel=1
 _pybasever=${pkgver%.*}
 pkgdesc="The Python programming language"
-arch=('x86_64' 'powerpc64le' 'powerpc64' 'powerpc')
+arch=('x86_64' powerpc64le)
 license=('PSF-2.0')
 url="https://www.python.org/"
-depends=('bzip2' 'expat' 'gdbm' 'libffi' 'libnsl' 'libxcrypt' 'openssl' 'zlib' 'tzdata' 'mpdecimal' 'zstd')
+depends=('bzip2' 'expat' 'gdbm' 'libffi' 'libnsl' 'libxcrypt' 'openssl-3' 'zlib' 'tzdata' 'mpdecimal' 'zstd')
 makedepends=('tk' 'sqlite' 'bluez-libs' 'llvm' 'gdb' 'xorg-server-xvfb' 'ttf-font')
 source=("https://www.python.org/ftp/python/${pkgver%rc*}/Python-${pkgver}.tar.xz"
         EXTERNALLY-MANAGED
         python-posix-2024.patch::https://github.com/python/cpython/commit/927eb448aad6436d794ec9f55780013e25609600.patch)
-sha512sums=('3d4e2e2f983b320dec47005c408d7178d3656a6de0c4430ce21514797174b972f461200898b25d3dfac2a455019ef87e45d0fb2bb6ec2ca887124d10037a2a07'
+sha512sums=('730ea64f7e8815a5e1a4280b1205d77719875de630e6807b3140987b44e7b91215918cf75ed77250cf6feb5de98ff4175555cbba96eaf32564d2f421e723994a'
             '62a6fbfbaeaa3ba7c54e109d9c3b7f67e73bb21986da4c1fcc5d28cca83d71e0fcae28e1fc70ee8ddce7dea8cd0b64e18d1031dae3a2eae5eaa379c53efd53a0'
             '4068d770c906757e7db1f16672f19d31bc75c73eec542c9eb9a7181ff486b898a97874f798bc655b0390cf4880096da1659b0012fad7bea587a1713c9ab8efc7')
 validpgpkeys=('0D96DF4D4110E5C43FBFB17F2D347EA6AA65421D'  # Ned Deily (Python release signing key) <nad@python.org>
@@ -42,17 +42,13 @@ prepare() {
 }
 
 build() {
-  # PGO uses the test suite as its profiling workload. test_pickle's
-  # test_unpickle_module_race writes into /usr/lib/python*/site-packages,
-  # which is read-only under the build sandbox's --ro-overlay, so it errors
-  # and takes the whole build down. Exclude that one test; the resulting
-  # profile is unaffected.
   cd Python-${pkgver}
 
   # PGO should be done with -O3
   CFLAGS="${CFLAGS/-O2/-O3} -ffat-lto-objects"
 
   # Disable bundled pip & setuptools
+  PKG_CONFIG_PATH=/usr/lib/openssl-3/pkgconfig \
   ./configure --prefix=/usr \
               --enable-shared \
               --with-computed-gotos \
@@ -70,6 +66,11 @@ build() {
   export servernum=99
   while ! xvfb-run -a -n "$servernum" /bin/true 2>/dev/null; do servernum=$((servernum+1)); done
 
+  # PGO uses the test suite as its profiling workload. test_pickle's
+  # test_unpickle_module_race writes into /usr/lib/python*/site-packages,
+  # which is read-only under the build sandbox's --ro-overlay, so it errors
+  # and takes the whole build down. Exclude that one test; the resulting
+  # profile is unaffected.
   LC_CTYPE=en_US.UTF-8 xvfb-run -s "-screen 0 1920x1080x16 -ac +extension GLX" -a -n "$servernum" make EXTRA_CFLAGS="$CFLAGS" PROFILE_TASK="-m test --pgo -x test_pickle"
 }
 

@@ -1,34 +1,23 @@
 # `adios2`
 
-Arch's recipe with CUDA and the Python bindings disabled.
+Arch's recipe, with CUDA limited to x86_64.
 
-Arch builds ADIOS2 with `-DADIOS2_USE_CUDA=ON` and `cuda` in `makedepends`.
-There is no CUDA toolkit for ppc64le, so cmake dies at
+Arch builds ADIOS2 with `-DADIOS2_USE_CUDA=ON`, `cuda` in `makedepends` and
+`CMAKE_CUDA_ARCHITECTURES` up to sm_121. The only ppc64le CUDA is our 12.4.1
+(NVIDIA's last ppc64le release), which cannot target sm_100 and newer. Its nvcc
+also needs gcc13 as host compiler, as nccl does. So on ppc64le
+`-DADIOS2_USE_CUDA=OFF`, and the `CMAKE_CUDA_*` knobs and `cuda` makedepend
+apply to x86_64 only. Enabling CUDA here would need the arch list cut to
+sm_75-sm_90 plus `NVCC_CCBIN=/usr/bin/g++-13`. That is a separate decision.
 
-    Could not find `nvcc` executable in any searched paths
-
-Everything else in the configure step succeeded — MPI, UCX and yaml-cpp all
-resolved — so `-DADIOS2_USE_CUDA=OFF` plus dropping the `CMAKE_CUDA_*` knobs
-handles that part.
-
-The Python bindings are off for a different reason. They use `nanobind`, whose
-cmake config does `find_dependency(tsl-robin-map)`, and `tsl-robin-map` is in no
-Arch POWER repository — it would have to be packaged too, for bindings nothing
-here consumes. `vtk`'s `IOADIOS2` module links ADIOS2's **C++** API, so
-`-DADIOS2_USE_Python=OFF` costs us nothing and removes both `nanobind` and
-`tsl-robin-map` from the closure.
-
-Re-enable if something ever wants `import adios2`; that means packaging
-`tsl-robin-map` (header-only, so it should be trivial) first.
+The Python bindings follow Arch again (2026-11-22, openssl 4 wave). They were
+off because nanobind's cmake config needs `tsl-robin-map`, which no ppc64le
+repo had. Now our tree builds `robin-map`, nanobind 3.1.0 is in both pools,
+and `python-mpi4py` builds here too.
 
 ## Why it is in our repo at all
 
-`vtk`'s `IOADIOS2` module needs it, and Arch POWER's `adios2` could not be
-staged: it depends on `mgard`, which pins `libprotobuf.so=34.1.0` while our repo
-ships protobuf 35, so `pacman -Sp adios2` fails to resolve the whole closure.
-`mgard` was rebuilt here against protobuf 35 (`mgard 1.6.0-12`), but a rebuilt
-`mgard` only helps once pacman's *sync* database sees it — and building `adios2`
-into our repo sidesteps that entirely, because `stage-deps` stages our own
-packages directly instead of resolving them through pacman.
-
-See `packages/vtk/README.md` for the module that wants this.
+`vtk`'s `IOADIOS2` module needs it. Arch POWER's `adios2` could not be
+staged, because its `mgard` pins a protobuf soname our repo had moved past.
+Building `adios2` into our repo sidesteps that: `stage-deps` stages our own
+packages directly, without resolving them through pacman.

@@ -3,14 +3,15 @@
 
 pkgname=adios2
 pkgver=2.12.1
-pkgrel=6
+pkgrel=8
 pkgdesc="The Adaptable Input/Output System version 2"
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 url="https://adios2.readthedocs.io/en/latest/"
 license=(Apache-2.0)
 depends=(
   blosc2
   bzip2 libbz2.so
+  conduit-llnl
   curl libcurl.so
   glibc
   hdf5
@@ -39,10 +40,16 @@ makedepends=(
   cmake
   gcc-fortran
   gtest
+  nanobind
   ninja
   nlohmann-json
+  python-mpi4py
+  python-numpy
   sz
 )
+# ppc64le: CUDA stops at 12.4.1, which cannot target the sm_100+ archs below;
+# CUDA stays x86_64-only here (see README.md).
+makedepends_x86_64=(cuda)
 optdepends=(
   'python-numpy: for Python bindings'
   'python-cupy: for CuPy arrays'
@@ -65,6 +72,18 @@ prepare() {
 build() {
   # In general, we want to list all real archs (sm_XX) and the latest virtual arch (compute_XX) for future PTX compatibility.
   # Valid values can be discovered from nvcc --help
+  local cuda_archs="75;80;86;87;88;89;90;100;103;110;120;121;121-virtual"
+  local cuda_options=(-DADIOS2_USE_CUDA=OFF)
+  case "${CARCH}" in
+    x86_64)
+      cuda_options=(
+        -DCMAKE_CUDA_ARCHITECTURES="$cuda_archs"
+        # Compile source code for supported GPU archs in parallel
+        -DCMAKE_CUDA_FLAGS="--threads $(nproc)"
+        -DADIOS2_USE_CUDA=ON
+      )
+      ;;
+  esac
 
   local cmake_options=(
     -B build
@@ -73,12 +92,10 @@ build() {
     -W no-dev
     -DCMAKE_BUILD_TYPE=None
     -DCMAKE_INSTALL_PREFIX=/usr
-    # Compile source code for supported GPU archs in parallel
-    -DADIOS2_USE_CUDA=OFF
+    "${cuda_options[@]}"
     -DADIOS2_USE_EXTERNAL_DEPENDENCIES=ON
     -DADIOS2_USE_EXTERNAL_PERFSTUBS=OFF
-    -DADIOS2_USE_Python=OFF
-    -DADIOS2_BUILD_BINDINGS_PYTHON=OFF
+    -DADIOS2_USE_EXTERNAL_NANOBIND=ON
     #-DADIOS2_HAVE_HDF5_VOL needs hdf5-openmpi
     -DADIOS2_HAVE_HDF5_VOL=OFF
     -DADIOS2_BUILD_EXAMPLES=OFF
