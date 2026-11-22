@@ -25,7 +25,7 @@
 
 #pragma once
 
-#include "CPU.h"
+#include <JavaScriptCore/CPU.h>
 #include "FPRInfo.h"
 #include "GPRInfo.h"
 #include <utility>
