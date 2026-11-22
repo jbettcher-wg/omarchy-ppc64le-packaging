@@ -153,6 +153,13 @@ build() {
       ;;
   esac
 
+  # gcc 16 compiles C++ as C++20 by default, where u8"" is char8_t and gcc
+  # 13's libcody no longer builds (Arch's last gcc13 was built by gcc 15,
+  # C++17). Only the build compiler gets the flag: the target libraries are
+  # compiled by the new xgcc. Without bootstrap that build compiler is what
+  # builds the whole compiler.
+  export CXX="${CXX:-g++} -std=gnu++17"
+
   "$srcdir/gcc/configure" \
     --enable-languages=${_languages} \
     "${_bootstrap[@]}" \
