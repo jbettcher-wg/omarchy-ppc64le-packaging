@@ -7,6 +7,9 @@ pkgver=0.99.beta20
 pkgrel=7
 pkgdesc='Color ASCII art library'
 arch=(x86_64 powerpc64le)
+# ppc64le (from Arch POWER): with LTO, configure's FPU-asm probe passes and
+# dither.c's x86 inline asm (st(1)) reaches the ltrans and fails.
+[[ ${CARCH} == powerpc64le ]] && options=(!lto)
 url='http://caca.zoy.org/wiki/libcaca'
 license=(WTFPL)
 depends=(

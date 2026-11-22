@@ -38,7 +38,10 @@ prepare() {
 
 build() {
   cd $pkgname-$pkgver
+  # --without-gtk: Arch's package has no glav; whether configure finds
+  # gtk+-2.0 depends on what else is staged, and glav needs GTK 1 APIs.
   ./configure \
+    --without-gtk \
     --prefix=/usr \
     --sysconfdir=/etc \
     --localstatedir=/var

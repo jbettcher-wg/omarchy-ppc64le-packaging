@@ -21,6 +21,10 @@ build() {
     -D MANIFOLD_PYBIND=ON
     -D MANIFOLD_PAR=ON
     -D MANIFOLD_TEST=OFF
+    # Bundled Clipper2, as a clean chroot gets it: otherwise CMake takes the
+    # headers an installed manifold ships (/usr/include/clipper2) for a system
+    # Clipper2 and links no library for it (undefined Clipper2Lib typeinfo).
+    -D MANIFOLD_USE_BUILTIN_CLIPPER2=ON
   )
 
   cmake "${cmake_options[@]}"

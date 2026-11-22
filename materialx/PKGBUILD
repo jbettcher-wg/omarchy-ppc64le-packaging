@@ -62,7 +62,8 @@ build() {
   	-DMATERIALX_BUILD_SHARED_LIBS=ON \
   	-DMATERIALX_BUILD_PYTHON=ON \
   	-DMATERIALX_BUILD_VIEWER=ON \
-  	-DMATERIALX_BUILD_GRAPH_EDITOR=ON
+  	-DMATERIALX_BUILD_GRAPH_EDITOR=ON \
+  	-DNANOGUI_NATIVE_FLAGS=""  # NanoGUI adds -march=nehalem off arm/Windows (from Arch POWER)
 
   cmake --build build
 }
