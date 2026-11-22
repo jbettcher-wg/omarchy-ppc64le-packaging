@@ -38,6 +38,9 @@ prepare() {
   done
 }
 
+# ppc64le's gencode, shared by build() and package(); see build().
+_ppc64le_gencode="-gencode=arch=compute_70,code=sm_70 -gencode=arch=compute_70,code=compute_70"
+
 build() {
   cd $pkgname
 
@@ -52,8 +55,7 @@ build() {
   # AC922's NVLink V100, sm_70 -- which Arch's list (CUDA 13) no longer has.
   # Build sm_70 cubins only, plus compute_70 PTX so newer GPUs can JIT it.
   if [[ ${CARCH} == powerpc64le ]]; then
-    export NVCC_GENCODE="-gencode=arch=compute_70,code=sm_70 \
-                         -gencode=arch=compute_70,code=compute_70"
+    export NVCC_GENCODE="$_ppc64le_gencode"
   else
   export NVCC_GENCODE="-gencode=arch=compute_75,code=sm_75 \
                        -gencode=arch=compute_80,code=sm_80 \
@@ -85,7 +87,15 @@ build() {
 package() {
   cd $pkgname
 
-  make CUDA_HOME=/opt/cuda PREFIX="${pkgdir}"/usr install
+  # ppc64le: install with exactly what build() used. `make install` rebuilds
+  # the device code, and with make's defaults that is nvcc -ccbin g++ (gcc 16,
+  # whose libstdc++ CUDA 12.4 cannot parse) and NCCL's default arch list.
+  if [[ ${CARCH} == powerpc64le ]]; then
+    NVCC_GENCODE="$_ppc64le_gencode" CUDARTLIB=cudart CXXFLAGS="$CXXFLAGS -ffat-lto-objects" \
+      make CXX="${NVCC_CCBIN:-/usr/bin/g++-13}" CUDA_HOME=/opt/cuda PREFIX="${pkgdir}"/usr install
+  else
+    make CUDA_HOME=/opt/cuda PREFIX="${pkgdir}"/usr install
+  fi
 
   # remove static libs
   rm "$pkgdir"/usr/lib/*.a
