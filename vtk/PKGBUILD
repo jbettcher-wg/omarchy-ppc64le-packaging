@@ -148,8 +148,19 @@ b2sums=('bac57522dac980d1f258ca41e40ea898cc2153b03a779f7a52285e5dc59780b6826f622
 
 prepare() {
   cd ${pkgname^^}-${pkgver}
-  _fast_float_version=$(pacman -Q fast_float | sed -e 's/.* //; s/-.*//g')
+  # The installed fast_float's version, from its own CMake version file:
+  # `pacman -Q fast_float` reads the host's package db, which a bq sysroot
+  # (fast_float staged, not installed) does not touch, so it printed
+  # "package 'fast_float' was not found" and the requirement became "".
+  _fast_float_version=$(sed -n 's/^set(PACKAGE_VERSION "\(.*\)")$/\1/p' \
+    /usr/share/cmake/FastFloat/FastFloatConfigVersion.cmake)
+  [[ -n $_fast_float_version ]]
   sed -i "s|7.0.0|${_fast_float_version}|" ThirdParty/fast_float/CMakeLists.txt
+  # GDAL 3.13: GDALGetMetadata() returns CSLConstList (const char* const*);
+  # both callers only count and copy the strings. CSLConstList exists since
+  # GDAL 2.4. Two declarations, or stop.
+  [[ $(grep -cE 'char\*\* papszMeta[Dd]ata = GDALGetMetadata' IO/GDAL/vtkGDALRasterReader.cxx) == 2 ]]
+  sed -i -E 's/char\*\* (papszMeta[Dd]ata = GDALGetMetadata)/CSLConstList \1/' IO/GDAL/vtkGDALRasterReader.cxx
 # Use cmake's FindHDF5
   rm CMake/patches/99/FindHDF5.cmake
   sed -e '/FindHDF5/d' -i CMake/vtkInstallCMakePackage.cmake
