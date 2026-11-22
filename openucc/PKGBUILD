@@ -22,6 +22,7 @@ makedepends=(
 )
 # ppc64le: no rccl build yet, so UCC's RCCL transport layer is not built there.
 makedepends_x86_64=(rccl)
+makedepends_powerpc64le=(gcc13)
 checkdepends=(
   gtest
 )
@@ -47,6 +48,12 @@ prepare() {
 }
 
 build() {
+  # ppc64le: CUDA there is 12.4, whose nvcc needs gcc13 as host compiler (it
+  # cannot parse gcc 16's libstdc++); cuda.sh's setting is never sourced
+  # by makepkg, so name it here.
+  if [[ ${CARCH} == powerpc64le ]]; then
+    export NVCC_PREPEND_FLAGS='-ccbin /usr/bin/g++-13'
+  fi
   local configure_options=(
     --prefix=/usr
     --with-ucx=/usr
