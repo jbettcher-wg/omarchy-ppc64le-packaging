@@ -46,17 +46,40 @@ prepare() {
       numpy/fft/pocketfft \
       numpy/_core/src/umath/svml \
       numpy/_core/src/common/pythoncapi-compat
+
+  # half.hpp picks its POWER9 conversions on NPY_HAVE_VSX3, the BASELINE
+  # macro, rather than on what this TU is compiled for. The highway qsort
+  # kernels dispatch to an explicit VSX2 target (meson.build: "[ASIMD, VSX2]",
+  # baseline argument commented out), so above a POWER8 baseline a
+  # -mcpu=power8 TU saw NPY_HAVE_VSX3 and called
+  # __builtin_vsx_vextract_fp_from_shorth. Also require __POWER9_VECTOR__,
+  # which GCC and clang define exactly when the effective -mcpu is POWER9+.
+  # Five guards, or stop.
+  local _h=numpy/_core/src/common/half.hpp
+  [[ $(grep -c 'defined(NPY_HAVE_VSX3)' $_h) == 5 ]]
+  sed -i 's/defined(NPY_HAVE_VSX3)/(defined(NPY_HAVE_VSX3) \&\& defined(__POWER9_VECTOR__))/' $_h
 }
 
 build() {
   cd numpy
+  # Above POWER8 (the omarchy-power9 lane's -mcpu=power9) the baseline has to
+  # say what CFLAGS already do: VSX3. With cpu-baseline=NONE, numpy still
+  # built VSX2 dispatch TUs. Detection gave them NPY_HAVE_VSX3 from CFLAGS,
+  # while the target's own -mcpu=power8 replaced -mcpu=power9 (on POWER a
+  # later -mcpu replaces, x86's -m<feature> adds), so half.hpp took its POWER9
+  # path in a POWER8 TU. With detection off instead, the VSX2 TUs lost
+  # NPY_HAVE_VSX and altivec.h ("implicit declaration of vec_vsx_ld"). A VSX3
+  # baseline drops every target at or below it, leaving VSX4 (POWER10) as the
+  # only runtime dispatch. The baseline lane keeps Arch's NONE.
+  local _baseline=NONE
+  [[ " $CFLAGS " == *" -mcpu=power9 "* ]] && _baseline=vsx3
   CFLAGS+=" -ffat-lto-objects" \
   CXXFLAGS+=" -ffat-lto-objects" \
   python -m build --wheel --no-isolation \
     -Csetup-args=-Dblas=cblas \
     -Csetup-args=-Dlapack=lapack \
     -Csetup-args=-Denable-openmp=true \
-    -Csetup-args=-Dcpu-baseline=NONE
+    -Csetup-args=-Dcpu-baseline=$_baseline
 }
 
 check() {
