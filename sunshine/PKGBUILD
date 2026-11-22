@@ -218,12 +218,16 @@ build() {
 
     if [[ -z "${GITHUB_ACTIONS}" ]]; then
 	    _appstreamcli_arguments=(--no-net)
+	    # appstream-util has its own switch, and without it fetches every
+	    # <screenshot>: upstream's 01-sunshine-welcome-page.png now 404s, which
+	    # failed the build ("file-invalid: <screenshot> failed to load").
+	    _appstream_util_arguments=(--nonet)
     fi
 
     cmake "${_cmake_options[@]}"
 
     appstreamcli validate "${_appstreamcli_arguments[@]}" "build/dev.lizardbyte.app.Sunshine.metainfo.xml"
-    appstream-util validate "build/dev.lizardbyte.app.Sunshine.metainfo.xml"
+    appstream-util validate "${_appstream_util_arguments[@]}" "build/dev.lizardbyte.app.Sunshine.metainfo.xml"
     desktop-file-validate "build/dev.lizardbyte.app.Sunshine.desktop"
     desktop-file-validate "build/dev.lizardbyte.app.Sunshine.terminal.desktop"
 
