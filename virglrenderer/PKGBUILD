@@ -42,6 +42,10 @@ build() {
     -D video=true
   )
 
+  # ppc64: the kernel uapi makes __u64 unsigned long unless userspace asks for
+  # the "sane" types; the drm loggers print __u64 with %llu under -Werror=format.
+  [[ ${CARCH} == powerpc64le ]] && CFLAGS+=" -D__SANE_USERSPACE_TYPES__"
+
   arch-meson $pkgname build "${meson_options[@]}"
   meson compile -C build
 }
