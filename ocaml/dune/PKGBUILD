@@ -42,6 +42,12 @@ _dune_release_pkgs=(
     'top-closure'
     'ocamlc-loc'
 )
+# The bootstrap pass builds the dune binary alone, against the copies of
+# re/pp/csexp dune vendors (what `make release` does). The public libraries
+# need the system ones: dune-rpc links re, stdune calls Pp.compare.
+if (( ${_bootstrap:-0} )); then
+  _dune_release_pkgs=('dune')
+fi
 
 prepare() {
     cd "${srcdir}/dune"
