@@ -9,3 +9,5 @@ export PATH
 # We reported this as a bug to NVIDIA. For now, this seems like a viable
 # workaround.
 export NVCC_PREPEND_FLAGS='-ccbin /opt/cuda/bin'
+# nvcc's host compiler (gcc13); recipes such as nccl read this
+export NVCC_CCBIN=/usr/bin/g++-13

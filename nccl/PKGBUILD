@@ -20,6 +20,7 @@ makedepends=(
   git
   cuda
 )
+makedepends_powerpc64le=(gcc13)
 source=(git+https://github.com/NVIDIA/nccl.git#tag=v$pkgver-$_upstr_pkgrel)
 sha256sums=('e8952eecc0e68bbd8352fae63784c53471c5fbf82077ac758e0aea5bddd33910')
 b2sums=('904d04b17d632f3b8f7921c81b6cf501d7b97f60d3556ac26f9c707b613925b7928a8f1b2e818a41fe4657d8536ae8579dd58668d18016b2a270ea9b09408dda')
@@ -73,9 +74,12 @@ build() {
   export CUDARTLIB=cudart
 
   export CXXFLAGS+=" -ffat-lto-objects"
-  # NVCC_CCBIN comes from Arch's CUDA 13 profile script; ours/cuda (12.4)
-  # uses the system g++ as nvcc's host compiler.
-  make CXX="${NVCC_CCBIN:-g++}" CUDA_HOME=/opt/cuda PREFIX=/usr src.build
+  # NVCC_CCBIN comes from the cuda package's profile script, which a
+  # makepkg build never sources. ours/cuda (12.4, ppc64le) needs gcc13 as
+  # nvcc's host compiler: its front end cannot parse gcc 16's libstdc++.
+  local _ccbin=${NVCC_CCBIN:-g++}
+  [[ ${CARCH} == powerpc64le ]] && _ccbin=${NVCC_CCBIN:-/usr/bin/g++-13}
+  make CXX="$_ccbin" CUDA_HOME=/opt/cuda PREFIX=/usr src.build
 }
 
 package() {
