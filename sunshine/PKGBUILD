@@ -151,6 +151,15 @@ prepare() {
     msg2 "Applying ppc64le patch: ppc64le-boost-drop-exact-version.patch"
     patch -Np1 -i "$srcdir/ppc64le-boost-drop-exact-version.patch"
 
+    # Boost 1.89 dropped Boost.System's stub library and its boost_system CMake
+    # package (the library has been header-only since 1.69), so the pool's
+    # Boost 1.91 fails find_package(... COMPONENTS system) and the build falls
+    # back to FetchContent. Sunshine's own comment says it does not use system,
+    # and nothing links Boost::system; drop it from the component list.
+    local _bc=cmake/dependencies/Boost_Sunshine.cmake
+    [[ $(grep -cE '^ +system$' "$_bc") == 1 ]]
+    sed -i -E '/^ +system$/d' "$_bc"
+
     msg2 "Applying ppc64le patch: ppc64le-vite-no-lightningcss.patch"
     patch -Np1 -i "$srcdir/ppc64le-vite-no-lightningcss.patch"
 }
