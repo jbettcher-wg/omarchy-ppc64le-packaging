@@ -66,13 +66,16 @@ build() {
     export CFLAGS+=' -Wno-implicit-function-declaration'
     
     cd "xine-lib-${pkgver%.*}"
-    # Arch's chroot has no xmlto (not in makedepends), so the hackersguide
-    # docs are never built there. Our build sandbox sees the whole pool, xmlto
-    # included, and the DocBook 4.4 DTD it then needs is unresolvable without
-    # docbook-xml's catalog (written by an install script the sandbox never
-    # runs). Configure as Arch's chroot does: no xmlto.
+    # Arch's chroot has no xmlto (not in makedepends), so configure reports
+    # "checking for xmlto... no" and doc/hackersguide's FAKE rule writes the
+    # placeholder hackersguide.html Arch ships. Our build sandbox sees the
+    # whole pool, xmlto included, and the DocBook 4.4 DTD it then needs is
+    # unresolvable without docbook-xml's catalog (written by an install script
+    # the sandbox never runs). Configure as Arch's chroot does: xmlto "no"
+    # (AC_CHECK_PROG's not-found value; an empty value enables HAVE_XMLTO
+    # with no command, which fails with 127).
     ./configure \
-        ac_cv_prog_XMLTO= \
+        ac_cv_prog_XMLTO=no \
         --prefix='/usr' \
         --enable-antialiasing \
         --with-external-dvdnav \
