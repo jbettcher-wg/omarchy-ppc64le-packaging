@@ -42,6 +42,12 @@ prepare() {
 }
 
 build() {
+  # The PGO profile run is the test suite, and it runs in the build host's
+  # time zone. Arch's chroot is UTC. On .24 (America/Edmonton, which went to
+  # permanent UTC-6 on 2026-11-01 per tzdata 2026c) test_time's
+  # test_localtime_timezone fails: time.timezone comes from January's MST
+  # (-7) while localtime() now says -6, and a failed profile run fails the build.
+  export TZ=UTC
   cd Python-${pkgver}
 
   # PGO should be done with -O3
