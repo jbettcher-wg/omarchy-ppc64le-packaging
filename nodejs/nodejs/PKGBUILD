@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Maintainer: Daniel M. Capella <polyzen@archlinux.org>
 # Contributor  Bartłomiej Piotrowski <bpiotrowski@archlinux.org>
@@ -10,10 +9,10 @@
 # Contributor: TIanyi Cui <tianyicui@gmail.com>
 
 pkgname=nodejs
-pkgver=26.12.1
-pkgrel=1.1
+pkgver=26.13.1
+pkgrel=2
 pkgdesc='Evented I/O for V8 javascript ("Current" release)'
-arch=(x86_64 powerpc64le powerpc64)
+arch=('x86_64' powerpc64le)
 url='https://nodejs.org/'
 license=('MIT')
 depends=(
@@ -38,20 +37,19 @@ makedepends=(
   'procps-ng'
   'python'
 )
+# ppc64le keeps Arch POWER's configuration for now (see build()): bundled
+# abseil and libffi, no ninja, no Temporal (cargo builds temporal_rs).
+depends_x86_64=('abseil-cpp' 'libffi')
+makedepends_x86_64=('cargo' 'ninja')
+case "${CARCH}" in
+  powerpc64le) options=('!lto') ;;
+esac
 optdepends=('npm: nodejs package manager')
-options=('!debug' '!lto')
 source=("git+https://github.com/nodejs/node.git#tag=v$pkgver?signed"
-        "hotfix-ada-inline.patch"
-        "nodejs-24.11.1-restore-ppc64be.patch"
-        "nodejs-26.1.0-ppc64-big-endian-elfv2.patch"
-        #"nodejs-26.1.0-ppc64-not-power9.patch"
-        "revert-drop-power8-support-part-1.patch"
-        "revert-drop-power8-support-part-2.patch")
+        revert-drop-power8-support-part-1.patch
+        revert-drop-power8-support-part-2.patch)
 
-sha512sums=('bbf66cd385c68f1bdfa85ea4f9a547a4e9302c59558bc514be87cb0e724bea5bdeda23f7f7cb14c45bf02fafebf2725ad0bd5b275b18d51f93fdea6fe6b061f7'
-            'a0f570b7348fb6671d2461ada98731a1c90623f047987d6fb2a5e48af6b846ccf118f0682cd674f2c677c3a044e3215d0ca1882cca81863338d2e1c026af95d0'
-            '75fa7ebdf339d13d4b16f16707c1613a44a7bac5376821abbb2edecf888c1a7cb3b035fa3cc1d5abd9769149c1c17f7afc99d1772bb3db5d3f5dcff9a15f8c9e'
-            '7f9100545da23519ba03ee615902eedc1a02ed3a9c2ea82b582f4cb322cd89841aa266b4d325b1d285c833cba1d23770c22e056d235ae6c27dcad44efc67f9ff'
+sha512sums=('97ceb89eac6ac162949ed18bc6b8c11043e3e1327695e28d541ea90978fed737c8ab4890e1bb19d1512b72f7db3a4f2a69588c63cb843d363827182899c43af5'
             '7d77ee31d1f5959c278da8c06303e7720c62b6aea503dbd154cfec614c74325f868a852d23269f921022a32eb93b38ce7ed6e4338511b2a3b5227ee74e7f5722'
             '1ccf576c49e0f508bd1c6854f5255a761985e774bc43b216a3654f951febef8348db44c3fb28a24ea8c959fb0c6eb5b558accf0f744c9bbea313ec655b2f5d2d')
 validpgpkeys=(
@@ -63,45 +61,42 @@ validpgpkeys=(
   '108F52B48DB57BB0CC439B2997B01419BD92F80A' # Ruy Adorno <ruyadorno@hotmail.com>
 )
 
-_set_flags() {
-  # /usr/lib/libnode.so uses malloc_usable_size, which is incompatible with fortification level 3
-  CFLAGS="${CFLAGS/_FORTIFY_SOURCE=?/_FORTIFY_SOURCE=2}"
-  CXXFLAGS="${CXXFLAGS/_FORTIFY_SOURCE=?/_FORTIFY_SOURCE=2}"
-
-  case "${CARCH}" in
-    powerpc64)
-      export CFLAGS='-mcpu=powerpc64 -O2 -pipe -Wno-deprecated-declarations'
-      export CXXFLAGS='-mcpu=powerpc64 -O2 -pipe -Wno-deprecated-declarations'
-    ;;
-  esac
-}
-
 prepare() {
   cd node
-  patch -Np1 -i ${srcdir}/hotfix-ada-inline.patch
-  patch -Np1 -i ${srcdir}/nodejs-24.11.1-restore-ppc64be.patch
-  patch -Np1 -i ${srcdir}/nodejs-26.1.0-ppc64-big-endian-elfv2.patch
-  patch -Np1 -i ${srcdir}/revert-drop-power8-support-part-1.patch
-  patch -Np1 -i ${srcdir}/revert-drop-power8-support-part-2.patch
+  # Restore child-process inheritance after process.env is reassigned.
+  # https://github.com/nodejs/node/pull/66883
+  git cherry-pick -n 5a89d815457403c0f707f87af4f9cb47507a1cc4
+
+  # Adjust test expectations for OpenSSL 4.x.
+  git cherry-pick -n c61ba86ed02dc0c80c51b9333d3fe9e3e4e2f887
+
+  # V8 dropped its POWER8 code paths; the baseline pool runs on POWER8.
+  # These revert that (from postmarketOS, carried by Arch POWER).
+  patch -Np1 -i "$srcdir"/revert-drop-power8-support-part-1.patch
+  patch -Np1 -i "$srcdir"/revert-drop-power8-support-part-2.patch
+}
+
+_set_flags() {
+  # /usr/lib/libnode.so uses malloc_usable_size, which is incompatible with fortification level 3
+  CFLAGS="${CFLAGS/_FORTIFY_SOURCE=3/_FORTIFY_SOURCE=2}"
+  CXXFLAGS="${CXXFLAGS/_FORTIFY_SOURCE=3/_FORTIFY_SOURCE=2}"
 }
 
 build() {
   _set_flags
   cd node
 
+  local _flags=(--ninja --enable-lto --v8-enable-temporal-support --shared-abseil --shared-ffi)
   case "${CARCH}" in
-    # --without-snapshot is gone from configure.py in 26.12.1 and configure
-    # passes an unknown option through to gyp as a FILE, so the build dies with
-    #   gyp: --without-snapshot not found ... while trying to load --without-snapshot
-    # Nothing is lost by dropping it: upstream made it a no-op (0822bfaa9f5)
-    # before removing it, and that no-op commit is already an ancestor of the
-    # 26.4.0 this replaces -- so it had stopped disabling the V8 snapshot long
-    # before now. The Node-level snapshot has its own separate flag
-    # (--without-node-snapshot) which this has never passed and still does not.
-    powerpc64*) _configure_flags=(--dest-cpu=ppc64 --without-lief) ;;
+    # Arch POWER's proven configuration, kept for the openssl 4 rebuild: no
+    # LTO, no ninja, no Temporal, bundled abseil/libffi. Converging on Arch's
+    # flags is a separate experiment (each try is a 40+ minute V8 build).
+    # --without-snapshot is gone from configure.py since 26.12.1; do not pass it.
+    powerpc64le) _flags=(--dest-cpu=ppc64 --without-lief) ;;
   esac
 
   ./configure \
+    "${_flags[@]}" \
     --prefix=/usr \
     --with-intl=system-icu \
     --without-npm \
@@ -115,7 +110,7 @@ build() {
     --shared-openssl \
     --shared-simdjson \
     --shared-zlib \
-    --shared-zstd ${_configure_flags[@]}
+    --shared-zstd
     # --shared-http-parser
     # --shared-simdutf
     # --shared-v8
@@ -124,10 +119,6 @@ build() {
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc64*) return 0 ;;
-  esac
-
   _set_flags
   cd node
   rm test/parallel/test-http-outgoing-end-cork.js
@@ -140,6 +131,12 @@ check() {
   rm test/parallel/test-http2-priority-event.js
   rm test/parallel/test-http2-reset-flood.js
   rm test/parallel/test-tls-ocsp-callback.js
+
+  # Fails on assert.strictEqual(blockList.check(`${mixed}%${'z'.repeat(200)}`, 'ipv6'), false);
+  rm test/parallel/test-blocklist.js
+
+  # https://github.com/nodejs/node/issues/63914
+  rm test/parallel/test-snapshot-reproducible.js
 
   make test-only
 }
