@@ -31,6 +31,9 @@ prepare() {
 
 build() {
   cd cdparanoia-III-$pkgver
+  # gcc 16 compiles C as C23, where () means (void): old K&R-style code and
+  # configure's own test programs stop compiling
+  CFLAGS+=" -std=gnu17"
   # --build: the bundled config.guess predates ppc64le ("cannot guess build
   # type"); Arch POWER passes it the same way.
   ./configure --prefix=/usr --mandir=/usr/share/man --build=${CHOST}

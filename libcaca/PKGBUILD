@@ -55,7 +55,11 @@ build() {
   ./configure \
     --prefix=/usr \
     --sysconfdir=/etc \
-    --localstatedir=/var
+    --localstatedir=/var \
+    --disable-ruby --disable-java --disable-csharp
+  # (Arch's package has the C++ and Python bindings only; configure enables
+  # whatever it can find, and a bq sysroot has Ruby -- whose binding does not
+  # build under gcc 16: incompatible pointer types, implicit _caca_alloc2d.)
   sed -i -e 's/ -shared / -Wl,-O1,--as-needed\0/g' libtool
   make
 }
