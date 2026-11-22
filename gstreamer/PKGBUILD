@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 # Contributor: Jan de Groot <jgc@archlinux.org>
 
@@ -17,7 +16,6 @@ pkgname=(
   gst-plugin-qml6
   gst-plugin-qmlgl
   gst-plugin-va
-  gst-plugin-wpe
   gst-plugin-wpe2
   gst-devtools-libs
   gst-devtools
@@ -26,14 +24,15 @@ pkgname=(
   gst-python
   gstreamer-docs
 )
-case "${CARCH}" in
-  x86_64) pkgname+=(gst-plugin-msdk gst-plugin-qsv gst-plugin-onnx gst-plugin-opencv) ;;
-esac
-pkgver=1.28.5
-pkgrel=2.1
+# ppc64le: Intel media (msdk, qsv: libvpl), onnxruntime and svt-hevc are
+# x86_64 only, and opencv stays off as Arch POWER had it (our pool's is 4.13;
+# Arch builds this plugin against 5.1).
+[[ ${CARCH} == x86_64 ]] && pkgname+=(gst-plugin-msdk gst-plugin-onnx gst-plugin-opencv gst-plugin-qsv gst-plugin-svthevcenc)
+pkgver=1.28.9
+pkgrel=3
 pkgdesc="Multimedia graph framework"
 url="https://gstreamer.freedesktop.org/"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 license=(LGPL-2.1-or-later)
 makedepends=(
   a52dec
@@ -119,7 +118,6 @@ makedepends=(
   libvorbis
   libvpx
   libwebp
-  libwpe
   libx11
   libxcb
   libxdamage
@@ -191,7 +189,6 @@ makedepends=(
   wayland-protocols
   webrtc-audio-processing-1
   wildmidi
-  wpebackend-fdo
   wpewebkit
   x264
   x265
@@ -200,38 +197,48 @@ makedepends=(
   zvbi
   zxing-cpp
 )
-makedepends_x86_64=(
-  libvpl
-  nasm
-  opencv
-  onnxruntime
-  svt-hevc
-)
+makedepends_x86_64=(svt-hevc libvpl nasm onnxruntime opencv)
 checkdepends=(xorg-server-xvfb)
 source=(
   "git+https://gitlab.freedesktop.org/gstreamer/gstreamer.git?signed#tag=$pkgver"
   "https://gstreamer.freedesktop.org/src/gstreamer-docs/gstreamer-docs-$pkgver.tar.xz"{,.asc}
+
+  # Disable broken tests
   0001-HACK-meson-Disable-broken-tests.patch
-  0002-gst-libav-guard-V308-V408-V410-for-libavcodec-63.patch
+
+  # For new spandsp
+  0002-spandsp-Build-with-spandsp-3.patch
 )
-b2sums=('af4c921e40f58cd61d62dfc1420dfd4d9c0b678f8c17f9504b5f3b6fdbdbd81139a9e5c4397453795ab9fd57f6212f3eee672fc27ad37a4c2f241560dec5c1cd'
-        'de55d44ba22842aed6c72e293d9835fe78b7c123eaf2cd636328c8e4647a07994dcafc6d58f9bd20c1eba88951c6886d82af94b672d501d59b992e9580787350'
+b2sums=('515aff0af4cc758c52bcbf4604e1db7b15888b7e339c657ade0211384b579b03d9bfb6283287afe588ff5b571f5bdd9ee739623d4c79b30257607740b1e4aa44'
+        'b714129214f9953c1ea15250ea31d275e92551359d3c5b240617e557a4dd9dc01ffff03f2f8d9a607c3af0b9e1afd39c843d56740b4bc228244096652b54ac29'
         'SKIP'
-        '048f1d44c5a45f8399ee4b5728c44306bc03f4fd9f545f8cee4ef2a487ac482ea0069458df13250e53e2d02b63ab286058a29a0d9dd49fbfeba1341d8c16368f'
-        'SKIP')
+        'e72bc27b05782637affe803ae36648bded04587c945dfc129ae8d6d11bb8e402dc87266ad6ef57776ca6df0010871e01c6033811a7958468a536629fc813d2dc'
+        '481ab72e967dddbb948de177f7a14236f4587d1c4066ba1a9cdf6a7951a1e614ef2f30c3e51eaec2c44b5c6a0ea09c6e244183d7dad04b471a52abf220a1b8e2')
 validpgpkeys=(
   D637032E45B8C6585B9456565D2EEE6F6F349D7C # Tim Müller <tim@gstreamer-foundation.org>
 )
 
+# Use debug
+export CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=false
+
+# Use LTO
+export CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+
 prepare() {
   cd gstreamer
 
-  # Disable broken tests
-  git apply -3 ../0001-HACK-meson-Disable-broken-tests.patch
+  local src
+  for src in "${source[@]}"; do
+    src="${src%%::*}"
+    src="${src##*/}"
+    src="${src%.zst}"
+    [[ $src = *.patch ]] || continue
+    echo "Applying patch $src..."
+    git apply -3 < "../$src"
+  done
 
-  # ffmpeg 9 (libavcodec 63) drops AV_CODEC_ID_V308/V408/V410; 1.28.5 still
-  # references them unguarded. Upstream added the guard after this tag.
-  git apply -3 ../0002-gst-libav-guard-V308-V408-V410-for-libavcodec-63.patch
+  cargo fetch --locked --target host-tuple \
+    --manifest-path subprojects/gst-devtools/dots-viewer/Cargo.toml
 }
 
 build() {
@@ -269,6 +276,7 @@ build() {
     -D gst-plugins-bad:voamrwbenc=disabled
     -D gst-plugins-bad:wasapi2=disabled
     -D gst-plugins-bad:wasapi=disabled
+    -D gst-plugins-bad:wpe=disabled
     -D gst-plugins-base:libvisual=disabled
     -D gst-plugins-base:tremor=disabled
     -D gst-plugins-good:rpicamsrc=disabled
@@ -277,37 +285,25 @@ build() {
     -D gstreamer:ptp-helper-permissions=capabilities
     -D libnice=disabled
     -D orc-source=system
-    -D package-name="Arch POWER GStreamer ${epoch:+$epoch:}$pkgver-$pkgrel"
-    -D package-origin="https://archlinuxpower.org/"
+    -D package-name="Arch Linux GStreamer ${epoch:+$epoch:}$pkgver-$pkgrel"
+    -D package-origin="https://www.archlinux.org/"
   )
 
-  case "${CARCH}" in
-    x86_64) meson_options+=(-D gst-plugins-bad:msdk=enabled) ;;
-    *) meson_options+=(
-         -D gst-plugins-bad:msdk=disabled
-         -D gst-plugins-bad:qsv=disabled
-         -D gst-plugins-bad:svthevcenc=disabled
-         -D gst-plugins-bad:onnx=disabled
-         -D gst-plugins-bad:opencv=disabled
-       ) ;;
-  esac
-
-  # https://gitlab.freedesktop.org/gstreamer/gstreamer/-/issues/3197
-  export GI_SCANNER_DISABLE_CACHE=1
-
-  # Cargo sub-build: Use debug and LTO
-  export CARGO_PROFILE_RELEASE_DEBUG=2 CARGO_PROFILE_RELEASE_STRIP=false
-  export CARGO_PROFILE_RELEASE_LTO=true CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1
+  if [[ ${CARCH} != x86_64* ]]; then
+    meson_options+=(
+      -D gst-plugins-bad:svthevcenc=disabled
+      -D gst-plugins-bad:msdk=disabled
+      -D gst-plugins-bad:qsv=disabled
+      -D gst-plugins-bad:onnx=disabled
+      -D gst-plugins-bad:opencv=disabled
+    )
+  fi
 
   arch-meson gstreamer build "${meson_options[@]}"
   meson compile -C build
 }
 
 check() (
-  case "${CARCH}" in
-    powerpc*) return 0 ;;
-  esac
-
   export XDG_RUNTIME_DIR="$PWD/runtime-dir"
   mkdir -p -m 700 "$XDG_RUNTIME_DIR"
 
@@ -316,7 +312,7 @@ check() (
 
   # Flaky due to timeouts
   xvfb-run -s "-nolisten local" \
-    meson test -C build --print-errorlogs -t $CK_TIMEOUT_MULTIPLIER
+    meson test -C build --no-rebuild --print-errorlogs -t $CK_TIMEOUT_MULTIPLIER
 )
 
 _install() {
@@ -342,7 +338,7 @@ package_gstreamer() {
   conflicts=('gstreamer-vaapi<=1.26.10-5')
   install=gstreamer.install
 
-  meson install -C build --destdir "$srcdir/root"
+  meson install -C build --no-rebuild --destdir "$srcdir/root"
 
   cd root; local files=(
     usr/include/gstreamer-1.0/gst/{base,check,controller,net,*.h}
@@ -803,22 +799,20 @@ package_gst-plugins-bad() {
     zvbi
     zxing-cpp
   )
-  depends_x86_64=(
-    svt-hevc
-  )
   optdepends=(
     'gst-plugin-gtk: gtk plugin'
     'gst-plugin-hip: hip plugin and library'
-    'gst-plugin-msdk: msdk plugin'
-    'gst-plugin-onnx: onnx plugin'
     'gst-plugin-qml6: qml6 plugin'
     'gst-plugin-qmlgl: qmlgl plugin'
-    'gst-plugin-qsv: qsv plugin'
     'gst-plugin-va: va plugin'
-    'gst-plugin-wpe: wpe plugin'
+    'gst-plugin-wpe2: wpe2 plugin'
   )
   optdepends_x86_64=(
+    'gst-plugin-msdk: msdk plugin'
+    'gst-plugin-onnx: onnx plugin'
     'gst-plugin-opencv: opencv plugin and library'
+    'gst-plugin-qsv: qsv plugin'
+    'gst-plugin-svthevcenc: svthevcenc plugin'
   )
 
   cd root; local files=(
@@ -886,17 +880,7 @@ package_gst-plugins-bad() {
     usr/lib/gstreamer-1.0/libgstx265.so
     usr/lib/gstreamer-1.0/libgstzbar.so
     usr/lib/gstreamer-1.0/libgstzxing.so
-  );
-
-  case "${CARCH}" in
-    x86_64)
-      files+=(
-        usr/lib/gstreamer-1.0/libgstsvthevcenc.so
-      )
-    ;;
-  esac
-
-  _install
+  ); _install
 }
 
 package_gst-plugins-ugly() {
@@ -985,7 +969,7 @@ package_gst-plugin-hip() {
 
   cd root; local files=(
     usr/include/gstreamer-1.0/gst/hip
-    usr/lib/libgsthip.so*
+    usr/lib/libgsthip-1.0.so*
     usr/lib/pkgconfig/gstreamer-hip{,-gl}-1.0.pc
     usr/lib/girepository-1.0/GstHip{,GL}-1.0.typelib
     usr/share/gir-1.0/GstHip{,GL}-1.0.gir
@@ -1110,6 +1094,23 @@ package_gst-plugin-qsv() {
   ); _install
 }
 
+package_gst-plugin-svthevcenc() {
+  pkgdesc+=" - svthevcenc plugin"
+  arch=(x86_64)
+  depends=(
+    "gst-plugins-bad-libs=$pkgver-$pkgrel"
+    "gst-plugins-base-libs=$pkgver-$pkgrel"
+    "gstreamer=$pkgver-$pkgrel"
+    glib2
+    glibc
+    svt-hevc
+  )
+
+  cd root; local files=(
+    usr/lib/gstreamer-1.0/libgstsvthevcenc.so
+  ); _install
+}
+
 package_gst-plugin-va() {
   pkgdesc+=" - va plugin"
   depends=(
@@ -1125,28 +1126,6 @@ package_gst-plugin-va() {
 
   cd root; local files=(
     usr/lib/gstreamer-1.0/libgstva.so
-  ); _install
-}
-
-package_gst-plugin-wpe() {
-  pkgdesc+=" - wpe plugin"
-  depends=(
-    "gst-plugins-base-libs=$pkgver-$pkgrel"
-    "gstreamer=$pkgver-$pkgrel"
-    glib2
-    glibc
-    libgcc
-    libstdc++
-    libwpe
-    libxkbcommon
-    wayland
-    wpebackend-fdo
-    wpewebkit
-  )
-
-  cd root; local files=(
-    usr/lib/gstreamer-1.0/libgstwpe.so
-    usr/lib/gst-plugins-bad/wpe-extension/libgstwpeextension.so
   ); _install
 }
 

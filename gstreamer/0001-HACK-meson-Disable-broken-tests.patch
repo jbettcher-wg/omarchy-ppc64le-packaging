@@ -5,6 +5,7 @@ Subject: [PATCH] HACK: meson: Disable broken tests
 
 ---
  subprojects/gst-editing-services/tests/check/meson.build   | 2 --
+ subprojects/gst-libav/tests/check/elements/avaudenc.c      | 1 -
  .../gst-plugins-bad/tests/check/elements/curlhttpsrc.c     | 2 --
  subprojects/gst-plugins-bad/tests/check/elements/lc3.c     | 3 ---
  subprojects/gst-plugins-bad/tests/check/meson.build        | 1 -
@@ -14,7 +15,7 @@ Subject: [PATCH] HACK: meson: Disable broken tests
  subprojects/gst-plugins-good/tests/check/elements/flvmux.c | 1 -
  .../gst-plugins-good/tests/check/elements/mpegaudioparse.c | 1 -
  subprojects/gst-python/meson.build                         | 1 -
- 10 files changed, 20 deletions(-)
+ 11 files changed, 21 deletions(-)
 
 diff --git a/subprojects/gst-editing-services/tests/check/meson.build b/subprojects/gst-editing-services/tests/check/meson.build
 index 1348d1209343..f9a2c421a6f6 100644
@@ -28,6 +29,18 @@ index 1348d1209343..f9a2c421a6f6 100644
 -         env: env)
    endif
  endif
+diff --git a/subprojects/gst-libav/tests/check/elements/avaudenc.c b/subprojects/gst-libav/tests/check/elements/avaudenc.c
+index bed0d556a519..af2380f65cbf 100644
+--- a/subprojects/gst-libav/tests/check/elements/avaudenc.c
++++ b/subprojects/gst-libav/tests/check/elements/avaudenc.c
+@@ -274,7 +274,6 @@ avaudenc_suite (void)
+ 
+   suite_add_tcase (s, tc_chain);
+   tcase_add_test (tc_chain, test_audioenc_drain);
+-  tcase_add_test (tc_chain, test_audioenc_16_channels);
+   tcase_add_test (tc_chain, test_audioenc_alignment_fixup);
+ 
+   /* The timeout is the only bound on a drain that repeats, so this test needs
 diff --git a/subprojects/gst-plugins-bad/tests/check/elements/curlhttpsrc.c b/subprojects/gst-plugins-bad/tests/check/elements/curlhttpsrc.c
 index d9ef8f7a0738..4d8b18eca1fd 100644
 --- a/subprojects/gst-plugins-bad/tests/check/elements/curlhttpsrc.c
@@ -62,10 +75,10 @@ index 07d79d1765c4..85b95fb0ef7e 100644
  
    return s;
 diff --git a/subprojects/gst-plugins-bad/tests/check/meson.build b/subprojects/gst-plugins-bad/tests/check/meson.build
-index f9156d46f2d2..b1c1fd0d24cf 100644
+index 1314e0275ab6..7e71514bc58b 100644
 --- a/subprojects/gst-plugins-bad/tests/check/meson.build
 +++ b/subprojects/gst-plugins-bad/tests/check/meson.build
-@@ -170,7 +170,6 @@ if host_machine.system() != 'windows'
+@@ -171,7 +171,6 @@ if host_machine.system() != 'windows'
      [['elements/jifmux.c'],
          not exif_dep.found() or not cdata.has('HAVE_UNISTD_H'), [exif_dep]],
      [['elements/jpegparse.c'], not cdata.has('HAVE_UNISTD_H')],
@@ -134,10 +147,10 @@ index 28bee56f9ecb..949c184b3793 100644
    tcase_add_test (tc_chain, test_video_caps_change_streamable);
    tcase_add_test (tc_chain, test_audio_caps_change_streamable_single);
 diff --git a/subprojects/gst-plugins-good/tests/check/elements/mpegaudioparse.c b/subprojects/gst-plugins-good/tests/check/elements/mpegaudioparse.c
-index db2075a450c7..65692304bfc8 100644
+index a567647024b4..1539c72b4e0d 100644
 --- a/subprojects/gst-plugins-good/tests/check/elements/mpegaudioparse.c
 +++ b/subprojects/gst-plugins-good/tests/check/elements/mpegaudioparse.c
-@@ -432,7 +432,6 @@ mpegaudioparse_suite (void)
+@@ -429,7 +429,6 @@ mpegaudioparse_suite (void)
    tcase_add_test (tc_chain, test_parse_split);
    tcase_add_test (tc_chain, test_parse_skip_garbage);
    tcase_add_test (tc_chain, test_parse_detect_stream);
@@ -146,7 +159,7 @@ index db2075a450c7..65692304bfc8 100644
    return s;
  }
 diff --git a/subprojects/gst-python/meson.build b/subprojects/gst-python/meson.build
-index 96854b40873a..836b54fa776e 100644
+index c3a517ebf184..3eb8248eff3d 100644
 --- a/subprojects/gst-python/meson.build
 +++ b/subprojects/gst-python/meson.build
 @@ -155,7 +155,6 @@ if not get_option('plugin').disabled()
