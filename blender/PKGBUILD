@@ -152,6 +152,13 @@ prepare() {
   # name follows the machine ("IBM POWER9 (VSX)", "IBM POWER8 (VSX)", ...).
   patch -Np1 -i "$srcdir"/cycles-power-cpu-name.patch
 
+  # CMake 4.5 rejects arguments install(CODE) never took: "install CODE given
+  # unknown argument: DEPENDS" at the man-page step. 4.4 silently ignored
+  # this one, so dropping it changes nothing. Arch's 5.3.0-1 was built
+  # 2026-11-11, before their cmake 4.5.1 (2026-11-19). Exactly one line, or stop.
+  [[ $(grep -c '^ *DEPENDS blender$' source/creator/CMakeLists.txt) == 1 ]]
+  sed -i '/^ *DEPENDS blender$/d' source/creator/CMakeLists.txt
+
   # TODO Dirty hack / workaround to fix faulty manpage generation.. arguably an upstream issue.
   # https://gitlab.archlinux.org/archlinux/packaging/packages/blender/-/issues/19
   sed -i "/blender_help = subprocess/i\    blender_env = {\"LD_LIBRARY_PATH\": \"${pkgdir}/usr/share/blender/lib\"}" \
