@@ -27,6 +27,7 @@ arch=('powerpc64le')
 url="https://developer.nvidia.com/cuda-zone"
 license=(LicenseRef-NVIDIA-CUDA)
 depends=('opencl-nvidia' 'python' 'gcc')
+makedepends=(patchelf)
 options=(!strip staticlibs)
 install=cuda.install
 source=(https://developer.download.nvidia.com/compute/cuda/${pkgver}/local_installers/cuda_${pkgver}_${_driverver}_linux_ppc64le.run
@@ -166,6 +167,27 @@ build() {
   for f in $(find "$_prepdir"/opt/cuda -name Makefile); do
     sed -i "s|/usr/local/cuda|/opt/cuda|g" "$f"
   done
+
+  # NVIDIA's prebuilt tools (compute-sanitizer, nsight) carry RPATH entries
+  # into NVIDIA's own build tree, /dvs/p4/build/...; keep their $ORIGIN and
+  # other entries, drop those (bq's elf-pathguard refuses absolute RPATHs
+  # outside /usr, and nothing should load from a /dvs that is not ours).
+  local _elf _rp _new
+  while IFS= read -r -d '' _elf; do
+    _rp=$(patchelf --print-rpath "$_elf" 2>/dev/null) || continue
+    [[ $_rp == */dvs/* ]] || continue
+    _new=$(tr ':' '\n' <<<"$_rp" | grep -v '^/dvs/' | paste -sd: -)
+    if [[ -n $_new ]]; then
+      patchelf --set-rpath "$_new" "$_elf"
+    else
+      patchelf --remove-rpath "$_elf"
+    fi
+  done < <(find "$_prepdir"/opt/cuda -type f \( -name '*.so*' -o -perm -u+x \) -print0)
+  while IFS= read -r -d '' _elf; do
+    if [[ $(patchelf --print-rpath "$_elf" 2>/dev/null) == */dvs/* ]]; then
+      error "RPATH into /dvs still in ${_elf#$_prepdir}"; return 1
+    fi
+  done < <(find "$_prepdir"/opt/cuda -type f \( -name '*.so*' -o -perm -u+x \) -print0)
 }
 
 package_cuda() {
