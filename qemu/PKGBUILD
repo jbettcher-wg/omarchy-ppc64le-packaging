@@ -316,7 +316,9 @@ build() {
     powerpc*)
       # low threadcount like on x86/arm won't make this noticable
       # but LTO+ninja easily becomes a process bomb
-      export NINJAFLAGS+="${MAKEFLAGS} -l $(( $(nproc) / 2 ))"
+      # with a space: NINJAFLAGS may already hold -jN (bq's slot config), and
+      # "-j32-j32" is "ninja: fatal: invalid -j parameter"
+      export NINJAFLAGS="${NINJAFLAGS:+$NINJAFLAGS }${MAKEFLAGS} -l $(( $(nproc) / 2 ))"
       export CFLAGS=${CFLAGS/-flto=[0-9a-z]+ /-flto=jobserver }
       export CXXFLAGS=${CXXFLAGS/-flto=[0-9a-z]+ /-flto=jobserver }
       export LDFLAGS=${LDFLAGS/-flto=[0-9a-z]+ /-flto=jobserver }
