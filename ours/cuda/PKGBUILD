@@ -1,0 +1,209 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# Contributor: Sven-Hendrik Haase <svenstaro@archlinux.org>
+# Contributor: Konstantin Gizdov <arch@kge.pw>
+# Contributor: Jakub Klinkovský <lahwaacz at archlinux dot org>
+#
+# CUDA for ppc64le: Arch's cuda 12.4.1-2 recipe, repackaging NVIDIA's ppc64le
+# installer instead of the x86_64 one. 12.4 is the newest CUDA NVIDIA still
+# publishes for ppc64le; it runs on the 535 driver nvidia-power9-v100 ships
+# (CUDA minor-version compatibility) and drives the AC922's NVLink V100s.
+# Arch itself has moved to 13.x for x86_64 only, so this stays ours.
+#   - targets/ppc64le-linux everywhere Arch's recipe says x86_64-linux,
+#     including the pkg-config files.
+#   - No cuda_demo_suite in the ppc64le installer; components are moved only
+#     if present.
+#   - glibc >= 2.41 declares rsqrt/sinpi/cospi (and the f forms) noexcept;
+#     CUDA 12.4's math_functions.h must match (Arch's fix-glibc241/242).
+#   - nvcc's host-compiler guard is removed, as Arch's 12.4.1 did; the host
+#     compiler is the system gcc.
+
+pkgname=(cuda cuda-tools)
+pkgbase=cuda
+pkgver=12.4.1
+_driverver=550.54.15
+pkgrel=1
+pkgdesc="NVIDIA's GPU programming toolkit"
+arch=('powerpc64le')
+url="https://developer.nvidia.com/cuda-zone"
+license=(LicenseRef-NVIDIA-CUDA)
+depends=('opencl-nvidia' 'python' 'gcc')
+options=(!strip staticlibs)
+install=cuda.install
+source=(https://developer.download.nvidia.com/compute/cuda/${pkgver}/local_installers/cuda_${pkgver}_${_driverver}_linux_ppc64le.run
+        cuda.sh
+        cuda.conf
+        accinj64.pc
+        cublas.pc
+        cuda.pc
+        cudart.pc
+        cufft.pc
+        cufftw.pc
+        cuinj64.pc
+        curand.pc
+        cusolver.pc
+        cusparse.pc
+        nppc.pc
+        nppial.pc
+        nppicc.pc
+        nppicom.pc
+        nppidei.pc
+        nppif.pc
+        nppig.pc
+        nppim.pc
+        nppi.pc
+        nppist.pc
+        nppisu.pc
+        nppitc.pc
+        npps.pc
+        nvgraph.pc
+        nvidia-ml.pc
+        nvjpeg.pc
+        nvrtc.pc
+        nvToolsExt.pc)
+sha512sums=('da8693db05207a6ba85df9af8b5d5cc988afed7ace7acd494393a79b59edd59b2bf7e5a850381433eb756143ff59bbb4152166155cf814be2436ad288db88f2e'
+            '56a85e8a0b9ae5d4c4132a778af0d8f13589e68e0ac2def05fb5cb99e09da90f104c00debb072f7d689d8abd030b80898c361d902000e59a7b938776c6112cd8'
+            '714d973bc79446f73bebe85306b3566fe25b554bcbcba2fcbe76709a3eca71fb5d183ab4da2d3b5e9326cb9cd8d13a93f6d4a005ea5a41f7ef8e6c6e81e06b5e'
+            '7f4b1699d542952672cc3b5282b988419e8a0d5b0f0751e9b0e82070a9c1dc84a608a60362089a1a4b7b3c3974984dbb995cfd2fd9cf114e913dc2ea3bc6bb3e'
+            '347fd524d319e46713800eb0630b4d726dea79549b2b72ad8d422bba95200a41cf15b4a2ef6b35e2e8ed73c62ec383ef425568520d70049eac08398f18dbdb45'
+            '14a78ae13fb233984ab76a8238cb2aaf1c27f2766736ae8bbb66e6eae0d0eecd9cd56f1067d6e800d751425edba6c1e407ebb510c9da4de65ba5b05b44cce86f'
+            'f69b30ce3633fa4ce361cb6cb897b0e04380a611dd808671123c43d8e0d438d7a5f3fadc8fbe47de18c256a4293b7b399fe6b06c47e5984cd15afc390798c902'
+            'b9baf6ef37dcd96214966a2fda2404699a50fcf8559c97fb472f538ad323d9778e0862688c115c73161153d90a687156a37879af85ce1e0121e6d868db9be479'
+            'd6a6496ac0d958fe46c6b2c6dbb130fb4121860fcf3e4a6b1cf8e755223bd19473ec922c3aea3e152a680172279a1f4419acc484244a23c8969f345d4307b531'
+            '14a87792951301b1d7e51fc27d070c4ef2251639f498185c7b57b6adb01e6cabaeb2b11752bdb7b2b627570395c4f622523585669c43f937c8a0f099bb68050b'
+            'd15786a51a7a25f0a14fac5322fc6d247f1923dec68f07564c9b572e988551113545f0d13361a4efa44d12631f3d2a9b8140fcb49a2e6444b85a1ec10a50734a'
+            '4f4d99f9230430cfec71f08e1de15c710f75302ef362d2297de24051b4531a35417a79e4d17bbeb74dc8a6d8b32a3b9d02ce70a7f7e3601eaa30f14ad84b5c40'
+            'cc52ddd130753e83f6bca91a65e0ab3de7f3210790615a886835d9ecd3f4d1ae5adad6ff98591e3b8bc0c2e9d50e7ace70243bd9be82ff6104576c6585e1c61e'
+            '9bb34bb3c1b87bd66be344747c49ff152fb78dbf8a8b112e4e9af50c47829b185672e8316b1d9e4b49dce7f1fc129bd6373c326d2776a207ff53ef9832ca0b99'
+            '3c004651a388d0270feb7b6fbde3c05bc5f41dc77e2363ea69e1619afc66846c2f067d39d238b3efa59c6202517e7d1aa6a0b06f0407b7f4926508167818aab0'
+            '28fda1b990a8465e35f2cd05955de8b3ac709136d670d737466a07664baf68b49c96dcfe7a13cad7ec94003e708458093d03b8b465a43b66cb90cd5e1ca72142'
+            'ffca18961b6434baa384bc13ed7c85ea8c2e6403b59481fecae37681262e17c4b71966faa6cfa13fe4158a59b19add40b715f481617182243cb5d0342aa14995'
+            '11d92c98455e749f23ffa348dc2ab56ad3f251e5c6389030cc4866eb065aea7d4bc40272247c617f76fee0ba7b58589d50768409a1d02289b87c5ad4e66abd2d'
+            'e0795b16ea5daba436c27c83351fcb68bf8edcd993abc5a755e57b00691fd9ec16165901881bb99c37cfc017457377b33649b4dcf2b30ce1cfa501e7705145af'
+            'dd005554c288c576a4eec74905d160a76582192d2d817e45742405f5a9b2f3ef0de123420c615c97cf8293e26c118071fc587a22c8d18f31259388d6a963bf1f'
+            '2406102f8c8a69088b2c7a27950988fc7f3c744b23cf5d17c2518409ca5a94aa5e2eb544c32027d0ba3a74ac56550ac7ac4d0c1a80608663c4f5a4d01902f0e9'
+            '649aad4053561875c6802a10444d8511331de4a2303127f8bbc8914047206066dfc121e0cb92a1deea2dab4786437db9d71d454b7ebf5a39517c5be779b645d0'
+            '2c4c2c4497daa23ea562dc45c31166d8cc27d468ba78055f0ca7041b7f91cfa1973f17df62656097a30cd7e30d3b36c6dba309813019d8b87cf273e08d668117'
+            '7afbd19e424d99176611404d330266a4f18720d4411d45d733f7f104f9c75a50af2d39b7143dab2f3ac8b9a17a6aeb11f251f1910c02fc226d6d3a4ec016c631'
+            '42ff1d6cb43d4b831da471974c613799810e1d6b07b0ccb999e566f038f6c8108e48434f950edddef5d46137a60326e43ccfed8c95689cf74cdfb6b2539e1220'
+            'f9fde7d248218d9703b6de6f066bc9085fa7f88c3cac7ac3c60170311dd7ef243b8c4753e0994c5200fe882b1dd3440551a2ad4f0e38f4e80d2bdb139b95dd2e'
+            '5e49cb9eba9524b7125a777a70d96093313483eda47c6a12fe7238f2f8f3d1a17a35f996e8acaa0d88ab026a652c0b6edf007bc68b09d5bd1fee892e2b09b989'
+            '9baa5e30967730d523da43dbfd5f956926de21cecfaa4e42c81f34f0e26149a582e0f389b5102d50b74f3793a4420fa9ea9b864ad30e382fddea7593980d1945'
+            '6f9533673b0499a083840e390519b45ed1c69d091ee9d5aecf324368681521d2f4ddbbdf95fbb573de584072a718baaf643a870c3208c1527fbcd3ea146a424b'
+            '6168c8086e2e67b76801363635fd85f6599cc9edb3de0fc15d878f0862c27dad2bc782e403d2d3a69393217ae7c74a484effba1c745310aeebf4b1f54f0d1ee2'
+            '4eb0e336690c0833194f7d929e1156817d34f4fcd161e92d46764ad929103efc14cba02553c6bd8bac4f4ee1f1ca7c4a13e24ada3522285f24811dd50d9853f5')
+
+prepare() {
+  sh cuda_${pkgver}_${_driverver}_linux_ppc64le.run --target "${srcdir}" --noexec
+}
+
+build() {
+  local _prepdir="${srcdir}/prep"
+
+  cd "${srcdir}/builds"
+
+  rm -r NVIDIA*.run bin
+  mkdir -p "${_prepdir}/opt/cuda/extras"
+  mv integration nsight_compute nsight_systems EULA.txt "${_prepdir}/opt/cuda"
+  # x86_64 only; the ppc64le installer has no demo suite
+  if [[ -d cuda_demo_suite ]]; then
+    mv cuda_demo_suite/extras/demo_suite "${_prepdir}/opt/cuda/extras/demo_suite"
+  fi
+  mv cuda_sanitizer_api/compute-sanitizer "${_prepdir}/opt/cuda/extras/compute-sanitizer"
+  rmdir cuda_sanitizer_api
+  for lib in *; do
+    if [[ "$lib" =~ .*"version.json".* ]]; then
+      continue
+    fi
+    cp -r $lib/* "${_prepdir}/opt/cuda/"
+  done
+
+  # Delete some unnecessary files
+  rm -r "${_prepdir}"/opt/cuda/bin/cuda-uninstaller
+
+  # Define compilers for CUDA to use.
+  # This allows us to use older versions of GCC if we have to.
+  # NOTE: As of cuda 12.3, this appears to be broken on its own.
+  # It worked with cuda 12.2. Due to this bug. we now additionally need an
+  # entry in cuda.sh for this to be recognized.
+  ln -s /usr/bin/gcc "${_prepdir}/opt/cuda/bin/gcc"
+  ln -s /usr/bin/g++ "${_prepdir}/opt/cuda/bin/g++"
+
+  # Install profile and ld.so.config files
+  install -Dm644 "${srcdir}/cuda.sh" "${_prepdir}/etc/profile.d/cuda.sh"
+  install -Dm644 "${srcdir}/cuda.conf" "${_prepdir}/etc/ld.so.conf.d/cuda.conf"
+
+  # Install pkgconfig files
+  mkdir -p "$_prepdir"/usr/lib/pkgconfig
+  cp "${srcdir}"/*.pc "${_prepdir}"/usr/lib/pkgconfig
+
+  mkdir -p "${_prepdir}/usr/share/licenses/${pkgname}"
+  ln -s /opt/cuda/EULA.txt "${_prepdir}/usr/share/licenses/${pkgname}/EULA.txt"
+  ln -s /opt/cuda/README "${_prepdir}/usr/share/licenses/${pkgname}/README"
+
+  # Add a symlink lib->lib64 as some libraries might expect that (FS#76951)
+  ln -s lib64 "${_prepdir}/opt/cuda/lib"
+
+  # Allow newer compilers to work. This is not officially supported in the Arch package but
+  # if users want to try, let them try.
+  # See https://docs.nvidia.com/cuda/cuda-installation-guide-linux/index.html#system-requirements
+  # for official requirements
+  local _inc="${_prepdir}"/opt/cuda/targets/ppc64le-linux/include
+  sed -i "/.*unsupported GNU version.*/d" "$_inc"/crt/host_config.h
+  sed -i "/.*unsupported clang version.*/d" "$_inc"/crt/host_config.h
+  if grep -qE "unsupported (GNU|clang) version" "$_inc"/crt/host_config.h; then
+    error "host_config.h: compiler guard still present"; return 1
+  fi
+
+  # glibc >= 2.41: these are noexcept in <math.h>, so CUDA's own declarations
+  # must say so too or every C++ unit that includes both fails to compile.
+  sed -Ei 's/^(extern __DEVICE_FUNCTIONS_DECL__ __device_builtin__ (double|float) +(rsqrtf?|sinpif?|cospif?)\((double|float) x\));$/\1 noexcept(true);/' \
+    "$_inc"/crt/math_functions.h
+  if [[ $(grep -cE "__device_builtin__ (double|float) +(rsqrtf?|sinpif?|cospif?)\(.*\) noexcept\(true\);" "$_inc"/crt/math_functions.h) != 6 ]]; then
+    error "math_functions.h: glibc 2.41+ noexcept fix did not apply to all six"; return 1
+  fi
+
+  # Fix Makefile paths to CUDA
+  for f in $(find "$_prepdir"/opt/cuda -name Makefile); do
+    sed -i "s|/usr/local/cuda|/opt/cuda|g" "$f"
+  done
+}
+
+package_cuda() {
+  replaces=('cuda-toolkit' 'cuda-sdk' 'cuda-static')
+  provides=('cuda-toolkit' 'cuda-sdk' 'libcudart.so' 'libcublas.so' 'libcusolver.so' 'libcusparse.so')
+  optdepends=('gdb: for cuda-gdb'
+              'glu: required for some profiling tools in CUPTI'
+              'nvidia-utils: for NVIDIA drivers (not needed in CDI containers)'
+              'rdma-core: for GPUDirect Storage (libcufile_rdma.so)')
+
+  local _prepdir="${srcdir}/prep"
+
+  cd "${_prepdir}"
+  cp -al * "${pkgdir}"
+
+  # remove broken links
+  rm "${pkgdir}"/opt/cuda/include/include
+  rm "${pkgdir}"/opt/cuda/lib64/lib64
+
+  rm -r "${pkgdir}"/opt/cuda/{bin/nvvp,bin/computeprof,libnvvp,nsight*}
+}
+
+package_cuda-tools() {
+  pkgdesc="NVIDIA's GPU programming toolkit (extra tools: nvvp, nsight)"
+  depends=('cuda' 'java-runtime=8' 'nss')
+  optdepends=('perl: required by some NVVP plugins')
+
+  local _prepdir="${srcdir}/prep"
+
+  mkdir -p "${pkgdir}/opt/cuda/bin"
+  mv "${_prepdir}"/opt/cuda/nsight* "${pkgdir}/opt/cuda"
+  mv "${_prepdir}"/opt/cuda/bin/nvvp "${pkgdir}/opt/cuda/bin/nvvp"
+  mv "${_prepdir}"/opt/cuda/bin/computeprof "${pkgdir}/opt/cuda/bin/computeprof"
+  mv "${_prepdir}"/opt/cuda/libnvvp "${pkgdir}/opt/cuda"
+
+  # licenses
+  mkdir -p "${pkgdir}/usr/share/licenses"
+  ln -s /usr/share/licenses/cuda "${pkgdir}/usr/share/licenses/${pkgname}"
+}
+
+# vim:set ts=2 sw=2 et:
