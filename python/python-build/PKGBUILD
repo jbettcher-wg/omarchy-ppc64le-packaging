@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Filipe Laíns (FFY00) <lains@archlinux.org>
 # Maintainer: Daniel M. Capella <polyzen@archlinux.org>
 
@@ -6,7 +5,7 @@ _bootstrap=0
 _bootstrap_version=3.14.0
 _pkgname=build
 pkgname=python-$_pkgname
-pkgver=1.4.3
+pkgver=1.6.1
 pkgrel=1
 pkgdesc='A simple, correct Python build frontend'
 arch=(any)
@@ -66,7 +65,7 @@ fi
 #  3DCE51D60930EBA47858BA4146F633CBB0EB4BF2 # Filipe Laíns (FFY00) <lains@archlinux.org>
 #  2FDEC9863E5E14C7BC429F27B9D0E45146A241E8 # Henry Schreiner <henryschreineriii@gmail.com>
 #)
-b2sums=('83cbe9ef7a2920c1f30abb6d20f2151c647332a19c5d1442b408b5badb4062e71de76ceb363c743e05883fefe49b20f2b8e33749dcc686211be8aaeca84c82ea')
+b2sums=('88f8174d36b0fdc098bca44cd2a4258bab577eea4cec7e2cf2fae3b33bd8e88b1d7d3663fa3f5054a11a2c5656aad45f60311a892288c542720b553d7efb9c76')
 
 prepare() {
   if (( _bootstrap == 0 )); then
@@ -86,6 +85,9 @@ prepare() {
     git -c protocol.file.allow=always submodule update
     git submodule update --init --recursive
   fi
+
+  # Fix test suite failure.
+  git cherry-pick -n 58c921aada7f4e03edda65545d42db0c8b000bdc
 }
 
 build() {

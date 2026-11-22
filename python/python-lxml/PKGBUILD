@@ -58,6 +58,12 @@ prepare() {
   # Setting LC_CTYPE to workaround encoding issue
   export LC_CTYPE=en_US.UTF-8
 
+  # 6.1.3 pins Cython <3.3, but the Cython that builds it is 3.3 (Arch POWER
+  # relaxes the same pin).
+  sed -i 's@Cython>=3.2.9,<3.3@Cython>=3.2.9@' pyproject.toml
+  grep -q 'Cython>=3.2.9"' pyproject.toml || grep -q "Cython>=3.2.9'" pyproject.toml \
+    || { error 'lxml: Cython pin not found to relax'; return 1; }
+
   # extract licenses
   sed -n '/^<!--/,/^-->/p' src/lxml/isoschematron/resources/rng/iso-schematron.rng \
     > iso-schematron.rng.license

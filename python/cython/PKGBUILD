@@ -1,13 +1,12 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
 # Contributor: Sergej Pupykin <pupykin.s+arch@gmail.com>
 # Contributor: Igor Scabini <furester @ gmail.com>
 
 pkgname=cython
-pkgver=3.2.8
+pkgver=3.3.1
 pkgrel=1
 pkgdesc='C-Extensions for Python'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url='https://cython.org'
 license=(Apache-2.0)
 depends=(glibc
@@ -24,13 +23,7 @@ checkdepends=(gdb
               python-pytest
               python-tests)
 source=(git+https://github.com/cython/cython#tag=$pkgver)
-sha256sums=('0084ad5fdd3729af393eb5077af6a7f0a9f5e900f38497d510a228d042123ce8')
-
-prepare() {
-  cd cython
-  git cherry-pick -n d344f9b284549362dee39af7a74a9c669bb65ce8 # Do not embed absolute paths of source files (breaks packaging)
-  git cherry-pick -n fd847477a47855f9c0d036f35c8865196d5267cc # Drop pkg_resources usage
-}
+sha256sums=('3b7972f370ee510778ce68a66b27f6a1ebb830b4889d3f7a207476aae6ab1e24')
 
 build() {
   cd cython
@@ -38,10 +31,6 @@ build() {
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc*) return 0 ;;
-  esac
-
   cd cython
   python runtests.py -vv -j 64 --no-pyregr
 }
