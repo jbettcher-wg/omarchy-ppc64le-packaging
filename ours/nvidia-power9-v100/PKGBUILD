@@ -5,18 +5,20 @@
 # This is the one NVIDIA branch that still has a ppc64le build (535 is the
 # last), and the only way to drive the NVLink 2.0 Tesla V100s in an AC922.
 # It is tied to one kernel: rebuild (bump pkgrel) whenever linux-power9-v100
-# changes, and keep _kernpkg's version in depends= in step.
+# changes, and keep _kernver in step with that package's pkgver.  depends=
+# pins it, so pacman cannot pair these modules with another kernel release.
 
 _kernpkg=linux-power9-v100
+_kernver=7.3.5_v100
 pkgname=nvidia-power9-v100
 pkgver=535.216.03
-pkgrel=1
+pkgrel=2
 pkgdesc="NVIDIA kernel modules for linux-power9-v100 (Tesla V100 / NVLink 2.0 on the AC922)"
 arch=(powerpc64le)
 url="https://www.nvidia.com/"
 license=('custom')
-depends=("$_kernpkg" "nvidia-utils=$pkgver")
-makedepends=("$_kernpkg-headers")
+depends=("$_kernpkg=$_kernver" "nvidia-utils=$pkgver")
+makedepends=("$_kernpkg-headers=$_kernver")
 provides=('NVIDIA-MODULE')
 conflicts=('NVIDIA-MODULE' 'nvidia-dkms')
 # The binary objects (nv-kernel.o_binary, nv-modeset-kernel.o_binary) are
@@ -51,7 +53,7 @@ build() {
   # The modules only make sense against the kernel carrying the v100-*
   # patches (NPU2/NVLink, the OPAL NPU exports, __vma_start_write).
   local _kver="$(</usr/src/$_kernpkg/version)"
-  [[ $_kver == *-v100 ]] || { echo "unexpected kernel release '$_kver'"; return 1; }
+  [[ $_kver == "${_kernver//_/-}" ]] || { echo "unexpected kernel release '$_kver'"; return 1; }
 
   make SYSSRC="/usr/src/$_kernpkg" modules
 }
