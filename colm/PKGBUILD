@@ -1,11 +1,10 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Carl Smedstad <carsme@archlinux.org>
 
 pkgname=colm
 pkgver=0.14.7
 pkgrel=5
 pkgdesc="Programming language designed for the analysis and transformation of computer languages"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url="https://www.colm.net/open-source/colm/"
 license=('MIT')
 depends=(
@@ -37,18 +36,11 @@ prepare() {
 
 build() {
   cd $pkgname-$pkgver
-  case "${CARCH}" in
-    powerpc) export CFLAGS+=' -Wno-incompatible-pointer-types' ;;
-  esac
   ./configure --prefix=/usr
   make
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc) return 0 ;;
-  esac
-
   cd $pkgname-$pkgver/test
   ./runtests
 }
