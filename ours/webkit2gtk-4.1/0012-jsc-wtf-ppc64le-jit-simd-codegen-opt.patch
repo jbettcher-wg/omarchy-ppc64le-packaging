@@ -1,0 +1,458 @@
+--- a/Source/WTF/wtf/SIMDHelpers.h	2026-11-22 17:04:11.127163556 -0600
++++ b/Source/WTF/wtf/SIMDHelpers.h	2026-11-22 17:04:11.141908791 -0600
+@@ -148,52 +148,92 @@
+ 
+ ALWAYS_INLINE simde_uint8x16_t load(const uint8_t* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_xl(0, reinterpret_cast<const unsigned char*>(ptr)));
++#else
+     return simde_vld1q_u8(ptr);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t load(const uint16_t* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_xl(0, reinterpret_cast<const unsigned char*>(ptr)));
++#else
+     return simde_vld1q_u16(ptr);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t load(const uint32_t* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_xl(0, reinterpret_cast<const unsigned char*>(ptr)));
++#else
+     return simde_vld1q_u32(ptr);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t load(const uint64_t* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_xl(0, reinterpret_cast<const unsigned char*>(ptr)));
++#else
+     return simde_vld1q_u64(ptr);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_float32x4_t load(const float* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_float32x4_t>(vec_xl(0, reinterpret_cast<const unsigned char*>(ptr)));
++#else
+     return simde_vld1q_f32(ptr);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_float64x2_t load(const double* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_float64x2_t>(vec_xl(0, reinterpret_cast<const unsigned char*>(ptr)));
++#else
+     return simde_vld1q_f64(ptr);
++#endif
+ }
+ 
+ ALWAYS_INLINE void store(simde_uint8x16_t value, uint8_t* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    vec_xst(std::bit_cast<__vector unsigned char>(value), 0, reinterpret_cast<unsigned char*>(ptr));
++#else
+     return simde_vst1q_u8(ptr, value);
++#endif
+ }
+ 
+ ALWAYS_INLINE void store(simde_uint16x8_t value, uint16_t* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    vec_xst(std::bit_cast<__vector unsigned char>(value), 0, reinterpret_cast<unsigned char*>(ptr));
++#else
+     return simde_vst1q_u16(ptr, value);
++#endif
+ }
+ 
+ ALWAYS_INLINE void store(simde_uint32x4_t value, uint32_t* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    vec_xst(std::bit_cast<__vector unsigned char>(value), 0, reinterpret_cast<unsigned char*>(ptr));
++#else
+     return simde_vst1q_u32(ptr, value);
++#endif
+ }
+ 
+ ALWAYS_INLINE void store(simde_uint64x2_t value, uint64_t* ptr)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    vec_xst(std::bit_cast<__vector unsigned char>(value), 0, reinterpret_cast<unsigned char*>(ptr));
++#else
+     return simde_vst1q_u64(ptr, value);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint8x16x4_t load4x(const uint8_t* ptr)
+@@ -253,82 +293,146 @@
+ 
+ ALWAYS_INLINE simde_uint8x16_t sub(simde_uint8x16_t left, simde_uint8x16_t right)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_sub(std::bit_cast<__vector unsigned char>(left), std::bit_cast<__vector unsigned char>(right)));
++#else
+     return simde_vsubq_u8(left, right);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t sub(simde_uint16x8_t left, simde_uint16x8_t right)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_sub(std::bit_cast<__vector unsigned short>(left), std::bit_cast<__vector unsigned short>(right)));
++#else
+     return simde_vsubq_u16(left, right);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t sub(simde_uint32x4_t left, simde_uint32x4_t right)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_sub(std::bit_cast<__vector unsigned int>(left), std::bit_cast<__vector unsigned int>(right)));
++#else
+     return simde_vsubq_u32(left, right);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t sub(simde_uint64x2_t left, simde_uint64x2_t right)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_sub(std::bit_cast<__vector unsigned long long>(left), std::bit_cast<__vector unsigned long long>(right)));
++#else
+     return simde_vsubq_u64(left, right);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint8x16_t merge2(simde_uint8x16_t accumulated, simde_uint8x16_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_or(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vorrq_u8(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t merge2(simde_uint16x8_t accumulated, simde_uint16x8_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_or(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vorrq_u16(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t merge2(simde_uint32x4_t accumulated, simde_uint32x4_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_or(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vorrq_u32(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t merge2(simde_uint64x2_t accumulated, simde_uint64x2_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_or(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vorrq_u64(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint8x16_t bitOr2(simde_uint8x16_t accumulated, simde_uint8x16_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_or(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vorrq_u8(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t bitOr2(simde_uint16x8_t accumulated, simde_uint16x8_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_or(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vorrq_u16(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t bitOr2(simde_uint32x4_t accumulated, simde_uint32x4_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_or(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vorrq_u32(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t bitOr2(simde_uint64x2_t accumulated, simde_uint64x2_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_or(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vorrq_u64(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint8x16_t bitAnd2(simde_uint8x16_t accumulated, simde_uint8x16_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_and(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vandq_u8(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t bitAnd2(simde_uint16x8_t accumulated, simde_uint16x8_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_and(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vandq_u16(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t bitAnd2(simde_uint32x4_t accumulated, simde_uint32x4_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_and(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vandq_u32(accumulated, input);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t bitAnd2(simde_uint64x2_t accumulated, simde_uint64x2_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_and(std::bit_cast<__vector unsigned char>(accumulated), std::bit_cast<__vector unsigned char>(input)));
++#else
+     return simde_vandq_u64(accumulated, input);
++#endif
+ }
+ 
+ template<typename VectorType, typename... Args>
+@@ -602,7 +706,11 @@
+ template<Latin1Character character, Latin1Character... characters>
+ ALWAYS_INLINE simde_uint8x16_t equal(simde_uint8x16_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    auto result = std::bit_cast<simde_uint8x16_t>(vec_cmpeq(std::bit_cast<__vector unsigned char>(input), vec_splats(static_cast<unsigned char>(character))));
++#else
+     auto result = simde_vceqq_u8(input, simde_vmovq_n_u8(character));
++#endif
+     if constexpr (!sizeof...(characters))
+         return result;
+     else
+@@ -612,7 +720,11 @@
+ template<char16_t character, char16_t... characters>
+ ALWAYS_INLINE simde_uint16x8_t equal(simde_uint16x8_t input)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    auto result = std::bit_cast<simde_uint16x8_t>(vec_cmpeq(std::bit_cast<__vector unsigned short>(input), vec_splats(static_cast<unsigned short>(character))));
++#else
+     auto result = simde_vceqq_u16(input, simde_vmovq_n_u16(character));
++#endif
+     if constexpr (!sizeof...(characters))
+         return result;
+     else
+@@ -621,107 +733,191 @@
+ 
+ ALWAYS_INLINE simde_uint8x16_t equal(simde_uint8x16_t lhs, simde_uint8x16_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_cmpeq(std::bit_cast<__vector unsigned char>(lhs), std::bit_cast<__vector unsigned char>(rhs)));
++#else
+     return simde_vceqq_u8(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t equal(simde_uint16x8_t lhs, simde_uint16x8_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_cmpeq(std::bit_cast<__vector unsigned short>(lhs), std::bit_cast<__vector unsigned short>(rhs)));
++#else
+     return simde_vceqq_u16(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t equal(simde_uint32x4_t lhs, simde_uint32x4_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_cmpeq(std::bit_cast<__vector unsigned int>(lhs), std::bit_cast<__vector unsigned int>(rhs)));
++#else
+     return simde_vceqq_u32(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t equal(simde_uint64x2_t lhs, simde_uint64x2_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_cmpeq(std::bit_cast<__vector unsigned long long>(lhs), std::bit_cast<__vector unsigned long long>(rhs)));
++#else
+     return simde_vceqq_u64(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t equal(simde_float64x2_t lhs, simde_float64x2_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_cmpeq(std::bit_cast<__vector double>(lhs), std::bit_cast<__vector double>(rhs)));
++#else
+     return simde_vceqq_f64(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint8x16_t lessThan(simde_uint8x16_t lhs, simde_uint8x16_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_cmplt(std::bit_cast<__vector unsigned char>(lhs), std::bit_cast<__vector unsigned char>(rhs)));
++#else
+     return simde_vcltq_u8(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t lessThan(simde_uint16x8_t lhs, simde_uint16x8_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_cmplt(std::bit_cast<__vector unsigned short>(lhs), std::bit_cast<__vector unsigned short>(rhs)));
++#else
+     return simde_vcltq_u16(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t lessThan(simde_uint32x4_t lhs, simde_uint32x4_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_cmplt(std::bit_cast<__vector unsigned int>(lhs), std::bit_cast<__vector unsigned int>(rhs)));
++#else
+     return simde_vcltq_u32(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t lessThan(simde_uint64x2_t lhs, simde_uint64x2_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_cmplt(std::bit_cast<__vector unsigned long long>(lhs), std::bit_cast<__vector unsigned long long>(rhs)));
++#else
+     return simde_vcltq_u64(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint8x16_t lessThanOrEqual(simde_uint8x16_t lhs, simde_uint8x16_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_cmple(std::bit_cast<__vector unsigned char>(lhs), std::bit_cast<__vector unsigned char>(rhs)));
++#else
+     return simde_vcleq_u8(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t lessThanOrEqual(simde_uint16x8_t lhs, simde_uint16x8_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_cmple(std::bit_cast<__vector unsigned short>(lhs), std::bit_cast<__vector unsigned short>(rhs)));
++#else
+     return simde_vcleq_u16(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t lessThanOrEqual(simde_uint32x4_t lhs, simde_uint32x4_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_cmple(std::bit_cast<__vector unsigned int>(lhs), std::bit_cast<__vector unsigned int>(rhs)));
++#else
+     return simde_vcleq_u32(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t lessThanOrEqual(simde_uint64x2_t lhs, simde_uint64x2_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_cmple(std::bit_cast<__vector unsigned long long>(lhs), std::bit_cast<__vector unsigned long long>(rhs)));
++#else
+     return simde_vcleq_u64(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint8x16_t greaterThan(simde_uint8x16_t lhs, simde_uint8x16_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_cmpgt(std::bit_cast<__vector unsigned char>(lhs), std::bit_cast<__vector unsigned char>(rhs)));
++#else
+     return simde_vcgtq_u8(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t greaterThan(simde_uint16x8_t lhs, simde_uint16x8_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_cmpgt(std::bit_cast<__vector unsigned short>(lhs), std::bit_cast<__vector unsigned short>(rhs)));
++#else
+     return simde_vcgtq_u16(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t greaterThan(simde_uint32x4_t lhs, simde_uint32x4_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_cmpgt(std::bit_cast<__vector unsigned int>(lhs), std::bit_cast<__vector unsigned int>(rhs)));
++#else
+     return simde_vcgtq_u32(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t greaterThan(simde_uint64x2_t lhs, simde_uint64x2_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_cmpgt(std::bit_cast<__vector unsigned long long>(lhs), std::bit_cast<__vector unsigned long long>(rhs)));
++#else
+     return simde_vcgtq_u64(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint8x16_t greaterThanOrEqual(simde_uint8x16_t lhs, simde_uint8x16_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint8x16_t>(vec_cmpge(std::bit_cast<__vector unsigned char>(lhs), std::bit_cast<__vector unsigned char>(rhs)));
++#else
+     return simde_vcgeq_u8(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint16x8_t greaterThanOrEqual(simde_uint16x8_t lhs, simde_uint16x8_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint16x8_t>(vec_cmpge(std::bit_cast<__vector unsigned short>(lhs), std::bit_cast<__vector unsigned short>(rhs)));
++#else
+     return simde_vcgeq_u16(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint32x4_t greaterThanOrEqual(simde_uint32x4_t lhs, simde_uint32x4_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint32x4_t>(vec_cmpge(std::bit_cast<__vector unsigned int>(lhs), std::bit_cast<__vector unsigned int>(rhs)));
++#else
+     return simde_vcgeq_u32(lhs, rhs);
++#endif
+ }
+ 
+ ALWAYS_INLINE simde_uint64x2_t greaterThanOrEqual(simde_uint64x2_t lhs, simde_uint64x2_t rhs)
+ {
++#if CPU(PPC64LE) && defined(__ALTIVEC__) && defined(__POWER8_VECTOR__)
++    return std::bit_cast<simde_uint64x2_t>(vec_cmpge(std::bit_cast<__vector unsigned long long>(lhs), std::bit_cast<__vector unsigned long long>(rhs)));
++#else
+     return simde_vcgeq_u64(lhs, rhs);
++#endif
+ }
+ 
+ template<typename CharacterType, size_t threshold = SIMD::stride<CharacterType>>

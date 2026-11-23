@@ -1,9 +1,9 @@
 diff --git a/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h b/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h
 new file mode 100644
-index 0000000000..82e864cc31
+index 0000000..1111111
 --- /dev/null
 +++ b/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h
-@@ -0,0 +1,7224 @@
+@@ -0,0 +1,7318 @@
 +/*
 + * Copyright (C) 2026 Justin Bettcher. All rights reserved.
 + *
@@ -984,19 +984,51 @@ index 0000000000..82e864cc31
 +    void countLeadingZeros32(RegisterID src, RegisterID dest) { m_assembler.cntlzw(dest, src); }
 +    void countLeadingZeros64(RegisterID src, RegisterID dest) { m_assembler.cntlzd(dest, src); }
 +
-+    // cnttzw/cnttzd are ISA 3.0. On POWER8 they would decode as illegal
-+    // instructions, which is why this asserts rather than silently emitting
-+    // something the CPU cannot run. hasISA30() reads AT_HWCAP2 once.
++    // cnttzw/cnttzd are ISA 3.0, so POWER8 gets the identity instead:
++    //
++    //     ctz(x) == popcount(~x & (x - 1))
++    //
++    // which is also correct for x == 0 -- x - 1 is all ones and ~x is all
++    // ones, so the mask is all ones and the count is the full width, exactly
++    // what cnttzw/cnttzd return for zero.
++    //
++    // These USED to RELEASE_ASSERT(hasISA30()) rather than fall back, and that
++    // was a POWER8 crash rather than a missing optimisation. The callers are
++    // not obscure: i32.ctz and i64.ctz in both wasm JITs, and YarrJIT, which
++    // means ordinary JavaScript regexps. A baseline-pool build would have
++    // aborted on the first one.
++    //
++    // The temp is needed for two reasons, not one: dest may alias src, and
++    // addi's RA field has to hold the source -- r0 there reads as the literal
++    // zero. src comes from the register allocator, which never hands out r0.
 +    void countTrailingZeros32(RegisterID src, RegisterID dest)
 +    {
-+        RELEASE_ASSERT(Assembler::hasISA30());
-+        m_assembler.cnttzw(dest, src);
++        if (Assembler::hasISA30()) {
++            m_assembler.cnttzw(dest, src);
++            return;
++        }
++        ASSERT(src != PPC64Registers::r0);
++        auto temp = temps<Data>();
++        m_assembler.addi(temp.data(), src, -1);
++        m_assembler.andc(temp.data(), temp.data(), src);
++        // popcntw counts EACH WORD separately, so the high word holds the
++        // count of the temp's high word and has to be masked off.
++        m_assembler.popcntw(dest, temp.data());
++        maskLow32(dest);
 +    }
 +
 +    void countTrailingZeros64(RegisterID src, RegisterID dest)
 +    {
-+        RELEASE_ASSERT(Assembler::hasISA30());
-+        m_assembler.cnttzd(dest, src);
++        if (Assembler::hasISA30()) {
++            m_assembler.cnttzd(dest, src);
++            return;
++        }
++        ASSERT(src != PPC64Registers::r0);
++        auto temp = temps<Data>();
++        m_assembler.addi(temp.data(), src, -1);
++        m_assembler.andc(temp.data(), temp.data(), src);
++        // popcntd counts the whole doubleword, so no mask.
++        m_assembler.popcntd(dest, temp.data());
 +    }
 +
 +    // ---- byte swaps ----
@@ -3828,7 +3860,6 @@ index 0000000000..82e864cc31
 +    Jump jump()
 +    {
 +        auto label = m_assembler.label();
-+        m_assembler.insn(Assembler::nopInsn());
 +        m_assembler.insn(Assembler::unlinkedBranchInsn(false));
 +        return Jump(label);
 +    }
@@ -4016,7 +4047,6 @@ index 0000000000..82e864cc31
 +    Call nearCall()
 +    {
 +        auto label = m_assembler.label();
-+        m_assembler.insn(Assembler::nopInsn());
 +        m_assembler.insn(Assembler::unlinkedBranchInsn(true));
 +        return Call(label, Call::LinkableNear);
 +    }
@@ -4024,17 +4054,15 @@ index 0000000000..82e864cc31
 +    Call nearTailCall()
 +    {
 +        auto label = m_assembler.label();
-+        m_assembler.insn(Assembler::nopInsn());
 +        m_assembler.insn(Assembler::unlinkedBranchInsn(false));
 +        return Call(label, Call::LinkableNearTail);
 +    }
 +
 +    Call threadSafePatchableNearCall()
 +    {
-+        // Relinking rewrites only the second word, and a single aligned
-+        // 32-bit store is atomic with respect to a concurrently executing
-+        // thread, so this needs no separate padding or fence discipline
-+        // beyond the icache flush relinkCall already does.
++        // A single aligned 32-bit `bl` store is atomic with respect to a
++        // concurrently executing thread, so this needs no separate padding or
++        // fence beyond the icache flush relinkCall already does.
 +        return nearCall();
 +    }
 +
@@ -4198,11 +4226,25 @@ index 0000000000..82e864cc31
 +
 +    // reg & mask, compared against zero. A mask of -1 means "the value
 +    // itself", which is the default JSC passes for a plain "is it zero".
++    // When testing only Zero / NonZero, andi./andis. write CR0[EQ] in one
++    // instruction because andi./andis. zero bits 32..63; Signed/PositiveOrZero
++    // still need cmpwi so bit 31 is tested as the 32-bit sign bit.
 +    CRTest emitTest32(ResultCondition cond, RegisterID reg, TrustedImm32 mask)
 +    {
 +        if (mask.m_value == -1)
 +            return emitTestResult32(cond, reg);
 +        auto temp = temps<Data>();
++        if (cond == Zero || cond == NonZero) {
++            uint32_t imm = static_cast<uint32_t>(mask.m_value);
++            if (imm <= 0xffff) {
++                m_assembler.andi_(temp.data(), reg, imm);
++                return crTestForResult(cond);
++            }
++            if (!(imm & 0xffff) && imm) {
++                m_assembler.andis_(temp.data(), reg, imm >> 16);
++                return crTestForResult(cond);
++            }
++        }
 +        and32(mask, reg, temp.data());
 +        return emitTestResult32(cond, temp.data());
 +    }
@@ -4221,6 +4263,17 @@ index 0000000000..82e864cc31
 +        if (mask.m_value == -1)
 +            return emitTestResult64(cond, reg);
 +        auto temp = temps<Data>();
++        if (cond == Zero || cond == NonZero) {
++            uint64_t imm = static_cast<uint64_t>(static_cast<int64_t>(mask.m_value));
++            if (imm <= 0xffff) {
++                m_assembler.andi_(temp.data(), reg, static_cast<uint32_t>(imm));
++                return crTestForResult(cond);
++            }
++            if (!(imm & 0xffff) && imm <= 0xffffffffULL) {
++                m_assembler.andis_(temp.data(), reg, static_cast<uint32_t>(imm >> 16));
++                return crTestForResult(cond);
++            }
++        }
 +        and64(mask, reg, temp.data());
 +        return emitTestResult64(cond, temp.data());
 +    }
@@ -4230,6 +4283,17 @@ index 0000000000..82e864cc31
 +        if (mask.m_value == -1)
 +            return emitTestResult64(cond, reg);
 +        auto temp = temps<Data>();
++        if (cond == Zero || cond == NonZero) {
++            uint64_t imm = static_cast<uint64_t>(mask.m_value);
++            if (imm <= 0xffff) {
++                m_assembler.andi_(temp.data(), reg, static_cast<uint32_t>(imm));
++                return crTestForResult(cond);
++            }
++            if (!(imm & 0xffff) && imm <= 0xffffffffULL) {
++                m_assembler.andis_(temp.data(), reg, static_cast<uint32_t>(imm >> 16));
++                return crTestForResult(cond);
++            }
++        }
 +        and64(mask, reg, temp.data());
 +        return emitTestResult64(cond, temp.data());
 +    }
@@ -4239,8 +4303,8 @@ index 0000000000..82e864cc31
 +        if (reg == mask)
 +            return emitTestResult64(cond, reg);
 +        auto temp = temps<Data>();
-+        m_assembler.and_(temp.data(), reg, mask);
-+        return emitTestResult64(cond, temp.data());
++        m_assembler.and__(temp.data(), reg, mask);
++        return crTestForResult(cond);
 +    }
 +
 +    // ---- materialising a CR0 test as a 0/1 value ----
@@ -4903,6 +4967,14 @@ index 0000000000..82e864cc31
 +
 +    CRTest emitAdd32Overflow(RegisterID a, RegisterID b, RegisterID dest)
 +    {
++        if (Assembler::hasISA30()) {
++            // ISA 3.0 sets XER[OV32] for low-32 signed overflow regardless of upper bits;
++            // mcrxrx places {OV, OV32, CA, CA32} into CR0{LT, GT, EQ, SO} without touching XER[SO].
++            m_assembler.addo(dest, a, b);
++            m_assembler.mcrxrx(CRField::CR0);
++            m_assembler.clrldi(dest, dest, 32);
++            return { CRBit::GT, true };
++        }
 +        // b is read after the first write to dataTempRegister.
 +        RELEASE_ASSERT(b != dataTempRegister);
 +        auto temp = temps<Data, Memory>();
@@ -4949,6 +5021,12 @@ index 0000000000..82e864cc31
 +
 +    CRTest emitSub32Overflow(RegisterID a, RegisterID b, RegisterID dest)
 +    {
++        if (Assembler::hasISA30()) {
++            m_assembler.subfo(dest, b, a);
++            m_assembler.mcrxrx(CRField::CR0);
++            m_assembler.clrldi(dest, dest, 32);
++            return { CRBit::GT, true };
++        }
 +        // b is read after the first write to dataTempRegister.
 +        RELEASE_ASSERT(b != dataTempRegister);
 +        auto temp = temps<Data, Memory>();
@@ -4982,6 +5060,12 @@ index 0000000000..82e864cc31
 +
 +    CRTest emitMul32Overflow(RegisterID a, RegisterID b, RegisterID dest)
 +    {
++        if (Assembler::hasISA30()) {
++            m_assembler.mullwo(dest, a, b);
++            m_assembler.mcrxrx(CRField::CR0);
++            m_assembler.clrldi(dest, dest, 32);
++            return { CRBit::GT, true };
++        }
 +        // |a|, |b| < 2^31, so the exact product fits comfortably in 64 bits
 +        // and mulld cannot itself overflow.
 +        // b is read after the first write to dataTempRegister.
@@ -5010,6 +5094,11 @@ index 0000000000..82e864cc31
 +
 +    CRTest emitAdd64Overflow(RegisterID a, RegisterID b, RegisterID dest)
 +    {
++        if (Assembler::hasISA30()) {
++            m_assembler.addo(dest, a, b);
++            m_assembler.mcrxrx(CRField::CR0);
++            return { CRBit::LT, true };
++        }
 +        // b may be memoryTempRegister, because branchAdd64(Overflow, src,
 +        // TrustedImm32, dest) stages it there; a may be dest, because
 +        // branchAdd64(cond, TrustedImm32, dest) passes dest as a. Both of
@@ -5039,6 +5128,11 @@ index 0000000000..82e864cc31
 +
 +    CRTest emitSub64Overflow(RegisterID a, RegisterID b, RegisterID dest)
 +    {
++        if (Assembler::hasISA30()) {
++            m_assembler.subfo(dest, b, a);
++            m_assembler.mcrxrx(CRField::CR0);
++            return { CRBit::LT, true };
++        }
 +        // b's last read is the xor that writes memoryTempRegister, in the same
 +        // instruction, so b may be that register -- which the immediate form
 +        // makes it. a is read up to the third instruction, which writes dest

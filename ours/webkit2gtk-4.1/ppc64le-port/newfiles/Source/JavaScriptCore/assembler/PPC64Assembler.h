@@ -1252,13 +1252,15 @@ public:
 
     static constexpr unsigned jumpSiteWords = 2;
     static constexpr ptrdiff_t jumpSizeInBytes = jumpSiteWords * sizeof(uint32_t);
+    static constexpr unsigned unconditionalJumpSiteWords = 1;
+    static constexpr ptrdiff_t unconditionalJumpSizeInBytes = unconditionalJumpSiteWords * sizeof(uint32_t);
 
     // The seven-word site used only by call(PtrTag), where the target is a
     // C++ function outside the executable pool.
     static constexpr unsigned pointerCallSiteWords = fixedLoadImmediate64Size + 2;
 
-    static constexpr ptrdiff_t maxJumpReplacementSize() { return jumpSizeInBytes; }
-    static constexpr ptrdiff_t patchableJumpSize() { return jumpSizeInBytes; }
+    static constexpr ptrdiff_t maxJumpReplacementSize() { return unconditionalJumpSizeInBytes; }
+    static constexpr ptrdiff_t patchableJumpSize() { return unconditionalJumpSizeInBytes; }
 
     static constexpr bool isValidNearBranchOffset(int64_t offset)
     {
@@ -1380,7 +1382,6 @@ public:
     template<typename F>
     void jumpPlaceholder(const F& functor)
     {
-        insn(nopInsn());
         functor();
     }
 
@@ -1396,18 +1397,29 @@ public:
     template<typename F>
     void nearCallPlaceholder(const F& functor)
     {
-        insn(nopInsn());
         functor();
     }
 
-    // ---- the two-word jump/branch site ----
+    static uint32_t* jumpSiteBranchWord(uint32_t* location)
+    {
+        // Conditional branches start with `bc` (opcode 16) followed by `b` at word 1.
+        // Unconditional jump/call sites emit a single `b`/`bl` (opcode 18) at word 0.
+        return (location[0] >> 26) == 16 ? &location[1] : &location[0];
+    }
 
-    // Rewrite word 1 of a two-word site so it branches to `target`. Word 0 --
-    // the condition guard -- is deliberately left alone.
+    static const uint32_t* jumpSiteBranchWord(const uint32_t* location)
+    {
+        return (location[0] >> 26) == 16 ? &location[1] : &location[0];
+    }
+
+    // ---- jump / branch site linking ----
+
+    // Rewrite the branch word of a jump/call/conditional-branch site so it
+    // branches to `target`. For conditional sites word 0 (`bc`) is left alone.
     template<RepatchingInfo repatch = jitMemcpyRepatchFlush>
     static void writeJumpSite(uint32_t* location, void* target, bool link)
     {
-        uint32_t* branchWord = &location[jumpSiteWords - 1];
+        uint32_t* branchWord = jumpSiteBranchWord(location);
 #if ENABLE(JUMP_ISLANDS)
         // Out of `b` range: go via an island instead. The Memcpy flag selects
         // which writer the island body is published with, exactly as on
@@ -1440,12 +1452,13 @@ public:
 
     static void* readJumpSite(const uint32_t* location)
     {
-        uint32_t last = location[jumpSiteWords - 1];
+        const uint32_t* branchWordPtr = jumpSiteBranchWord(location);
+        uint32_t last = *branchWordPtr;
         RELEASE_ASSERT((last >> 26) == 18);
         int32_t field = int32_t(last & 0x03fffffc);
         if (field & 0x02000000)
             field |= int32_t(0xfc000000);
-        return reinterpret_cast<void*>(reinterpret_cast<intptr_t>(&location[jumpSiteWords - 1]) + field);
+        return reinterpret_cast<void*>(reinterpret_cast<intptr_t>(branchWordPtr) + field);
     }
 
     static void linkJump(void* code, AssemblerLabel from, void* to)
@@ -1490,7 +1503,7 @@ public:
         if (!from.isSet() || !to.isSet())
             return;
         uint32_t* location = reinterpret_cast<uint32_t*>(reinterpret_cast<uintptr_t>(m_buffer.data()) + from.offset());
-        uint32_t* branchWord = &location[jumpSiteWords - 1];
+        uint32_t* branchWord = jumpSiteBranchWord(location);
         void* target = reinterpret_cast<void*>(reinterpret_cast<uintptr_t>(m_buffer.data()) + to.offset());
         if (!canEmitJump(branchWord, target)) [[unlikely]] {
             *branchWord = trapInstruction;
@@ -1555,8 +1568,8 @@ public:
         relinkJump<repatch>(from, to);
     }
 
-    static void flushJump(void* from) { cacheFlush(from, jumpSizeInBytes); }
-    static void flushCall(void* from) { cacheFlush(from, jumpSizeInBytes); }
+    static void flushJump(void* from) { cacheFlush(jumpSiteBranchWord(static_cast<uint32_t*>(from)), sizeof(uint32_t)); }
+    static void flushCall(void* from) { cacheFlush(jumpSiteBranchWord(static_cast<uint32_t*>(from)), sizeof(uint32_t)); }
     static void flushTailCall(void* from) { flushJump(from); }
 
 #if ENABLE(JUMP_ISLANDS)
@@ -1568,11 +1581,11 @@ public:
     // Unlike ARM64's pair, the jump and call forms are identical here. On
     // ARM64 a near call's CodeLocation points PAST the branch, so the call
     // form has to step back one instruction; on this port both nearCall() and
-    // nearTailCall() label the START of the two-word site, which is also what
+    // nearTailCall() label the START of the site, which is also what
     // relinkCall() and relinkJump() are handed.
     static void* prepareForAtomicRelinkJumpConcurrently(void* from, void* to)
     {
-        uint32_t* branchWord = &static_cast<uint32_t*>(from)[jumpSiteWords - 1];
+        uint32_t* branchWord = jumpSiteBranchWord(static_cast<uint32_t*>(from));
         if (canEmitJump(branchWord, to))
             return to;
         return ExecutableAllocator::singleton().getJumpIslandToConcurrently(branchWord, to);
@@ -1591,29 +1604,20 @@ public:
         cacheFlush(location, sizeof(uint32_t));
     }
 
-    // Unlike writeJumpSite(), this one also clears the guard word: the site
-    // being replaced was not necessarily a jump site at all, so word 0 must
-    // be made unconditional rather than left as whatever was there.
+    // Overwrite word 0 atomically with an unconditional `b target`.
     static void replaceWithJump(void* from, void* to)
     {
         uint32_t* location = static_cast<uint32_t*>(from);
-        uint32_t* branchWord = &location[jumpSiteWords - 1];
+        RELEASE_ASSERT(roundUpToMultipleOf<sizeof(uint32_t)>(location) == location);
 #if ENABLE(JUMP_ISLANDS)
-        if (!canEmitJump(branchWord, to)) [[unlikely]]
-            to = ExecutableAllocator::singleton().getJumpIslandToUsingJITMemcpy(branchWord, to);
+        if (!canEmitJump(location, to)) [[unlikely]]
+            to = ExecutableAllocator::singleton().getJumpIslandToUsingJITMemcpy(location, to);
 #endif
-        intptr_t offset = reinterpret_cast<intptr_t>(to) - reinterpret_cast<intptr_t>(branchWord);
+        intptr_t offset = reinterpret_cast<intptr_t>(to) - reinterpret_cast<intptr_t>(location);
         RELEASE_ASSERT(isValidNearBranchOffset(offset));
-        // Publish the branch word BEFORE the guard word. Until the guard is
-        // overwritten the site still does whatever it did before; once the
-        // guard becomes a nop the branch beneath it is already the correct
-        // one. The reverse order would expose a nop followed by a stale word.
         uint32_t branch = formI(18, int32_t(offset), false, false);
-        machineCodeCopy<memcpyRepatch>(branchWord, &branch, sizeof(uint32_t));
-        cacheFlush(branchWord, sizeof(uint32_t));
-        uint32_t guard = nopInsn();
-        machineCodeCopy<memcpyRepatch>(&location[0], &guard, sizeof(uint32_t));
-        cacheFlush(location, jumpSizeInBytes);
+        machineCodeCopy<memcpyRepatch>(location, &branch, sizeof(uint32_t));
+        cacheFlush(location, sizeof(uint32_t));
     }
 
     static void replaceWithNops(void* from, size_t memoryToFillWithNopsInBytes)

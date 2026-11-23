@@ -3854,7 +3854,6 @@ public:
     Jump jump()
     {
         auto label = m_assembler.label();
-        m_assembler.insn(Assembler::nopInsn());
         m_assembler.insn(Assembler::unlinkedBranchInsn(false));
         return Jump(label);
     }
@@ -4042,7 +4041,6 @@ public:
     Call nearCall()
     {
         auto label = m_assembler.label();
-        m_assembler.insn(Assembler::nopInsn());
         m_assembler.insn(Assembler::unlinkedBranchInsn(true));
         return Call(label, Call::LinkableNear);
     }
@@ -4050,17 +4048,15 @@ public:
     Call nearTailCall()
     {
         auto label = m_assembler.label();
-        m_assembler.insn(Assembler::nopInsn());
         m_assembler.insn(Assembler::unlinkedBranchInsn(false));
         return Call(label, Call::LinkableNearTail);
     }
 
     Call threadSafePatchableNearCall()
     {
-        // Relinking rewrites only the second word, and a single aligned
-        // 32-bit store is atomic with respect to a concurrently executing
-        // thread, so this needs no separate padding or fence discipline
-        // beyond the icache flush relinkCall already does.
+        // A single aligned 32-bit `bl` store is atomic with respect to a
+        // concurrently executing thread, so this needs no separate padding or
+        // fence beyond the icache flush relinkCall already does.
         return nearCall();
     }
 
@@ -4224,11 +4220,25 @@ public:
 
     // reg & mask, compared against zero. A mask of -1 means "the value
     // itself", which is the default JSC passes for a plain "is it zero".
+    // When testing only Zero / NonZero, andi./andis. write CR0[EQ] in one
+    // instruction because andi./andis. zero bits 32..63; Signed/PositiveOrZero
+    // still need cmpwi so bit 31 is tested as the 32-bit sign bit.
     CRTest emitTest32(ResultCondition cond, RegisterID reg, TrustedImm32 mask)
     {
         if (mask.m_value == -1)
             return emitTestResult32(cond, reg);
         auto temp = temps<Data>();
+        if (cond == Zero || cond == NonZero) {
+            uint32_t imm = static_cast<uint32_t>(mask.m_value);
+            if (imm <= 0xffff) {
+                m_assembler.andi_(temp.data(), reg, imm);
+                return crTestForResult(cond);
+            }
+            if (!(imm & 0xffff) && imm) {
+                m_assembler.andis_(temp.data(), reg, imm >> 16);
+                return crTestForResult(cond);
+            }
+        }
         and32(mask, reg, temp.data());
         return emitTestResult32(cond, temp.data());
     }
@@ -4247,6 +4257,17 @@ public:
         if (mask.m_value == -1)
             return emitTestResult64(cond, reg);
         auto temp = temps<Data>();
+        if (cond == Zero || cond == NonZero) {
+            uint64_t imm = static_cast<uint64_t>(static_cast<int64_t>(mask.m_value));
+            if (imm <= 0xffff) {
+                m_assembler.andi_(temp.data(), reg, static_cast<uint32_t>(imm));
+                return crTestForResult(cond);
+            }
+            if (!(imm & 0xffff) && imm <= 0xffffffffULL) {
+                m_assembler.andis_(temp.data(), reg, static_cast<uint32_t>(imm >> 16));
+                return crTestForResult(cond);
+            }
+        }
         and64(mask, reg, temp.data());
         return emitTestResult64(cond, temp.data());
     }
@@ -4256,6 +4277,17 @@ public:
         if (mask.m_value == -1)
             return emitTestResult64(cond, reg);
         auto temp = temps<Data>();
+        if (cond == Zero || cond == NonZero) {
+            uint64_t imm = static_cast<uint64_t>(mask.m_value);
+            if (imm <= 0xffff) {
+                m_assembler.andi_(temp.data(), reg, static_cast<uint32_t>(imm));
+                return crTestForResult(cond);
+            }
+            if (!(imm & 0xffff) && imm <= 0xffffffffULL) {
+                m_assembler.andis_(temp.data(), reg, static_cast<uint32_t>(imm >> 16));
+                return crTestForResult(cond);
+            }
+        }
         and64(mask, reg, temp.data());
         return emitTestResult64(cond, temp.data());
     }
@@ -4265,8 +4297,8 @@ public:
         if (reg == mask)
             return emitTestResult64(cond, reg);
         auto temp = temps<Data>();
-        m_assembler.and_(temp.data(), reg, mask);
-        return emitTestResult64(cond, temp.data());
+        m_assembler.and__(temp.data(), reg, mask);
+        return crTestForResult(cond);
     }
 
     // ---- materialising a CR0 test as a 0/1 value ----
@@ -4929,6 +4961,14 @@ public:
 
     CRTest emitAdd32Overflow(RegisterID a, RegisterID b, RegisterID dest)
     {
+        if (Assembler::hasISA30()) {
+            // ISA 3.0 sets XER[OV32] for low-32 signed overflow regardless of upper bits;
+            // mcrxrx places {OV, OV32, CA, CA32} into CR0{LT, GT, EQ, SO} without touching XER[SO].
+            m_assembler.addo(dest, a, b);
+            m_assembler.mcrxrx(CRField::CR0);
+            m_assembler.clrldi(dest, dest, 32);
+            return { CRBit::GT, true };
+        }
         // b is read after the first write to dataTempRegister.
         RELEASE_ASSERT(b != dataTempRegister);
         auto temp = temps<Data, Memory>();
@@ -4975,6 +5015,12 @@ public:
 
     CRTest emitSub32Overflow(RegisterID a, RegisterID b, RegisterID dest)
     {
+        if (Assembler::hasISA30()) {
+            m_assembler.subfo(dest, b, a);
+            m_assembler.mcrxrx(CRField::CR0);
+            m_assembler.clrldi(dest, dest, 32);
+            return { CRBit::GT, true };
+        }
         // b is read after the first write to dataTempRegister.
         RELEASE_ASSERT(b != dataTempRegister);
         auto temp = temps<Data, Memory>();
@@ -5008,6 +5054,12 @@ public:
 
     CRTest emitMul32Overflow(RegisterID a, RegisterID b, RegisterID dest)
     {
+        if (Assembler::hasISA30()) {
+            m_assembler.mullwo(dest, a, b);
+            m_assembler.mcrxrx(CRField::CR0);
+            m_assembler.clrldi(dest, dest, 32);
+            return { CRBit::GT, true };
+        }
         // |a|, |b| < 2^31, so the exact product fits comfortably in 64 bits
         // and mulld cannot itself overflow.
         // b is read after the first write to dataTempRegister.
@@ -5036,6 +5088,11 @@ public:
 
     CRTest emitAdd64Overflow(RegisterID a, RegisterID b, RegisterID dest)
     {
+        if (Assembler::hasISA30()) {
+            m_assembler.addo(dest, a, b);
+            m_assembler.mcrxrx(CRField::CR0);
+            return { CRBit::LT, true };
+        }
         // b may be memoryTempRegister, because branchAdd64(Overflow, src,
         // TrustedImm32, dest) stages it there; a may be dest, because
         // branchAdd64(cond, TrustedImm32, dest) passes dest as a. Both of
@@ -5065,6 +5122,11 @@ public:
 
     CRTest emitSub64Overflow(RegisterID a, RegisterID b, RegisterID dest)
     {
+        if (Assembler::hasISA30()) {
+            m_assembler.subfo(dest, b, a);
+            m_assembler.mcrxrx(CRField::CR0);
+            return { CRBit::LT, true };
+        }
         // b's last read is the xor that writes memoryTempRegister, in the same
         // instruction, so b may be that register -- which the immediate form
         // makes it. a is read up to the third instruction, which writes dest

@@ -386,6 +386,37 @@ static constexpr size_t islandSizeInBytes = 4;'''),
  """#elif HAVE(ARM_IDIV_INSTRUCTIONS) || CPU(ARM64) || CPU(PPC64LE)
         GPRTemporary quotientThenRemainder(this);"""),
 
+('REPLACE', J + 'dfg/DFGSpeculativeJIT.cpp',
+ """    case DoubleRepUse: {
+#if CPU(ARM64)
+        SpeculateDoubleOperand op1(this, node->child1());""",
+ """    case DoubleRepUse: {
+#if CPU(ARM64) || CPU(PPC64LE)
+        SpeculateDoubleOperand op1(this, node->child1());"""),
+
+('REPLACE', J + 'dfg/DFGSpeculativeJIT.cpp',
+ """        auto emitInt32Check = [&](FPRReg inputFPR) {
+            if (supportsRoundFloatToIntegerFloat())
+                roundTowardZeroInt32Double(inputFPR, scratchFPR);
+            else {
+                truncateDoubleToInt32(inputFPR, tempGPR);
+                convertInt32ToDouble(tempGPR, scratchFPR);
+            }
+            return branchDouble(DoubleNotEqualOrUnordered, inputFPR, scratchFPR);
+        };""",
+ """        auto emitInt32Check = [&](FPRReg inputFPR) {
+#if CPU(ARM64)
+            if (supportsRoundFloatToIntegerFloat())
+                roundTowardZeroInt32Double(inputFPR, scratchFPR);
+            else
+#endif
+            {
+                truncateDoubleToInt32(inputFPR, tempGPR);
+                convertInt32ToDouble(tempGPR, scratchFPR);
+            }
+            return branchDouble(DoubleNotEqualOrUnordered, inputFPR, scratchFPR);
+        };"""),
+
 # --- llint/InPlaceInterpreter64.asm --------------------------------------
 ('REPLACE', J + 'llint/InPlaceInterpreter64.asm',
  """    storep sc0, ReturnPC[sc2]
@@ -1335,6 +1366,14 @@ end
 
 # --- b3/B3LowerMacros.cpp ------------------------------------------------
 ('REPLACE', J + 'b3/B3LowerMacros.cpp',
+ """                if (m_value->type() == Double) {
+                    if constexpr (!isARM64()) {
+                        // Non-ARM64: just call fmod directly.""",
+ """                if (m_value->type() == Double) {
+                    if constexpr (!isARM64() && !isPPC64()) {
+                        // Non-ARM64/PPC64: just call fmod directly."""),
+
+('REPLACE', J + 'b3/B3LowerMacros.cpp',
  """                if (isARM64()) {
                     Value* divResult = m_insertionSet.insert<Value>(m_index, UDiv, m_origin, m_value->child(0), m_value->child(1));""",
  """                // Same as Mod below: no integer modulo before ISA 3.0.
@@ -1383,6 +1422,44 @@ end
             innerResult = normalDivCase->appendNew<Value>(m_proc, Sub, m_origin, num, multipliedBack);
         } else
             innerResult = normalDivCase->appendNew<Value>(m_proc, nonChillOpcode, m_origin, num, den);"""),
+
+# --- b3/B3LowerMacrosAfterOptimizations.cpp ------------------------------
+('REPLACE', J + 'b3/B3LowerMacrosAfterOptimizations.cpp',
+ """            case Abs: {
+                // ARM supports this instruction natively.
+                if (isARM64())
+                    break;""",
+ """            case Abs: {
+                // ARM64 and PPC64 support this instruction natively.
+                if (isARM64() || isPPC64())
+                    break;"""),
+
+# --- b3/B3ReduceStrength.cpp ---------------------------------------------
+('REPLACE', J + 'b3/B3ReduceStrength.cpp',
+ """                    Value* magicQuotient = nullptr;
+                    if constexpr (isARM64() || isX86()) {
+                        if (!(divisor > 0 && magic.magicMultiplier < 0) && !(divisor < 0 && magic.magicMultiplier > 0)) {""",
+ """                    Value* magicQuotient = nullptr;
+                    if constexpr (isARM64() || isX86() || isPPC64()) {
+                        if (!(divisor > 0 && magic.magicMultiplier < 0) && !(divisor < 0 && magic.magicMultiplier > 0)) {"""),
+
+('REPLACE', J + 'b3/B3ReduceStrength.cpp',
+ """                    if (magic.add) {
+                        if constexpr (isARM64() || isX86()) {
+                            ASSERT(!magic.preShift);""",
+ """                    if (magic.add) {
+                        if constexpr (isARM64() || isX86() || isPPC64()) {
+                            ASSERT(!magic.preShift);"""),
+
+('REPLACE', J + 'b3/B3ReduceStrength.cpp',
+ """                    // Compute the high part of the multiplication: UMulHigh(dividend, magic)
+                    Value* magicQuotient = nullptr;
+                    if constexpr (isARM64() || isX86()) {
+                        magicQuotient = m_insertionSet.insert<Value>(m_index, UMulHigh, m_value->origin(),""",
+ """                    // Compute the high part of the multiplication: UMulHigh(dividend, magic)
+                    Value* magicQuotient = nullptr;
+                    if constexpr (isARM64() || isX86() || isPPC64()) {
+                        magicQuotient = m_insertionSet.insert<Value>(m_index, UMulHigh, m_value->origin(),"""),
 
 # --- jit/CallFrameShuffler.cpp -------------------------------------------
 ('REPLACE', J + 'jit/CallFrameShuffler.cpp',
@@ -1624,6 +1701,436 @@ end
         m_jit.emitFunctionEpilogue();""",
  """#if CPU(X86_64) || CPU(ARM_THUMB2) || CPU(RISCV64) || CPU(PPC64LE)
         m_jit.emitFunctionEpilogue();"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """#if CPU(ARM64) || CPU(X86_64)
+                // Try multi-pattern SIMD search first if available (more selective for alternation patterns)
+                if (op.m_maskedAltInfo) {""",
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+                // Try multi-pattern SIMD search first if available (more selective for alternation patterns)
+                if (op.m_maskedAltInfo) {"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """#if CPU(ARM64) || CPU(X86_64)
+                        // Try SIMD nibble table optimization first for any number of candidates.""",
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+                        // Try SIMD nibble table optimization first for any number of candidates."""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """#if CPU(ARM64) || CPU(X86_64)
+                // Try multi-pattern SIMD search for alternations with 2 fixed alternatives""",
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+                // Try multi-pattern SIMD search for alternations with 2 fixed alternatives"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """    bool canUseVectorScan() const
+    {
+#if CPU(ARM64) || CPU(X86_64)
+        if (m_charSize != CharSize::Char8)""",
+ """    bool canUseVectorScan() const
+    {
+#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+        if (m_charSize != CharSize::Char8)"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """#if CPU(ARM64) || CPU(X86_64)
+    // Generate SIMD-accelerated multi-pattern search for alternation patterns like /agggtaaa|tttaccct/i:""",
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+    // Generate SIMD-accelerated multi-pattern search for alternation patterns like /agggtaaa|tttaccct/i:"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """            // Check if pattern matched anywhere - if so, fall through to scalar loop to find exact position
+            // SIMD only tells us there's a match SOMEWHERE in the 16-char window, not WHERE
+            scalarLoop.append(m_jit.branchTest64(MacroAssembler::NonZero, m_regs.regT0));
+#else
+            m_jit.vectorOr(SIMDInfo { SIMDLane::v128, SIMDSignMode::None }, m_regs.vectorScratch0, m_regs.vectorScratch1, m_regs.vectorScratch0);
+            scalarLoop.append(m_jit.branchTest128(MacroAssembler::NonZero, m_regs.vectorScratch0));
+#endif""",
+ """            // Check if pattern matched anywhere - if so, fall through to scalar loop to find exact position
+            // SIMD only tells us there's a match SOMEWHERE in the 16-char window, not WHERE
+            scalarLoop.append(m_jit.branchTest64(MacroAssembler::NonZero, m_regs.regT0));
+#elif CPU(PPC64LE)
+            m_jit.vectorOr(SIMDInfo { SIMDLane::v128, SIMDSignMode::None }, m_regs.vectorScratch0, m_regs.vectorScratch1, m_regs.vectorScratch0);
+            m_jit.vectorAnyTrue(m_regs.vectorScratch0, m_regs.regT0);
+            scalarLoop.append(m_jit.branchTest32(MacroAssembler::NonZero, m_regs.regT0));
+#else
+            m_jit.vectorOr(SIMDInfo { SIMDLane::v128, SIMDSignMode::None }, m_regs.vectorScratch0, m_regs.vectorScratch1, m_regs.vectorScratch0);
+            scalarLoop.append(m_jit.branchTest128(MacroAssembler::NonZero, m_regs.vectorScratch0));
+#endif"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """#if CPU(ARM64) || CPU(X86_64)
+        JIT_COMMENT(m_jit, "BitInTable SIMD search");""",
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(PPC64LE)
+        JIT_COMMENT(m_jit, "BitInTable SIMD search");"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """#elif CPU(X86_64)
+        // Use word-wise shift (VPSRLW). This shifts 16-bit lanes, but since we
+        // immediately AND with 0x0F, the cross-byte contamination is masked out.
+        m_jit.vectorUshr8(SIMDInfo { SIMDLane::i16x8, SIMDSignMode::Unsigned }, m_regs.vectorInput0, MacroAssembler::TrustedImm32(4), m_regs.vectorScratch1);
+#endif""",
+ """#elif CPU(X86_64)
+        // Use word-wise shift (VPSRLW). This shifts 16-bit lanes, but since we
+        // immediately AND with 0x0F, the cross-byte contamination is masked out.
+        m_jit.vectorUshr8(SIMDInfo { SIMDLane::i16x8, SIMDSignMode::Unsigned }, m_regs.vectorInput0, MacroAssembler::TrustedImm32(4), m_regs.vectorScratch1);
+#elif CPU(PPC64LE)
+        m_jit.vectorUshr8(SIMDInfo { SIMDLane::i8x16, SIMDSignMode::Unsigned }, m_regs.vectorInput0, MacroAssembler::TrustedImm32(4), m_regs.vectorScratch1);
+#endif"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """#elif CPU(X86_64)
+        // Compute (row & mask) and compare with mask to test if (row & mask) == mask
+        // This is equivalent to testing (row & mask) != 0 because mask has exactly one bit set.
+        m_jit.vectorAnd(SIMDInfo { SIMDLane::v128, SIMDSignMode::None }, m_regs.vectorScratch2, m_regs.vectorScratch3, m_regs.vectorScratch0);
+        m_jit.compareIntegerVector(MacroAssembler::Equal, SIMDInfo { SIMDLane::i8x16, SIMDSignMode::None }, m_regs.vectorScratch0, m_regs.vectorScratch3, m_regs.vectorScratch0);
+
+        // PMOVMSKB extracts the high bit of each byte into a 16-bit mask directly
+        m_jit.vectorBitmask(SIMDInfo { SIMDLane::i8x16, SIMDSignMode::None }, m_regs.vectorScratch0, m_regs.regT0, m_regs.vectorScratch1);
+
+        // Check if any match found
+        auto matchInVector = m_jit.branchTest32(MacroAssembler::NonZero, m_regs.regT0);
+#endif""",
+ """#elif CPU(X86_64) || CPU(PPC64LE)
+        // Compute (row & mask) and compare with mask to test if (row & mask) == mask
+        // This is equivalent to testing (row & mask) != 0 because mask has exactly one bit set.
+        m_jit.vectorAnd(SIMDInfo { SIMDLane::v128, SIMDSignMode::None }, m_regs.vectorScratch2, m_regs.vectorScratch3, m_regs.vectorScratch0);
+        m_jit.compareIntegerVector(MacroAssembler::Equal, SIMDInfo { SIMDLane::i8x16, SIMDSignMode::None }, m_regs.vectorScratch0, m_regs.vectorScratch3, m_regs.vectorScratch0);
+
+        // PMOVMSKB / vgbbd+mfvsrd extracts the high bit of each byte into a 16-bit mask directly
+#if CPU(PPC64LE)
+        m_jit.vectorBitmask(SIMDInfo { SIMDLane::i8x16, SIMDSignMode::None }, m_regs.vectorScratch0, m_regs.regT0);
+#else
+        m_jit.vectorBitmask(SIMDInfo { SIMDLane::i8x16, SIMDSignMode::None }, m_regs.vectorScratch0, m_regs.regT0, m_regs.vectorScratch1);
+#endif
+
+        // Check if any match found
+        auto matchInVector = m_jit.branchTest32(MacroAssembler::NonZero, m_regs.regT0);
+#endif"""),
+
+('REPLACE', J + 'yarr/YarrJIT.cpp',
+ """        // Character index = bit position / 4 (since SHRN compressed by 4)
+        m_jit.urshift64(MacroAssembler::TrustedImm32(2), m_regs.regT0);
+#elif CPU(X86_64)
+        // BSF/TZCNT directly gives the byte index (no division needed since PMOVMSKB gives one bit per byte)
+        m_jit.countTrailingZeros32(m_regs.regT0, m_regs.regT0);
+#endif""",
+ """        // Character index = bit position / 4 (since SHRN compressed by 4)
+        m_jit.urshift64(MacroAssembler::TrustedImm32(2), m_regs.regT0);
+#elif CPU(X86_64) || CPU(PPC64LE)
+        // BSF/TZCNT directly gives the byte index (no division needed since PMOVMSKB gives one bit per byte)
+        m_jit.countTrailingZeros32(m_regs.regT0, m_regs.regT0);
+#endif"""),
+
+# --- assembler/testmasm.cpp ----------------------------------------------
+('AFTER', J + 'assembler/testmasm.cpp',
+ """#elif CPU(RISCV64)
+    if (id == RISCV64Registers::zero || id == RISCV64Registers::ra || id == RISCV64Registers::gp || id == RISCV64Registers::tp)
+        return true;""",
+ """#elif CPU(PPC64LE)
+    if (id == PPC64Registers::r0 || id == PPC64Registers::r1 || id == PPC64Registers::r2 || id == PPC64Registers::r13)
+        return true;"""),
+
+('REPLACE', J + 'assembler/testmasm.cpp',
+ """    return function(arguments...);
+}
+
+template<typename T, typename... Arguments>
+T compileAndRun(Generator&& generator, Arguments... arguments)""",
+ """#if CPU(PPC64LE)
+    if constexpr (std::is_same_v<T, float> || (std::is_same_v<Arguments, float> || ...)) {
+        auto toABI = []<typename A>(A argument) {
+            if constexpr (std::is_same_v<A, float>)
+                return std::bit_cast<double>(static_cast<uint64_t>(std::bit_cast<uint32_t>(argument)));
+            else
+                return argument;
+        };
+        using AbiReturn = std::conditional_t<std::is_same_v<T, float>, double, T>;
+        AbiReturn (SYSV_ABI *abiFunction)(decltype(toABI(std::declval<Arguments>()))...) =
+            std::bit_cast<AbiReturn(SYSV_ABI *)(decltype(toABI(std::declval<Arguments>()))...)>(executableAddress);
+        if constexpr (std::is_same_v<T, float>)
+            return std::bit_cast<float>(static_cast<uint32_t>(std::bit_cast<uint64_t>(abiFunction(toABI(arguments)...))));
+        else
+            return abiFunction(toABI(arguments)...);
+    }
+#endif
+
+    return function(arguments...);
+}
+
+template<typename T, typename... Arguments>
+T compileAndRun(Generator&& generator, Arguments... arguments)"""),
+
+('BEFORE', J + 'assembler/testmasm.cpp',
+ 'void emitFunctionPrologue(CCallHelpers& jit)',
+ """#if CPU(PPC64LE)
+static constexpr unsigned ppc64SavedRegisterCount = 6; // r25..r30
+static constexpr int ppc64SaveAreaSize = ppc64SavedRegisterCount * 8;
+#endif
+"""),
+
+('AFTER', J + 'assembler/testmasm.cpp',
+ """    jit.push(ARMRegisters::r6);
+#endif""",
+ """#if CPU(PPC64LE)
+    jit.subPtr(CCallHelpers::TrustedImm32(ppc64SaveAreaSize), CCallHelpers::stackPointerRegister);
+    for (unsigned i = 0; i < ppc64SavedRegisterCount; ++i) {
+        auto reg = static_cast<CCallHelpers::RegisterID>(PPC64Registers::r25 + i);
+        jit.store64(reg, CCallHelpers::Address(CCallHelpers::framePointerRegister, -ppc64SaveAreaSize + static_cast<int>(i) * 8));
+    }
+#endif"""),
+
+('REPLACE', J + 'assembler/testmasm.cpp',
+ """void emitFunctionEpilogue(CCallHelpers& jit)
+{
+#if CPU(ARM_THUMB2)
+    jit.pop(ARMRegisters::r6);
+#endif
+    jit.emitFunctionEpilogue();
+}""",
+ """void emitFunctionEpilogue(CCallHelpers& jit)
+{
+#if CPU(ARM_THUMB2)
+    jit.pop(ARMRegisters::r6);
+#elif CPU(PPC64LE)
+    for (unsigned i = 0; i < ppc64SavedRegisterCount; ++i) {
+        auto reg = static_cast<CCallHelpers::RegisterID>(PPC64Registers::r25 + i);
+        jit.load64(CCallHelpers::Address(CCallHelpers::framePointerRegister, -ppc64SaveAreaSize + static_cast<int>(i) * 8), reg);
+    }
+#endif
+    jit.emitFunctionEpilogue();
+}"""),
+
+('REPLACE*2', J + 'assembler/testmasm.cpp',
+ """#if !CPU(RISCV64)
+    uintptr_t modifiedFlags { 0 };""",
+ """#if !CPU(RISCV64) && !CPU(PPC64LE)
+    uintptr_t modifiedFlags { 0 };"""),
+
+('REPLACE', J + 'assembler/testmasm.cpp',
+ """#if !(CPU(RISCV64))
+            originalState.spr(flagsSPR) = cpu.spr(flagsSPR);""",
+ """#if !(CPU(RISCV64) || CPU(PPC64LE))
+            originalState.spr(flagsSPR) = cpu.spr(flagsSPR);"""),
+
+('REPLACE', J + 'assembler/testmasm.cpp',
+ """#if !CPU(RISCV64)
+            originalState.spr(flagsSPR) = cpu.spr(flagsSPR);""",
+ """#if !CPU(RISCV64) && !CPU(PPC64LE)
+            originalState.spr(flagsSPR) = cpu.spr(flagsSPR);"""),
+
+('REPLACE*2', J + 'assembler/testmasm.cpp',
+ """#if !CPU(RISCV64)
+            CHECK_EQ(cpu.spr(flagsSPR) & flagsMask, modifiedFlags & flagsMask);""",
+ """#if !CPU(RISCV64) && !CPU(PPC64LE)
+            CHECK_EQ(cpu.spr(flagsSPR) & flagsMask, modifiedFlags & flagsMask);"""),
+
+('REPLACE*2', J + 'assembler/testmasm.cpp',
+ """#if !CPU(RISCV64)
+            cpu.spr(flagsSPR) = originalState.spr(flagsSPR);""",
+ """#if !CPU(RISCV64) && !CPU(PPC64LE)
+            cpu.spr(flagsSPR) = originalState.spr(flagsSPR);"""),
+
+('REPLACE', J + 'assembler/testmasm.cpp',
+ """#if !CPU(RISCV64)
+            CHECK_EQ(cpu.spr(flagsSPR) & flagsMask, originalState.spr(flagsSPR) & flagsMask);""",
+ """#if !CPU(RISCV64) && !CPU(PPC64LE)
+            CHECK_EQ(cpu.spr(flagsSPR) & flagsMask, originalState.spr(flagsSPR) & flagsMask);"""),
+
+('REPLACE', J + 'assembler/testmasm.cpp',
+ """#if CPU(ARM64)
+
+void testAtomicStrongCASFill8()""",
+ """#if CPU(ARM64) || CPU(PPC64LE)
+
+void testAtomicStrongCASFill8()"""),
+
+('REPLACE', J + 'assembler/testmasm.cpp',
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64)
+    // load64""",
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(PPC64LE)
+    // load64"""),
+
+('REPLACE', J + 'assembler/testmasm.cpp',
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64)
+    // store64""",
+ """#if CPU(ARM64) || CPU(X86_64) || CPU(RISCV64) || CPU(PPC64LE)
+    // store64"""),
+
+('BEFORE', J + 'assembler/testmasm.cpp',
+ '#define RUN(test) do {                          \\',
+ """
+#if CPU(PPC64LE)
+void testPPC64LinkJumpBeyondNearBranchRange()
+{
+    CCallHelpers jit;
+    auto branchWordAt = [&] (AssemblerLabel site) {
+        const uint32_t* buffer = reinterpret_cast<const uint32_t*>(jit.m_assembler.buffer().data());
+        size_t idx = site.offset() / sizeof(uint32_t);
+        return (buffer[idx] >> 26) == 16 ? buffer[idx + 1] : buffer[idx];
+    };
+
+    // Unconditional jump and nearCall are single-word (4-byte) sites;
+    // conditional branches remain two-word (8-byte) sites.
+    AssemblerLabel nearSite = jit.m_assembler.label();
+    auto nearJump = jit.jump();
+    AssemblerLabel afterNearJump = jit.m_assembler.label();
+    CHECK_EQ(afterNearJump.offset() - nearSite.offset(), 4u);
+    nearJump.link(&jit);
+    CHECK_EQ(branchWordAt(nearSite) >> 26, 18u);
+
+    AssemblerLabel callSite = jit.m_assembler.label();
+    jit.nearCall();
+    AssemblerLabel afterCallSite = jit.m_assembler.label();
+    CHECK_EQ(afterCallSite.offset() - callSite.offset(), 4u);
+
+    AssemblerLabel beforeCond = jit.m_assembler.label();
+    auto nearCond = jit.branch32(CCallHelpers::Equal, GPRInfo::argumentGPR0, GPRInfo::argumentGPR1);
+    AssemblerLabel afterCond = jit.m_assembler.label();
+    CHECK_EQ(afterCond.offset() - beforeCond.offset(), 12u); // cmpw + bc + b
+    nearCond.link(&jit);
+    CHECK_EQ(branchWordAt(AssemblerLabel(beforeCond.offset() + 4)) >> 26, 18u);
+
+    // Out of range: a trap, and above all no abort.
+    AssemblerLabel farSite = jit.m_assembler.label();
+    auto farJump = jit.jump();
+    const size_t words = (MacroAssembler::nearJumpRange / sizeof(uint32_t)) + 1024;
+    for (size_t i = 0; i < words; ++i)
+        jit.nop();
+    farJump.link(&jit);
+    CHECK_EQ(branchWordAt(farSite), 0x7fe00008u); // trap
+}
+
+static void testPPC64ISA30ArithmeticAndTestOnce(bool forcePOWER8)
+{
+    PPC64Assembler::forcePOWER8Paths() = forcePOWER8;
+
+    auto add32Ovf = compile([] (CCallHelpers& jit) {
+        emitFunctionPrologue(jit);
+        auto ovf = jit.branchAdd32(CCallHelpers::Overflow, GPRInfo::argumentGPR0, GPRInfo::argumentGPR1, GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+        ovf.link(&jit);
+        jit.move(CCallHelpers::TrustedImm64(-1), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+    });
+    auto sub32Ovf = compile([] (CCallHelpers& jit) {
+        emitFunctionPrologue(jit);
+        auto ovf = jit.branchSub32(CCallHelpers::Overflow, GPRInfo::argumentGPR0, GPRInfo::argumentGPR1, GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+        ovf.link(&jit);
+        jit.move(CCallHelpers::TrustedImm64(-1), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+    });
+    auto mul32Ovf = compile([] (CCallHelpers& jit) {
+        emitFunctionPrologue(jit);
+        auto ovf = jit.branchMul32(CCallHelpers::Overflow, GPRInfo::argumentGPR0, GPRInfo::argumentGPR1, GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+        ovf.link(&jit);
+        jit.move(CCallHelpers::TrustedImm64(-1), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+    });
+    auto add64Ovf = compile([] (CCallHelpers& jit) {
+        emitFunctionPrologue(jit);
+        auto ovf = jit.branchAdd64(CCallHelpers::Overflow, GPRInfo::argumentGPR0, GPRInfo::argumentGPR1, GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+        ovf.link(&jit);
+        jit.move(CCallHelpers::TrustedImm64(0xdeadbeefLL), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+    });
+    auto sub64Ovf = compile([] (CCallHelpers& jit) {
+        emitFunctionPrologue(jit);
+        auto ovf = jit.branchSub64(CCallHelpers::Overflow, GPRInfo::argumentGPR0, GPRInfo::argumentGPR1, GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+        ovf.link(&jit);
+        jit.move(CCallHelpers::TrustedImm64(0xdeadbeefLL), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+    });
+
+    // Dirty high-word inputs for 32-bit overflow ops must be ignored.
+    CHECK_EQ(invoke<int64_t>(add32Ovf, 0x1234000000000005ULL, 0x5678000000000007ULL), 12);
+    CHECK_EQ(invoke<int64_t>(add32Ovf, 0x123400007fffffffULL, 0x5678000000000001ULL), -1);
+    CHECK_EQ(invoke<int64_t>(add32Ovf, 0x0000000080000000ULL, 0x00000000ffffffffULL), -1);
+    CHECK_EQ(invoke<int64_t>(sub32Ovf, 0x0000000080000000ULL, 0x0000000000000001ULL), -1);
+    CHECK_EQ(invoke<int64_t>(sub32Ovf, 0xdead000000000005ULL, 0xbeef000000000009ULL), static_cast<int64_t>(0xfffffffcU));
+    CHECK_EQ(invoke<int64_t>(mul32Ovf, 0x0000000000010000ULL, 0x0000000000010000ULL), -1);
+    CHECK_EQ(invoke<int64_t>(mul32Ovf, 0xaaaa0000ffffffffULL, 0xbbbb0000ffffffffULL), 1);
+
+    CHECK_EQ(invoke<int64_t>(add64Ovf, std::numeric_limits<int64_t>::max(), 1LL), 0xdeadbeefLL);
+    CHECK_EQ(invoke<int64_t>(add64Ovf, 100LL, -25LL), 75LL);
+    CHECK_EQ(invoke<int64_t>(sub64Ovf, std::numeric_limits<int64_t>::min(), 1LL), 0xdeadbeefLL);
+    CHECK_EQ(invoke<int64_t>(sub64Ovf, 10LL, 30LL), -20LL);
+
+    // test32/test64 Signed on high-bit and Zero/NonZero via andi./andis./and.
+    auto test32Signed = compile([] (CCallHelpers& jit) {
+        emitFunctionPrologue(jit);
+        auto neg = jit.branchTest32(CCallHelpers::Signed, GPRInfo::argumentGPR0, CCallHelpers::TrustedImm32(0x80000000));
+        jit.move(CCallHelpers::TrustedImm32(0), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+        neg.link(&jit);
+        jit.move(CCallHelpers::TrustedImm32(1), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+    });
+    auto test32UpperMaskNZ = compile([] (CCallHelpers& jit) {
+        emitFunctionPrologue(jit);
+        auto nz = jit.branchTest32(CCallHelpers::NonZero, GPRInfo::argumentGPR0, CCallHelpers::TrustedImm32(0x00ff0000));
+        jit.move(CCallHelpers::TrustedImm32(0), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+        nz.link(&jit);
+        jit.move(CCallHelpers::TrustedImm32(1), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+    });
+    auto test64Reg = compile([] (CCallHelpers& jit) {
+        emitFunctionPrologue(jit);
+        auto neg = jit.branchTest64(CCallHelpers::Signed, GPRInfo::argumentGPR0, GPRInfo::argumentGPR1);
+        jit.move(CCallHelpers::TrustedImm32(0), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+        neg.link(&jit);
+        jit.move(CCallHelpers::TrustedImm32(1), GPRInfo::returnValueGPR);
+        emitFunctionEpilogue(jit);
+        jit.ret();
+    });
+    CHECK_EQ(invoke<int>(test32Signed, 0x80000000ULL), 1);
+    CHECK_EQ(invoke<int>(test32Signed, 0x7fffffffULL), 0);
+    CHECK_EQ(invoke<int>(test32UpperMaskNZ, 0x01000000ULL), 0);
+    CHECK_EQ(invoke<int>(test32UpperMaskNZ, 0x00100000ULL), 1);
+    CHECK_EQ(invoke<int>(test64Reg, 0x8000000000000000ULL, 0x8000000000000000ULL), 1);
+    CHECK_EQ(invoke<int>(test64Reg, 0x7fffffffffffffffULL, 0x8000000000000000ULL), 0);
+
+    PPC64Assembler::forcePOWER8Paths() = false;
+}
+
+void testPPC64ISA30ArithmeticAndTest()
+{
+    testPPC64ISA30ArithmeticAndTestOnce(false);
+    testPPC64ISA30ArithmeticAndTestOnce(true);
+}
+#endif
+"""),
+
+('BEFORE', J + 'assembler/testmasm.cpp',
+ '    RUN(testGPRInfoConsistency());',
+ """#if CPU(PPC64LE)
+    RUN(testAtomicStrongCASFill8());
+    RUN(testAtomicStrongCASFill16());
+    RUN(testPPC64LinkJumpBeyondNearBranchRange());
+    RUN(testPPC64ISA30ArithmeticAndTest());
+#endif
+"""),
 
 # --- b3/air/AirArg.h : an UPSTREAM bug, not a port edit ------------------
 # isValidFPImm64Form declares `u64` only inside its CPU(ARM64)/CPU(X86_64)

@@ -77,3 +77,12 @@ index 14a4467..291a9a7 100644
          T value = *opaque(pointer);
          Dependency dependency = Dependency::fence(value);
          output = opaque(value);
+@@ -455,7 +467,7 @@ public:
+     template<typename T>
+     T* consume(T* pointer)
+     {
+-#if CPU(ARM64) || CPU(ARM)
++#if CPU(ARM64) || CPU(ARM) || CPU(PPC64LE) || CPU(PPC64)
+         return addOpaqueZero(pointer, m_value);
+ #else
+         UNUSED_PARAM(m_value);

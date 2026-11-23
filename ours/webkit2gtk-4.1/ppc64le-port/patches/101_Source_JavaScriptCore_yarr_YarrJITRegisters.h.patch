@@ -2,7 +2,7 @@ diff --git a/Source/JavaScriptCore/yarr/YarrJITRegisters.h b/Source/JavaScriptCo
 index 0e0e3dc208..34a2d50738 100644
 --- a/Source/JavaScriptCore/yarr/YarrJITRegisters.h
 +++ b/Source/JavaScriptCore/yarr/YarrJITRegisters.h
-@@ -142,6 +142,51 @@ public:
+@@ -142,6 +142,65 @@ public:
  
      static constexpr GPRReg returnRegister = RISCV64Registers::x10;
      static constexpr GPRReg returnRegister2 = RISCV64Registers::x11;
@@ -49,8 +49,22 @@ index 0e0e3dc208..34a2d50738 100644
 +    static constexpr GPRReg returnRegister = PPC64Registers::r3;
 +    static constexpr GPRReg returnRegister2 = PPC64Registers::r4;
 +
-+    // No vector registers: canUseVectorScan() is ARM64/X86_64 only, so the
-+    // SIMD Boyer-Moore paths are not compiled for this target.
++    // Vector registers for Boyer-Moore SIMD lookahead. ELFv2 makes f1-f12
++    // volatile caller-saved (f0/f13 are MacroAssembler fpTempRegister2/1),
++    // and YARR vector scan runs only when !mayCall() in 8-bit mode.
++    static constexpr FPRReg vectorTemp0 = PPC64Registers::f1;
++    static constexpr FPRReg vectorTemp1 = PPC64Registers::f2;
++    static constexpr FPRReg vectorTemp2 = PPC64Registers::f3;
++    static constexpr FPRReg vectorTemp3 = PPC64Registers::f4;
++    static constexpr FPRReg vectorTemp4 = InvalidFPRReg;
++    static constexpr FPRReg vectorInput0 = PPC64Registers::f5;
++    static constexpr FPRReg vectorInput1 = PPC64Registers::f6;
++    static constexpr FPRReg vectorInput2 = PPC64Registers::f7;
++    static constexpr FPRReg vectorInput3 = PPC64Registers::f8;
++    static constexpr FPRReg vectorScratch0 = PPC64Registers::f9;
++    static constexpr FPRReg vectorScratch1 = PPC64Registers::f10;
++    static constexpr FPRReg vectorScratch2 = PPC64Registers::f11;
++    static constexpr FPRReg vectorScratch3 = PPC64Registers::f12;
  #endif
  };
  
