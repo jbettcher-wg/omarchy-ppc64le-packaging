@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Carl Smedstad <carsme@archlinux.org>
 # Contributor: Kyle Keen <keenerd@gmail.com>
 # Contributor: Will Shanks <wsha dot code at g mail dot com>
@@ -7,7 +6,7 @@ pkgname=python-ptyprocess
 pkgver=0.7.0
 pkgrel=9
 pkgdesc="Run a subprocess in a pseudo terminal"
-arch=(any)
+arch=('any')
 url="https://github.com/pexpect/ptyprocess"
 license=('ISC')
 depends=('python')
@@ -20,13 +19,18 @@ makedepends=(
 source=(
   "$url/archive/$pkgver/${pkgname#python-}-$pkgver.tar.gz"
   "python-3.13-compatibility.patch::https://src.fedoraproject.org/rpms/python-ptyprocess/raw/rawhide/f/75.patch"
+  flit-core-4.patch
 )
 sha512sums=('2ccba731cc3c17d1a942b319c7cbb894b69b4228b2141f30c845f4d64c9033bcdb2adaa735ebcdcf936bdb7124c0351a58cba614387325abacd683f256b705d9'
-            '19c9c71357488c88c5f0ca8ba93bb18e83189f6df455bce81a01f4f045f9766ca72111de85f2922ce99b9cb4d57479793a7a949bd720b15f3a453a2cb868a3d1')
+            '19c9c71357488c88c5f0ca8ba93bb18e83189f6df455bce81a01f4f045f9766ca72111de85f2922ce99b9cb4d57479793a7a949bd720b15f3a453a2cb868a3d1'
+            '9756330057ac66333f427dfba5ba90c87465c8b4625e4946fb9a4d9042e3576bea4e75f9e61829ab6a0be588a372acd479de2aaa9d00ab86dc1e77928584303d')
 
 prepare() {
   cd ${pkgname#python-}-$pkgver
   patch -Np1 -i ../python-3.13-compatibility.patch
+  # flit-core 4 (Arch's since 2026-11-03) no longer reads [tool.flit.metadata];
+  # upstream moved to [project] in c7fcf9e, not yet released.
+  patch -Np1 -i ../flit-core-4.patch
 }
 
 build() {

@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Contributor: Philipp Schmidt <philschmidt at gmx dot net>
 # Contributor: Stefan Tatschner <stefan.tatschner at gmail dot com>
@@ -7,7 +6,7 @@ pkgname=python-blinker
 pkgver=1.9.0
 pkgrel=4
 pkgdesc="Fast, simple object-to-object and broadcast signaling"
-arch=(any)
+arch=('any')
 url="https://blinker.readthedocs.io"
 license=('MIT')
 depends=('python')
@@ -15,6 +14,17 @@ makedepends=('python-build' 'python-installer' 'python-flit-core')
 checkdepends=('python-pytest-asyncio')
 source=("https://files.pythonhosted.org/packages/source/b/blinker/blinker-$pkgver.tar.gz")
 sha512sums=('587eaead4750eb742209703d792498293579dc55afc855498066b49a067527b6b3eccbe9a35ddbacc2cb1b7ced0bb3bb7a5716dba82d87b434a6ca8281bd76e5')
+
+prepare() {
+  cd blinker-$pkgver
+
+  # Arch's flit-core is 4.x since 2026-11-03 and this release still caps
+  # flit_core<4. flit 4.0's notes: projects already on the [project] table,
+  # as this one is, "can simply change the flit_core <4 constraint to <5".
+  # Do that, and fail if there was no cap to change.
+  sed -E -i 's/(flit_core[ >=0-9.,]*)<4/\1<5/' pyproject.toml
+  grep -qE 'flit_core[ >=0-9.,]*<5' pyproject.toml
+}
 
 build() {
   cd blinker-$pkgver

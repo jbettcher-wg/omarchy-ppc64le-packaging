@@ -1,12 +1,11 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Filipe Laíns (FFY00) <lains@archlinux.org>
 
 _pkgname=sphinx-theme-builder
 pkgname=python-$_pkgname
 pkgver=0.2.0b2
-pkgrel=9.1
+pkgrel=9
 pkgdesc='Python build backend for Sphinx themes'
-arch=(any)
+arch=('any')
 url='https://github.com/pradyunsg/sphinx-theme-builder'
 license=('MIT')
 depends=(
@@ -43,6 +42,13 @@ prepare() {
   cd $_pkgname-$pkgver
   patch -p1 -i ../bb78c8c8.patch # Python 3.14 support
   patch -p1 -i ../adeb3750.patch
+
+  # Arch's flit-core is 4.x since 2026-11-03 and this release still caps
+  # flit_core<4. flit 4.0's notes: projects already on the [project] table,
+  # as this one is, "can simply change the flit_core <4 constraint to <5".
+  # Do that, and fail if there was no cap to change.
+  sed -E -i 's/(flit_core[ >=0-9.,]*)<4/\1<5/' pyproject.toml
+  grep -qE 'flit_core[ >=0-9.,]*<5' pyproject.toml
 }
 
 build() {
