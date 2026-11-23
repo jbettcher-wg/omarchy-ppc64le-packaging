@@ -36,6 +36,16 @@
 # rust-toolchain.toml pins 1.99.1 for rustup users; the system cargo ignores it,
 # and Cargo.toml's rust-version (1.95) is the real floor.
 #
+# USAGE STATISTICS (new by 0.47): anonymous daily reports to
+# metrics.solidcraft.io, behind the `usage-stats` cargo feature, which is in
+# the app's default features. Upstream documents a build without it for
+# distribution packagers (docs/privacy.md) and builds one in CI (the
+# no-usage-stats job): no counting, no notice, no network code, no endpoint.
+# We build that configuration -- upstream's default features minus
+# usage-stats, a supported build rather than a patch -- and, like that CI
+# job, fail if the endpoint is still in the binary. Preferences then shows
+# "Usage statistics: not included in this build".
+#
 # ISA: nothing in this tree computes its own -mcpu, so RUSTFLAGS from the
 # buildroot's makepkg.conf governs codegen -- `-C target-cpu=pwr9` for the
 # POWER9 pool and pwr8 for the baseline. rustc only *warns* on an unrecognised
@@ -44,9 +54,9 @@
 # the substitution took.
 
 pkgname=solidcraft
-pkgver=0.45.0
+pkgver=0.47.0
 pkgrel=1
-_commit=e8ce12ef78fe76281a04b7242a9ce059ff7d5067   # refs/tags/v0.45.0
+_commit=56d2ede6f36621ff4e369b7bd5b2c64a6d42d63c   # refs/tags/v0.47.0
 _appid=io.tangencylabs.solidcraft
 pkgdesc='Parametric 3D CAD: sketch, constrain, extrude, and change a parameter to rebuild'
 arch=('powerpc64le')
@@ -109,7 +119,21 @@ build() {
   # A release-workflow version string would turn the update check on.
   unset SOLIDCRAFT_VERSION
 
-  cargo build --release --frozen -p solidcraft -p solidcraft-cli
+  # Upstream's default features for each binary, without usage-stats (see
+  # USAGE STATISTICS above). Package-qualified, so neither binary gains a
+  # feature its defaults lack.
+  cargo build --release --frozen -p solidcraft -p solidcraft-cli \
+    --no-default-features \
+    --features solidcraft/raytrace-cpu,solidcraft/bundled-render-library,solidcraft/profile,solidcraft-cli/raytrace-cpu,solidcraft-cli/profile
+
+  # upstream CI's check: the endpoint must not be anywhere in the binaries
+  local _endpoint
+  _endpoint=$(sed -n 's/^pub const ENDPOINT: &str = "\(.*\)";$/\1/p' crates/ui-egui/src/usage_stats.rs)
+  [[ -n $_endpoint ]] || { echo "ERROR: ENDPOINT not found in crates/ui-egui/src/usage_stats.rs" >&2; return 1; }
+  if grep -a -q -F -e "$_endpoint" -e "/${_endpoint#https://*/}" target/release/solidcraft target/release/solidcraft-cli; then
+    echo "ERROR: a build without usage-stats still holds $_endpoint" >&2
+    return 1
+  fi
 }
 
 package() {
