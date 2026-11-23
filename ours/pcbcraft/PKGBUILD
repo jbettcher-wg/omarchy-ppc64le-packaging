@@ -43,8 +43,10 @@ pkgdesc='Electronics design that feels like KiCad, built for people and agents t
 arch=('powerpc64le')
 url='https://github.com/tangency-labs/pcbcraft'
 license=('MIT OR Apache-2.0' 'LicenseRef-SolidCraft-Brand-and-Interface' 'OFL-1.1')
-# Same windowing/GPU stack as solidcraft, whose binaries dlopen all of these;
-# re-measure from usr/bin/pcbcraft's SONAME strings after the first build.
+# Measured on 0.1.0.r1739, POWER9: both binaries link only libgcc_s, libm and
+# libc; usr/bin/pcbcraft dlopens exactly solidcraft's twelve (SONAME strings
+# libEGL, libX11(-xcb), libxcb, libXcursor, libXi, libxkbcommon(-x11),
+# libwayland-client/-egl, libvulkan, libdbus-1). The CLI needs none of them.
 depends=(
   glibc
   gcc-libs
