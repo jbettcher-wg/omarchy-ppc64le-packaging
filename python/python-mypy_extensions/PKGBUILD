@@ -14,15 +14,11 @@ makedepends=('python-build' 'python-installer' 'python-wheel' 'python-flit-core'
 source=("$pkgname-$pkgver.tar.gz::https://pypi.org/packages/source/m/mypy_extensions/mypy_extensions-$pkgver.tar.gz")
 sha256sums=('52e68efc3284861e772bbcd66823fde5ae21fd2fdb51c62a211403730b916558')
 
+# Arch's main (3cc1d72, 2026-09-22), not yet released as a new pkgrel.
 prepare() {
   cd "mypy_extensions-$pkgver"
-
-  # Arch's flit-core is 4.x since 2026-11-03 and this release still caps
-  # flit_core<4. flit 4.0's notes: projects already on the [project] table,
-  # as this one is, "can simply change the flit_core <4 constraint to <5".
-  # Do that, and fail if there was no cap to change.
-  sed -E -i 's/(flit_core[ >=0-9.,]*)<4/\1<5/' pyproject.toml
-  grep -qE 'flit_core[ >=0-9.,]*<5' pyproject.toml
+  # Remove upper bound on flit-core allowing version 4
+  sed -i 's/,<4//' pyproject.toml
 }
 
 build() {
