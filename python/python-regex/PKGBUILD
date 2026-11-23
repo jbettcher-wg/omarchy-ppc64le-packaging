@@ -6,23 +6,18 @@
 
 _pkgbase=regex
 pkgname=python-regex
-pkgver=2026.4.4
+pkgver=2026.11.19
 pkgrel=1
 pkgdesc="Alternative python regular expression module."
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url="https://github.com/mrabarnett/mrab-regex"
 license=('Apache-2.0')
 depends=('python')
 makedepends=('python-build' 'python-installer' 'python-setuptools' 'python-wheel')
 options=(!emptydirs)
 source=("https://files.pythonhosted.org/packages/source/r/${_pkgbase}/${_pkgbase}-${pkgver}.tar.gz")
-sha256sums=('e08270659717f6973523ce3afbafa53515c4dc5dcad637dc215b6fd50f689423')
-b2sums=('26060ad5ed1a2f690a4eb7c22bc6302865531422e7494f2c562d73a2cb4522721491e464b762fa05ca25bd87e2758116ef1fd31227c171197a15514a0b5d067f')
-
-MYARCH=${CARCH}
-case "${CARCH}" in
-  powerpc*) MYARCH=${CARCH/powerpc/ppc} ;;
-esac
+sha256sums=('2826a006b68acfd3ed5074433caafe21d7f9d026eb82cb856724a4a893a70915')
+b2sums=('d660911a27541e799d33a778d501f8104c1b77f86060817a0a3bd8018f07472f5789d766552e73450721fce668356d80a0405185c32ae0c3b0001bb480696fcd')
 
 build() {
   cd "regex-${pkgver}"
@@ -34,7 +29,7 @@ check() {
   cd "regex-${pkgver}"
 
   local _pyver=cpython-$(python -c 'import sys; print("".join(map(str, sys.version_info[:2])))')
-  cd "$PWD/build/lib.linux-$MYARCH-$_pyver"
+  cd "$PWD/build/lib.linux-$CARCH-$_pyver"
   python -m unittest regex/tests/test_regex.py
 }
 

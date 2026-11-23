@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Pierre Schmitz <pierre@archlinux.de>
 
 pkgbase=php-legacy
@@ -19,9 +18,9 @@ pkgname=('php-legacy'
          'php-legacy-sqlite'
          'php-legacy-tidy'
          'php-legacy-xsl')
-pkgver=8.3.32
+pkgver=8.3.37
 pkgrel=1
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 license=('PHP-3.01')
 url='https://www.php.net/'
 makedepends=('apache' 'aspell' 'enchant' 'gd' 'gmp' 'icu' 'libsodium' 'libxslt' 'libzip' 'net-snmp'
@@ -31,7 +30,7 @@ checkdepends=('procps-ng')
 source=("https://php.net/distributions/php-${pkgver}.tar.xz"{,.asc}
         'apache.conf' 'php-fpm.tmpfiles' 'apache.patch' 'php-fpm.patch' 'php.ini.patch' 'php-legacy.patch')
 
-sha256sums=('8698ec1f9402fa5e5e872ae3d0916b62f5f27503c1fbfc9cc3521e113355ea92'
+sha256sums=('0237af84478b7a7649d3964153f1b8653d622550b846f56d63062de683fb86bb'
             'SKIP'
             '4a2add00d93fa991ccdf6356090264c1059c79935642afff6e8d4a2107fa037e'
             'f3236ca866095d5e42e51e3fa600082ccd0afcfb7f1aecbeb286ef9d4f0dd564'
@@ -168,9 +167,6 @@ build() {
 }
 
 check() {
-	case "${CARCH}" in
-		powerpc64le) return 0 ;;
-	esac
 	cd "${srcdir}/build"
 
 	# Check if sendmail was configured correctly (FS#47600)

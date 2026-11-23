@@ -1,12 +1,11 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Anatol Pomozov
 # Maintainer: Carl Smedstad <carsme@archlinux.org>
 
 pkgname=aws-checksums
-pkgver=0.2.10
+pkgver=1.0.1
 pkgrel=1
 pkgdesc='Cross-Platform HW accelerated CRC32c and CRC32 with fallback to efficient SW implementations.'
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64 espresso)
+arch=(x86_64 powerpc64le)
 url='https://github.com/awslabs/aws-checksums'
 license=(Apache-2.0)
 depends=(
@@ -14,24 +13,21 @@ depends=(
   glibc
 )
 makedepends=(cmake)
-source=("$pkgname-$pkgver.tar.gz::$url/archive/v$pkgver.tar.gz")
-sha256sums=('cb6509f75e42ee25c372a6d379e8582ce5179e5335183842e808f7d8abb0c314')
+source=("$url/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
+b2sums=('8fa377825f116e2e75618db1a62bf208ea7834d3d1913583f1a070458a4ada7c8c82cc826b8dbe10eeaa7dc63b23a047597dd79a50e4a63ab7671d4d365c88d9')
 
 build() {
   cd $pkgname-$pkgver
   cmake -S . -B build \
     -DCMAKE_BUILD_TYPE=None \
     -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_PREFIX_PATH=/usr \
     -Wno-dev \
     -DBUILD_SHARED_LIBS=ON
   cmake --build build
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc|powerpc64) return 0 ;;
-  esac
-
   cd $pkgname-$pkgver
   cmake --build build --target test
 }

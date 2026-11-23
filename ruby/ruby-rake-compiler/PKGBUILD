@@ -1,13 +1,12 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 
 _gemname=rake-compiler
 pkgname=ruby-${_gemname}
-pkgver=1.3.1
+pkgver=1.3.3
 pkgrel=1
 pkgdesc='Rake-based Ruby Extension (C, Java) task generator'
 url='https://github.com/rake-compiler/rake-compiler'
-arch=(any)
+arch=('any')
 license=('MIT')
 depends=(
   ruby
@@ -16,10 +15,15 @@ depends=(
 makedepends=(
   ruby-rdoc
 )
+checkdepends=(
+  ruby-bundler
+  ruby-cucumber
+  ruby-rspec
+)
 options=('!emptydirs')
 source=("https://github.com/rake-compiler/rake-compiler/archive/v${pkgver}/${pkgname}-v${pkgver}.tar.gz")
-sha512sums=('d1d2def237580314d48a6ca9c23218bfda09dd476fdfef417c3b8f4afb5d10b45e42e209b03853c158bc19b62f536f09dd06cde97f4e81a6418e61e1c987b665')
-b2sums=('4b25dce9fb06a132eec7c01ab7c35f25719399a411aa032d7d0902b1d25d8b266305b8e34adca97aa04dc1b564533c2c3d6f291e0ad84d6bf37ef86397db2474')
+sha512sums=('8116c89a4b84c5731f3fa34303b8a5e012d51264f216e5bba3fffda568d695cf3dfba2b7543aa8837885ac9629b5953c65566fcb975f5d6f04a381715f3a47ad')
+b2sums=('7dd512539ee855242af9fc5bbcd571b7dba2d51b1546bb5e187643cee6aa76a9360273e5e12ad017cdea804eac8ae31cc118f2d87cc430a34716dd01d299d59c')
 
 prepare() {
   cd "${_gemname}-${pkgver}"
@@ -69,6 +73,14 @@ build() {
       -iname "gem_make.out" \
     \) \
     -delete
+}
+
+check() {
+  cd "${_gemname}-${pkgver}"
+
+  local _gemdir="$(gem env gemdir)"
+
+  GEM_HOME="tmp_install${_gemdir}" rake spec
 }
 
 package() {

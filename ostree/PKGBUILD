@@ -1,15 +1,14 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: David Runge <dvzrv@archlinux.org>
 # Maintainer: Christian Heusel <gromit@archlinux.org>
 # Contributor: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 # Contributor: Mirco Tischler <mt-ml at gmx dot de>
 
 pkgname=ostree
-pkgver=2026.2
-pkgrel=1
+pkgver=2026.6
+pkgrel=2
 pkgdesc="Operating system and container binary deployment and upgrades"
 url="https://ostreedev.github.io/ostree/"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 license=(LGPL-2.0-or-later)
 depends=(
   bash
@@ -51,8 +50,6 @@ checkdepends=(
   jq
   parallel
   python-yaml
-)
-checkdepends_x86_64=(
   syslinux
 )
 provides=(libostree-1.so)
@@ -62,10 +59,10 @@ source=(
   git+https://gitlab.gnome.org/GNOME/libglnx.git
   $pkgname-2023.1-use_fuse3.patch
 )
-b2sums=('06a8f46d9ae7d980a18ab59bb36aca0cbc2692e81d87d5b205e5b87c628630161733f146960f4eae868bd5d71b4f5a2dd6aa4769f8b3b5fdfbba5a84d44a08ff'
+b2sums=('3e816177bae876085953e429648f83f079d90494072227553d0fbebe5446eb1a4d0a4ce27f4be08e4338f139d7f6699ed185ba01c954c25c36136d1ddcd1a2d6'
         'SKIP'
         'SKIP'
-        'cfff162120f70995e18ec56454711501391b97456e2a0f34643c9d2a9c2b50b4d76afc2e2fc50ea28e8a773c618215d6cb855b96663f69dc5cc93bc5766f3f28')
+        '94f49d08e18500752a573c2e57339a1bcdc969e821d93fbdf07b7dda4e7f246709fcb7e1456b5f875706be5d073dad32a35282c0abcc686b1ea0cd9af678c483')
 
 prepare() {
   cd $pkgname
@@ -76,7 +73,7 @@ prepare() {
   git submodule init
   git submodule set-url bsdiff "$srcdir/bsdiff"
   git submodule set-url libglnx "$srcdir/libglnx"
-  git -c protocol.file.allow=always submodule update
+  git -c protocol.file.allow=always -c protocol.allow=never submodule update
 
   NOCONFIGURE=1 ./autogen.sh
 }

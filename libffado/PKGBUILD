@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: David Runge <dvzrv@archlinux.org>
 # Contributor: Ray Rashif <schiv@archlinux.org>
 # Contributor: galiyosha@gmail.com
@@ -6,18 +5,19 @@
 
 pkgname=libffado
 pkgver=2.5.0
-pkgrel=1
+pkgrel=2
 pkgdesc="Driver for FireWire audio devices"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url="https://www.ffado.org/"
 license=('GPL-2.0-only or GPL-3.0-only')
 depends=(
-  gcc-libs
   glibc
   glibmm
   hicolor-icon-theme
   libiec61883
+  libgcc
   libraw1394
+  libstdc++
   libxml++
   python-dbus
 )
@@ -34,9 +34,21 @@ optdepends=('python-pyqt5: ffado-mixer')
 provides=(libffado.so)
 source=(
   https://www.ffado.org/files/$pkgname-$pkgver.tgz
+  libffado-simple-power-detect.patch
 )
-sha512sums=('0c2e21e1ac13111c8090e97cf56ba82e977463e3e0465b603899922aebcefb5144e3779d23f874be1dc269104bb631ad4edd198a13a65bb1e3d2ed3e52bee4c1')
-b2sums=('4828b308628d5ccea13993a0c80bd9ead5762943f01ad004169bd0e6018cd68ce4868ae18c286433e08d9d4ce770d6ea82e4da252d52fff6baae9ff3fd3c37b9')
+sha512sums=('0c2e21e1ac13111c8090e97cf56ba82e977463e3e0465b603899922aebcefb5144e3779d23f874be1dc269104bb631ad4edd198a13a65bb1e3d2ed3e52bee4c1'
+            '97df392401f32e346fbe137f14a884abd9ec16b22930d8fff8c76eeda93f3f3ae404ec459d71a02e621937e619dcec377f5e54e8520140584686bec68a9c6c22')
+b2sums=('4828b308628d5ccea13993a0c80bd9ead5762943f01ad004169bd0e6018cd68ce4868ae18c286433e08d9d4ce770d6ea82e4da252d52fff6baae9ff3fd3c37b9'
+        '386274b5b193563938315d9f0007bafb1f9ba69cc4bad1cd6b82c48de9d8f7edb75bccf6a2449ba865f5f3ab4cced0920121248317dce6a4164c1cffb928d154')
+
+prepare() {
+  cd $pkgname-$pkgver
+  # SConstruct reads the build host's /proc/cpuinfo: its 64-bit test knows
+  # only 970 and power8 (a POWER9 builder fails it), and it adds -mcpu/-mtune
+  # from the host's CPU model, which a POWER8-legal build must not take.
+  # Arch POWER's patch treats every PowerPC as 64-bit and drops those flags.
+  patch -Np1 -i ../libffado-simple-power-detect.patch
+}
 
 build() {
   local site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
@@ -49,10 +61,6 @@ build() {
     PYTHON_INTERPRETER=/usr/bin/python
     UDEVDIR=/usr/lib/udev/rules.d
   )
-
-  case "${CARCH}" in
-    powerpc64*) scons_options+=(DETECT_USERSPACE_ENV=false) ;;
-  esac
 
   cd $pkgname-$pkgver
   scons "${scons_options[@]}"

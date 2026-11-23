@@ -1,18 +1,17 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Laurent Carlier <lordheavym@archlinux.org>
 # Contributor: damir <damir@archlinux.org>
 # Contributor: TheHoff <forums>
 
 pkgname=devil
 pkgver=1.8.0
-pkgrel=9.1
+pkgrel=10
 pkgdesc="Library for reading several different image formats"
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64)
+arch=('x86_64' powerpc64le)
 url="https://sourceforge.net/projects/openil/"
-depends=('libpng' 'jasper' 'lcms2' 'libjpeg-turbo')
+depends=('glibc' 'libgcc' 'libstdc++' 'libtiff' 'libpng' 'jasper' 'lcms2' 'libjpeg-turbo')
 makedepends=('cmake')
 options=('!docs' '!emptydirs')
-license=('GPL')
+license=('LGPL-2.1-only')
 source=(https://downloads.sourceforge.net/openil/DevIL-$pkgver.tar.gz
         soversion.patch
         jasper.patch)
@@ -36,9 +35,10 @@ build() {
   rm -rf build && mkdir build
   cd build
   cmake .. \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_LIBDIR=lib
-  make  
+  make
 }
 
 package() {

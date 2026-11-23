@@ -1,13 +1,12 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Konstantin Gizdov <arch at kge dot pw>
 # Maintainer: Caleb Maclennan <caleb@alerque.com>
 # Controbutor: Baptiste Jonglez <archlinux at bitsofnetworks dot org>
 
 pkgname=fig2dev
 pkgver=3.2.9
-pkgrel=1.1
+pkgrel=2
 pkgdesc="Format conversion utility that can be used with xfig"
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64)
+arch=('x86_64' powerpc64le)
 url="http://mcj.sourceforge.net/"
 license=(Xfig)
 depends=('bash' 'bc' 'ghostscript' 'glibc' 'libpng' 'libxpm' 'netpbm' 'zlib')
@@ -36,6 +35,7 @@ prepare() {
 
 build() {
   cd "${pkgname}-${pkgver}"
+  CFLAGS+=' -std=gnu17'
   ./configure --prefix=/usr --enable-transfig
   make
 }

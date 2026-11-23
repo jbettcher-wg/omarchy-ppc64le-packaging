@@ -1,13 +1,12 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Bruno Pagani <archange@archlinux.org>
 # Contributor: Guillaume Horel <guillaume.horel@gmail.com>
 
 _pkg=orc
 pkgname=apache-${_pkg}
 pkgver=2.3.1
-pkgrel=1
+pkgrel=4
 pkgdesc="Columnar storage for Hadoop workloads."
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url="https://orc.apache.org"
 license=(Apache-2.0)
 depends=(
@@ -32,12 +31,6 @@ sha256sums=('ff3d1b6719318da33d540b3a7df02dfcbd2a9fea7b57d98d0ab1647346078eeb'
 validpgpkeys=(F28C9C925C188C35E345614DEDA00CE834F0FC5C  # Dongjoon Hyun (CODE SIGNING KEY) <dongjoon@apache.org>
               AA94E2A8F0A0B7167305C5232D9F6201DECDFA29) # William Hyun (CODE SIGNING KEY) <william@apache.org>
 
-_reverts_powerpc=(
-  # c++/src/ColumnReader.cc:467:21: error: no matching function for call to ‘min(uint64_t&, long long int)’ [-Wtemplate-body]
-  58d8991662d2c32ad8b26f7f9ee767e729ba19b1
-)
-
-
 prepare(){
   cd ${pkgname}
   sed -i 's/orc STATIC/orc SHARED/' c++/src/CMakeLists.txt
@@ -45,20 +38,6 @@ prepare(){
   # Our zlib package does not provide files for the config-mode of find_package.
   # Also when "NAMES" is given, find_package cannot find zlib.
   patch -p1 < ../fix-find-package-mode.patch
-
-  case "${CARCH}" in
-    powerpc) LDFLAGS="${LDFLAGS/-Wl,--as-needed/}"
-  esac
-
-  case "${CARCH}" in
-    powerpc)
-      for _c in "${_reverts_powerpc[@]}"; do
-        if [[ "${_c}" == *..* ]]; then _l='--reverse'; else _l='--max-count=1'; fi
-        git log --oneline "${_l}" "${_c}"
-        git revert --mainline 1 --no-commit "${_c}"
-      done
-    ;;
-  esac
 }
 
 build(){
@@ -85,19 +64,11 @@ build(){
     -DINSTALL_VENDORED_LIBS=OFF
     -Wno-dev
   )
-
-  case "${CARCH}" in
-    powerpc*) export CXXFLAGS+=' -latomic' ;;
-  esac
-
   cmake "${cmake_options[@]}"
   cmake --build build
 }
 
 check(){
-  case "${CARCH}" in
-    powerpc*) return 0 ;;
-  esac
   ctest --test-dir build --output-on-failure
 }
 

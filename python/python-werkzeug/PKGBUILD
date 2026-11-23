@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Contributor: Sven-Hendrik Haase <svenstaro@archlinux.org>
@@ -8,11 +7,11 @@
 # Contributor: Richard Murri
 
 pkgname=python-werkzeug
-pkgver=3.1.8
+pkgver=3.1.9
 pkgrel=1
 pkgdesc='Swiss Army knife of Python web development'
 url='https://werkzeug.palletsprojects.com/'
-arch=(any)
+arch=('any')
 license=('BSD-3-Clause')
 depends=(
   'python'
@@ -24,13 +23,30 @@ makedepends=(
   'python-flit-core'
   'python-installer'
 )
+checkdepends=(
+  'python-cryptography'
+  'python-ephemeral-port-reserve'
+  'python-greenlet'
+  'python-pytest'
+  'python-pytest-timeout'
+  'python-pytest-xprocess'
+  'python-requests'
+  'python-watchdog'
+)
 optdepends=('python-watchdog: faster and more advanced reloader')
 source=("git+https://github.com/pallets/werkzeug.git#tag=${pkgver}")
-sha512sums=('e0f8e867cd1c4b4d72e9a9af29817b5036449e8f5b0d62414c3386cf29fe65fa7b2a16db776e241009e3bf409a9accc955a27b03373ef3b57a97b7457a2726fe')
+sha512sums=('1e2ee04aa279ab748ed45dcefd0def7885fdcba505bc26c673f61c9de94725e23697190228a12189b353334f50a6d16e3e0781f4cec566e67029692b883df3ee')
 
 build() {
   cd werkzeug
   python -m build --wheel --no-isolation
+}
+
+check() {
+  cd werkzeug
+  python -m venv --system-site-packages test-env
+  test-env/bin/python -m installer dist/*.whl
+  test-env/bin/python -m pytest
 }
 
 package() {
