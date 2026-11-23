@@ -86,4 +86,14 @@ check() {
 package() {
   cd $pkgname-$pkgver
   make DESTDIR="$pkgdir" install
+
+  # apu-1-config records the absolute source and build directories. The
+  # installed script fixes location=installed, so they are read only on its
+  # source/build-tree paths and by --srcdir; no source tree is installed, so
+  # leave them empty rather than naming a path that exists only on the
+  # builder. Fail if either line was not there.
+  sed -i -e 's|^APU_SOURCE_DIR=.*|APU_SOURCE_DIR=""|' -e 's|^APU_BUILD_DIR=.*|APU_BUILD_DIR=""|' \
+    "$pkgdir/usr/bin/apu-1-config"
+  grep -qx 'APU_SOURCE_DIR=""' "$pkgdir/usr/bin/apu-1-config"
+  grep -qx 'APU_BUILD_DIR=""' "$pkgdir/usr/bin/apu-1-config"
 }

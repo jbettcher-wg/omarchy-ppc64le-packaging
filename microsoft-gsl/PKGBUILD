@@ -15,10 +15,15 @@ sha256sums=('733a87a7eea56db075ee060735ba7616a27c1c55955f264d5473bf9e83294ad0')
 
 build() {
     cd "$_pkgname-$pkgver"
+    # The tests use an installed gtest when pkg-config finds one, else fetch
+    # googletest with git at build time (Arch's chroot has none). gtest 1.17+
+    # needs C++17 and the tests default to 14; GSL is header-only, so the
+    # tests' standard does not touch what is installed.
     cmake \
         -Bbuild \
         -GNinja \
         -DGSL_TEST=ON \
+        -DGSL_CXX_STANDARD=17 \
         -DCMAKE_CXX_FLAGS="${CXXFLAGS}" \
         -DCMAKE_EXE_LINKER_FLAGS="${LDFLAGS}" \
         -DCMAKE_INSTALL_PREFIX=/usr \

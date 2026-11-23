@@ -37,6 +37,11 @@ prepare() {
 
 build() {
   cd "$srcdir"/$pkgname-$pkgver
+  # Gluster's NFS server (gnfs) fails to build on ppc64le: nfs.c asserts
+  # "The architecture does not support atomic operations on types of
+  # sizeof(*(&state->svc_running)) bytes". Arch POWER disabled it there too.
+  local _gnfs=--enable-gnfs
+  [[ $CARCH == powerpc64le ]] && _gnfs=--disable-gnfs
   ./configure \
     --prefix=/usr \
     --sbindir=/usr/bin \
@@ -47,7 +52,7 @@ build() {
     --libexecdir=/usr/lib/$pkgname \
     --with-systemddir=/usr/lib/systemd/system \
     --with-tmpfilesdir=/usr/lib/tmpfiles.d \
-    --enable-gnfs \
+    $_gnfs \
     LEXLIB=
   make
 }

@@ -92,6 +92,10 @@ build() {
     --with-writable-directory=/run/brltty
     --enable-gpm
     --disable-stripping
+    # Not a dependency: Arch's chroot has no flite, so the FestivalLite
+    # driver is never built there. configure enables it whenever flite's
+    # headers are present, and our flite has no cmu_us_kal voice library.
+    --without-flite
   )
   # fat-lto-objects is required for non-mangled static libs
   CFLAGS+=" -ffat-lto-objects"

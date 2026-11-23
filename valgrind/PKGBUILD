@@ -20,13 +20,15 @@ arch=('x86_64' powerpc64le)
 license=('GPL-2.0-or-later')
 url='https://valgrind.org/'
 depends=('glibc' 'perl' 'debuginfod')
-makedepends=('gdb' 'lib32-glibc' 'lib32-gcc-libs' 'docbook-xml'
+makedepends=('gdb' 'docbook-xml'
              'docbook-xsl' 'docbook-sgml')
+# The 32-bit (multilib) side is x86_64 only, as Arch POWER carried it.
+makedepends_x86_64=('lib32-glibc' 'lib32-gcc-libs')
 checkdepends=('procps-ng')
 optdepends=(
-  'lib32-glibc: 32-bit ABI support'
   'python: cg_* scripts'
 )
+optdepends_x86_64=('lib32-glibc: 32-bit ABI support')
 provides=('valgrind-multilib')
 replaces=('valgrind-multilib')
 options=('!emptydirs' '!strip')

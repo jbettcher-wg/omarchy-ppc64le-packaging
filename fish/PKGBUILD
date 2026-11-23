@@ -31,6 +31,14 @@ source=("${pkgname}::git+https://github.com/fish-shell/fish-shell#tag=${pkgver}"
 sha512sums=('017388b8776fb86563cf475fa280d07b3e3016c00b48f1141dbd6596e041e98ad614ecdb85e2cda92699179caebee64d95193f3a9d9653769de05cdf8d38d9cc')
 b2sums=('223586c51e69adbf5ba00df84b3d2f23cc730d989f22afab0e29064bf2d94e9bbbf746f3c46146fb1c696d7c4a3b6008d5c89d15bda0cede6a618472a159b6e8')
 
+prepare() {
+  cd ${pkgname}
+  # CMake 4.5 (Arch's since 2026-11-19) rejects install(SCRIPT CODE ...), which
+  # 4.9.3 uses in fish_try_create_dirs: "SCRIPT: missing required value".
+  # Upstream's fix (95dccbe55, on master, unreleased).
+  git cherry-pick --no-commit 95dccbe55eefe73e526563296beded4a8407b8a8
+}
+
 build() {
   cd ${pkgname}
 

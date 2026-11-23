@@ -40,7 +40,8 @@ build() {
   # finds cmake. Arch's chroot has no cmake (not in makedepends), so it never
   # does; where cmake is present they compile against the system's gtest,
   # which needs C++17, with -std=c++11, and fail. Build as Arch's chroot does.
-  CMAKE=no ./configure \
+  # (The cache variable: AC_PATH_PROG takes a preset CMAKE only if it is a path.)
+  ac_cv_path_CMAKE=no ./configure \
     --prefix=/usr \
     --with-pango
 

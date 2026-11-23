@@ -71,4 +71,12 @@ check() {
 package() {
   cd $pkgname-$pkgver
   make DESTDIR="$pkgdir" install
+
+  # apr-1-config records the absolute build directory as APR_BUILD_DIR (used
+  # only when it runs from a build tree). Point it where fix_apr-config.patch
+  # already points APR_SOURCE_DIR, the installed build files, instead of a
+  # path that exists only on the builder; fail if the line was not there.
+  sed -i 's|^APR_BUILD_DIR=.*|APR_BUILD_DIR="$(cd /usr/share/apr-1/build/.. ; pwd)"|' \
+    "$pkgdir/usr/bin/apr-1-config"
+  grep -qx 'APR_BUILD_DIR="$(cd /usr/share/apr-1/build/.. ; pwd)"' "$pkgdir/usr/bin/apr-1-config"
 }

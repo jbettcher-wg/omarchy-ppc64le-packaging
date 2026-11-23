@@ -33,6 +33,8 @@ build () {
   mkdir -p build
   cd build
 
+  # CMake 4 dropped compatibility with cmake_minimum_required < 3.5 (1.1.0 asks
+  # for 2.8), as for libebur128 and libsamplerate.
   cmake \
       -DCMAKE_BUILD_TYPE=None \
       -DCMAKE_INSTALL_PREFIX:PATH=/usr \
@@ -40,6 +42,7 @@ build () {
       -DRAPIDJSON_BUILD_CXX11=ON \
       -DRAPIDJSON_ENABLE_INSTRUMENTATION_OPT=OFF \
       -DDOC_INSTALL_DIR=/usr/share/doc/${pkgname} \
+      -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
       ..
 
   make

@@ -26,7 +26,10 @@ package() {
   chown -R root:root "$pkgdir"
 
   # Dedup typescript
-  rm -r "$pkgdir"/usr/lib/node_modules/ts-node/node_modules/{typescript,.bin/{tsc,tsserver}}
+  # npm 12 no longer links every bundled bin into .bin (tsserver is absent):
+  # the typescript copy must be there to drop, the links only if npm made them.
+  rm -r "$pkgdir"/usr/lib/node_modules/ts-node/node_modules/typescript
+  rm -f "$pkgdir"/usr/lib/node_modules/ts-node/node_modules/.bin/{tsc,tsserver}
 }
 
 # vim:set ts=2 sw=2 et:

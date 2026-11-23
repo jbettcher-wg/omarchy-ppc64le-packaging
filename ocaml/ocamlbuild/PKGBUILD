@@ -15,7 +15,13 @@ b2sums=('ffd0dbe8421e3ec5eabb3e6ee3844c3ad22d77d4eb0d5e34dd7a8be722b78c146fc5762
 
 build() {
   cd $pkgname-$pkgver
-  make configure PREFIX=/usr MANDIR=/usr/share/man
+  # configure.make asks `opam config var bin/lib/man` before its defaults.
+  # Arch's chroot has no opam; where one is installed it answers for the
+  # builder's own ~/.opam (and may prompt to upgrade it). Name the three
+  # directories Arch's package uses, so opam is never consulted.
+  make configure PREFIX=/usr MANDIR=/usr/share/man \
+    OCAMLBUILD_BINDIR=/usr/bin OCAMLBUILD_LIBDIR=/usr/lib/ocaml \
+    OCAMLBUILD_MANDIR=/usr/share/man
   make
 }
 
