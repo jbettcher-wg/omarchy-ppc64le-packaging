@@ -73,6 +73,9 @@ package() {
   cp -rf \
     "$srcdir"/$pkgname-$pkgver/doc/* \
     "$pkgdir"/usr/share/doc/glusterfs/
+  # doc/ by then holds the Makefile configure generated, with the builder's
+  # absolute paths in it; documentation it is not (Makefile.am/.in stay).
+  rm "$pkgdir"/usr/share/doc/glusterfs/Makefile
   rm -rf "$pkgdir"/var/run
 }
 
