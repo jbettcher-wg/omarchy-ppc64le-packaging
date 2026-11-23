@@ -1,0 +1,16 @@
+Recognise ppc64le. The architecture list is used only to add -march flags
+and to pick NEON sources; ppc64le needs neither, and without an entry
+configure stops with "Architecture: ppc64le not recognized".
+
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -54,6 +54,9 @@
+   set(ARCH "riscv32")
+ elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^loongarch64")
+   set(ARCH "loong64")
++elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(ppc64le|powerpc64le)")
++  # No -march below: the distribution CFLAGS pick the ISA (-mcpu=power8/power9).
++  set(ARCH "ppc64le")
+ else()
+   message(FATAL_ERROR "Architecture: ${CMAKE_SYSTEM_PROCESSOR} not recognized")
+ endif()

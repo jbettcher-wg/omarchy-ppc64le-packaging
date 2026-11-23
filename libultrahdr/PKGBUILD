@@ -17,12 +17,16 @@ makedepends=(cmake
              git
              gtest)
 source=(git+https://github.com/google/libultrahdr#tag=v$pkgver
-        unbundle-gtest.patch)
+        unbundle-gtest.patch
+        ppc64le-arch.patch)
 sha256sums=('ae22b616a77ea0fd35dc98acccecf983c6ebd7f68ad82e0f57e77755133566b2'
-            'bc32ce7083a0eca06ec2c9423442e044e9dd914ad6d83cc02be8f49043b7a2c8')
+            'bc32ce7083a0eca06ec2c9423442e044e9dd914ad6d83cc02be8f49043b7a2c8'
+            '3fd8f619c8311ca565de7d7b6d21641022bdd285b823e9489eaa44ef10ba7fe1')
 
 prepare() {
   patch -d libultrahdr -p1 < unbundle-gtest.patch
+  # CMakeLists.txt knows no ppc64le and stops at configure (not upstream as of v2.0.2)
+  patch -d libultrahdr -p1 < ppc64le-arch.patch
 }
 
 build() {
@@ -32,6 +36,9 @@ build() {
     -DUHDR_BUILD_TESTS=ON \
     -Wno-author
   cmake --build build
+  # bq builds --nocheck, and this is a first port (no ppc64le SIMD path; the
+  # scalar code is all that runs), so the suite gates the package here.
+  [[ $CARCH != powerpc64le ]] || ctest --test-dir build --output-on-failure
 }
 
 check() {
