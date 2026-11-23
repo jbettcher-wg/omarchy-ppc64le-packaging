@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
 # Contributor: Andreas Radke <andyrtr@archlinux.org>
 # Contributor: spider-mario <spidermario@free.fr>
@@ -8,7 +7,7 @@ pkgname=coin-or-mp
 pkgver=1.8.4
 pkgrel=7
 pkgdesc='C-API library that supports most of the functionality of CLP (Coin LP), CBC (Coin Branch-and-Cut), and CGL (Cut Generation Library) projects'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url='https://projects.coin-or.org/CoinMP'
 license=(CPL-1.0)
 groups=(coin-or)
@@ -27,7 +26,7 @@ build() {
     --prefix=/usr \
     --with-cbc-lib="-lCbcSolver -lCbc" \
     --with-cbc-incdir="/usr/include/coin/" \
-    --build=${CHOST}
+    --build=${CHOST}   # bundled config.guess (2007-05-17) predates ppc64le
   make
 }
 
@@ -40,5 +39,10 @@ package() {
   cd CoinMP
 
   make DESTDIR="$pkgdir" install
-  rm -r "$pkgdir"/build
+  # The examples rule installs a second copy under $DESTDIR$DESTDIR. Arch
+  # removes it as "$pkgdir"/build, its chroot's build path; remove it by its
+  # real name so this works wherever the build runs.
+  local _top=${pkgdir#/}; _top=${_top%%/*}
+  rm -r "$pkgdir$pkgdir"
+  find "$pkgdir/$_top" -depth -type d -empty -delete
 }
