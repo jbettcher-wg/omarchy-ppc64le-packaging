@@ -19,12 +19,14 @@ makedepends=(
 source=(
   "https://www.colm.net/files/colm/$pkgname-$pkgver.tar.gz"{,.asc}
   "$pkgname-fix-incompatible-pointer-type.patch"
-  "$pkgname-libfsm-ac-check-lib.patch::https://github.com/adrian-thurston/colm/commit/28b6e0a01157049b4cb279b0ef25ea9dcf3b46ed.patch"
+  # GitHub re-renders commit .patch URLs (Arch's sum no longer matched); the
+  # commit (28b6e0a01157) is vendored as git format-patch, its diff identical.
+  "$pkgname-libfsm-ac-check-lib.patch"
 )
 b2sums=('c8be14001e8dc3340f5c55fbf8140b86237ec9462699e417f618cf44c759307eda0ede9f7a9ef897f5b8bc51d1fdf8b7360872a30b4cf07ba8191e405940030c'
         'SKIP'
         '93fc6eaba3a519a10fc81c81cdbfc857c08513acfbc25d503d2df6ad4a7b56ad36621723b288032c36499deeb4fdf1de10971d3bd5b3644359b24ffc5bde3d95'
-        'c777ef380ec0d8526f95af2f985e01db4f233a0f1cb7a0f62c36c3ec81c0d35fbc73ff8799c43afdfda26deb189edbe3a369f38989d5f725a42b7ba29e0d7f34')
+        '2b23400d3628a8d65aa64583206d9a00957178c4e06689db53e54ec0e94deb81ea67cec0a1fcc730c3f4099ded951af9f24b21e2d4deb61b897e3bb769539904')
 validpgpkeys=(C3260F001EE3780F1BC3D4F650FE47277DC196FB) # Adrian Thurston <thurston@cs.queensu.ca>
 
 prepare() {
