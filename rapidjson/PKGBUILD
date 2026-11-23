@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Christian Rebischke <chris.rebischke at archlinux.org>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Contributor: Jonathan Steel <jsteel at archlinux.org>
@@ -6,22 +5,25 @@
 
 pkgname=rapidjson
 pkgver=1.1.0
-pkgrel=6.1
+pkgrel=6
 pkgdesc="Fast JSON parser/generator for C++ with both SAX/DOM style API"
-arch=(any)
+arch=('any')
 url="https://github.com/miloyip/rapidjson"
 license=('MIT')
 makedepends=('cmake')
 checkdepends=('gtest' 'valgrind')
+# GitHub's rendering of commit .patch URLs changes over time (Arch's sum no
+# longer matches); the commit itself is vendored, its diff identical.
 source=(https://github.com/miloyip/$pkgname/archive/v$pkgver/$pkgname-$pkgver.tar.gz
-        https://github.com/Tencent/rapidjson/commit/3b2441b8.patch)
+        3b2441b8.patch)   # git format-patch of upstream 3b2441b87f99
 sha512sums=('2e82a4bddcd6c4669541f5945c2d240fb1b4fdd6e239200246d3dd50ce98733f0a4f6d3daa56f865d8c88779c036099c52a9ae85d47ad263686b68a88d832dff'
-            '5002ff20a65b7d057411e39adf7f5a29eddff818d20579900b655df4d838b984a1b68f488232e1990b592943a70943619d924da1c4e1d2ce0d3ef65bc40f75d6')
+            '4ff31c303945eccdf893fc8b862516fb7ad6f6498b18cd20d84bae17c531e8da3ef2b9184550f0ba71aa95644c15796362a94381598f9aadd5e32c040c56609d')
 
 prepare() {
   cd $pkgname-$pkgver
-  find -name CMakeLists.txt | xargs sed -e 's|-march=native||' -i # Don't employ native optimization
   find -name CMakeLists.txt | xargs sed -e 's|-Werror||' -i # Don't use -Werror
+  # GCC has no -march on POWER, and the tests and examples ask for -march=native
+  find -name CMakeLists.txt | xargs sed -e 's|-march=native||' -i
   patch -p1 -i ../3b2441b8.patch # Fix build with GCC 14
 }
 

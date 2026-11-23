@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Felix Yan <felixonmars@gmail.com>
 # Contributor: Andrew Fyfe <andrew@neptune-one.net>
 # Contributor: Stefan Husmann <stefan-husmann@t-online.de>
@@ -7,14 +6,16 @@ pkgname=docbook-sgml
 pkgver=4.5
 pkgrel=10
 pkgdesc='Document type definitions for verification of SGML data files against the DocBook rule set.'
-arch=(any)
+arch=('any')
 url='https://www.docbook.org/sgml/'
 # https://docbook.org/specs/docbook-4.5-spec
 # chapter "C. Notices"
 license=(LicenseRef-$pkgname)
 depends=('sgml-common')
 install='docbook-sgml.install'
-source=("https://www.docbook.org/sgml/${pkgver}/docbook-${pkgver}.zip"
+# docbook.org now 404s; OASIS serves the same files (the checksums below are
+# unchanged and verify them), as for docbook-xml.
+source=("https://docs.oasis-open.org/docbook/sgml/${pkgver}/docbook-${pkgver}.zip"
         license-from-upstream)
 sha256sums=('8043e514e80c6c19cb146b5d37937d1305bf3abf9b0097c36df7f70f611cdf43'
             '4fe5a7c521db026ce926c148c051f495b0966e3c34443030116aa34381d6cec8')

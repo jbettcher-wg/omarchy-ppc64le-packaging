@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 
 pkgname=unicode-character-database
@@ -14,8 +13,11 @@ source=(
   "unicode-license-$pkgver.txt::https://www.unicode.org/license.txt"
 )
 noextract=({UCD,Unihan}-$pkgver.zip)
-b2sums=('8b8bf99d855a025b214f1409a12a9ed0e3c24008ad96900b087758337db123f2975247c0b9a53ef9018e3210955a6c5275ac324c741fb63a48428a141d8e0924'
-        'c014f99fe965479d0c098026772bcf3207f032a4cca437beeb12e97336f5ec638373a1e45d93accc0154d5d52627207be15188f9a05eec1e3564d2c4cc010349'
+# Arch's sums (18.0.0-1, built 2026-04-29) are of pre-release files, which
+# Unicode served at this same Public/18.0.0/ path until the release replaced
+# them (UCD.zip 2026-09-01, Unihan.zip 2026-08-05). These are the release's.
+b2sums=('bb216e9ec763bd15bd0ba3feefd8a6fe519a09f8e0be515ad3fb2b6d149edb172fd45a212870d7fa1ffc0ac08ab933decc695f06e0c441f2998f41a77a01d4ed'
+        '8330de9048ae890545d2353a1fd07ea6f6bcc2fbec8767420c88c6cf3d8a14ee94ebf63a521c3016382286d0d9bc0d9bf2fc5744b427d83ebb7aaf1b2121ebac'
         '8e0ac44b557e3966f28c5ce443086f6cbf3ef7b7cc01f45fa9c081d186e0b6700a3155f6aa67cf7b3a13eeb25e7016fabb366e11942e4574f09c5321fff6c521')
 
 package() {

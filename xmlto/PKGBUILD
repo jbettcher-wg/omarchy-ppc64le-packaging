@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Giovanni Scafora <giovanni@archlinux.org>
 # Contributor: Jan de Groot <jgc@archlinux.org>
 # Contributor: Sergej Pupykin <sergej@aur.archlinux.org>
@@ -6,14 +5,16 @@
 
 pkgname=xmlto
 pkgver=0.0.29
-pkgrel=1.2
+pkgrel=1
 pkgdesc="Convert xml to many other formats"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url="https://pagure.io/xmlto/"
 license=('GPL')
 depends=('libxslt')
 makedepends=('docbook-xsl')
-source=("https://pagure.io/xmlto/archive/${pkgver}/xmlto-${pkgver}.tar.gz")
+# pagure.io no longer serves the release tarball. Fedora's lookaside cache keeps
+# it under its sha512, and its sha256 and md5 below are unchanged.
+source=("xmlto-${pkgver}.tar.gz::https://src.fedoraproject.org/repo/pkgs/xmlto/xmlto-${pkgver}.tar.gz/sha512/95b574262b00c5d6460d156a1be6b0684ed2683f4ee0140016f7c88d8cdd7a46b4e090a9e55cee44b7ce88efb68da9af27ff02a182481d05486ed44bea0cc2ce/xmlto-${pkgver}.tar.gz")
 md5sums=('556f2642cdcd005749bd4c08bc621c37')
 sha256sums=('40504db68718385a4eaa9154a28f59e51e59d006d1aa14f5bc9d6fded1d6017a')
 
