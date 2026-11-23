@@ -1,13 +1,11 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Daniel Bermond <dbermond@archlinux.org>
 
 pkgbase=libjxl
 pkgname=('libjxl' 'libjxl-doc')
-pkgver=0.12.0
-pkgrel=1.1
+pkgver=0.13.0
+pkgrel=1
 pkgdesc='JPEG XL image format reference implementation'
-#arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
-arch=(powerpc64le)
+arch=('x86_64' powerpc64le)
 url='https://jpeg.org/jpegxl/'
 license=('BSD-3-Clause')
 makedepends=(
@@ -31,7 +29,7 @@ source=("git+https://github.com/libjxl/libjxl.git#tag=v${pkgver}"
         'git+https://github.com/google/skcms.git'
         'libjxl-testdata'::'git+https://github.com/libjxl/testdata.git'
         'git+https://github.com/libjpeg-turbo/libjpeg-turbo.git')
-sha256sums=('7fcec90284ed317d3649e6a5a586ebb384798e9fd217920a57cc6b34bf535f57'
+sha256sums=('7a7c1e3c8ddfaf309e985a34d0a7d2e784aa186390972379678baca43bd19f04'
             'SKIP'
             'SKIP'
             'SKIP'
@@ -40,42 +38,36 @@ sha256sums=('7fcec90284ed317d3649e6a5a586ebb384798e9fd217920a57cc6b34bf535f57'
 
 prepare() {
     git -C libjxl submodule init
-
+    
     local _submodule
-
+    
     for _submodule in libjpeg-turbo sjpeg skcms
     do
         git -C libjxl config --local "submodule.third_party/${_submodule}.url" "${srcdir}/${_submodule}"
     done
-
+    
     for _submodule in brotli googletest highway libpng zlib
     do
         git -C libjxl config --local "submodule.third_party/${_submodule}.update" none
     done
-
+    
     git -C libjxl config --local submodule.third_party/lcms.url "${srcdir}/Little-CMS"
     git -C libjxl config --local submodule.third_party/testdata.url "${srcdir}/libjxl-testdata"
     git -C libjxl -c protocol.file.allow='always' submodule update
 }
 
-# Built without the JNI Java wrapper (JPEGXL_ENABLE_JNI off), unlike upstream.
-# Java does not work in bq's sandbox: the staged JDK has no /usr/bin/java (the
-# archlinux-java hook never runs) and its conf/ symlinks into /etc/java-openjdk,
-# which the sandbox does not show. CMake then skips JNI silently -- the option
-# defaults on "if Java dependencies are installed" -- the build succeeds, and
-# package_libjxl() dies moving a jar that was never made. The jar was the only
-# thing add-determinism normalised, so that makedepend goes too. Nothing in the
-# tree uses jpegxl.jar; restore it when bq can run Java.
+# Built without the JNI Java wrapper (JPEGXL_ENABLE_JNI off), unlike Arch.
+# The jar needs java-environment, and add-determinism to make it
+# reproducible; add-determinism is not in our pools yet (it comes with the
+# self-hosting wave). Nothing in the tree uses jpegxl.jar. Restore Arch's
+# lines once add-determinism is ours.
+# POWER: skcms is off and lcms2 does colour management instead, as in the
+# 0.12 build.
 build() {
+    local cmake_options=()
+    [[ $CARCH == powerpc64le ]] && cmake_options+=(-DJPEGXL_ENABLE_SKCMS:BOOL='false')
     export CFLAGS+=' -DNDEBUG -ffat-lto-objects'
     export CXXFLAGS+=' -DNDEBUG -ffat-lto-objects'
-
-    case "${CARCH}" in
-        powerpc64le)
-            cmake_options=(-DJPEGXL_ENABLE_SKCMS:BOOL='false')
-         ;;
-    esac
-
     cmake -B build -S libjxl \
         -G 'Unix Makefiles' \
         -DCMAKE_BUILD_TYPE:STRING='None' \
@@ -91,13 +83,13 @@ build() {
         -DJPEGXL_FORCE_SYSTEM_GTEST:BOOL='true' \
         -DJPEGXL_FORCE_SYSTEM_HWY:BOOL='true' \
         -DJPEGXL_ENABLE_JNI:BOOL='false' \
-        -Wno-dev ${cmake_options[@]}
+        -Wno-author \
+        "${cmake_options[@]}"
     cmake --build build
     make -C build doc
 }
 
 check() {
-    return 0 # way too slow
     ctest --test-dir build --output-on-failure
 }
 
@@ -116,14 +108,14 @@ package_libjxl() {
         'libjxl.so'
         'libjxl_cms.so'
         'libjxl_threads.so')
-
+    
     DESTDIR="$pkgdir" cmake --install build
     install -D -m644 libjxl/{LICENSE,PATENTS} -t "${pkgdir}/usr/share/licenses/${pkgname}"
 }
 
 package_libjxl-doc() {
     pkgdesc+=' (documentation)'
-
+    
     install -d -m755 "${pkgdir}/usr/share/doc"
     install -D -m644 libjxl/{LICENSE,PATENTS} -t "${pkgdir}/usr/share/licenses/${pkgname}"
     cp -dr --no-preserve='ownership' build/doc/html "${pkgdir}/usr/share/doc/libjxl"

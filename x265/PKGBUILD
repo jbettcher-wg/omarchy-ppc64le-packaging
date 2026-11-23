@@ -1,107 +1,88 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Maxime Gauduin <alucryd@archlinux.org>
 # Contributor: Bartłomiej Piotrowski <bpiotrowski@archlinux.org>
 # Contributor: kfgz <kfgz@interia.pl>
 
 pkgname=x265
-pkgver=4.1
+pkgver=4.3
 pkgrel=1
 pkgdesc='Open Source H265/HEVC video encoder'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
-url=https://bitbucket.org/multicoreware/x265_git
-license=(GPL)
-depends=(gcc-libs)
+arch=(x86_64 powerpc64le)
+url=https://www.x265.org/
+license=(GPL-2.0-or-later)
+depends=(
+  glibc
+  libgcc
+  libstdc++
+)
 makedepends=(
   cmake
   git
   ninja
 )
+# nasm assembles x265's x86 kernels only.
 makedepends_x86_64=(nasm)
 provides=(libx265.so)
-_tag=f21b135c3414ade4e22305d008bf07d23d0595fb
 source=(
-  "git+https://bitbucket.org/multicoreware/x265_git#tag=${_tag}"
+  "git+https://github.com/Multicorewareinc/x265.git#tag=${pkgver}"
   0001-Fix-build-with-GCC-15.patch
 )
-b2sums=('26be1f78e43a93ddbec87003d26e302b0759913bd500c571a5bbdd73d62d787b81529729988743a146b955983483d1067e9934f61d915b3b6854ac6aae459191'
+b2sums=('bbbe9e0e595c1de114ddc08c4f13f6ce1e7490837749cb389682a9aaa28fe42707abcdea856aebb5fe805ea5c0500c4350c35afe90b7280fd1ea295fd5d469ab'
         'af2ee0460c0c2f6f36e4f124a9ac16610e3884001262a6f08043fa1de4a85e2b5fd4fb12c64b8c94cfb59c3031bb7a1324e307fa2049e3378e2add9a58f5bd9e')
 
-pkgver() {
-  cd x265_git
-
-  git describe --tags
-}
-
 prepare() {
-  cd x265_git
-
-  # Fix build with CMake 4.0
-  git cherry-pick -n b354c009a60bcd6d7fc04014e200a1ee9c45c167 \
-                     51ae8e922bcc4586ad4710812072289af91492a8 \
-                     78e5ac35c13c5cbccc5933083edceb0d3eaeaa21
+  cd x265
 
   # Fix build with GCC 15
   git apply -3 ../0001-Fix-build-with-GCC-15.patch
 }
 
 build() {
-  case "${CARCH}" in
-    powerpc64le) 
-      cmake_options_12=(-DENABLE_ALTIVEC=OFF -DCPU_POWER8=ON)
-      cmake_options_10=(-DENABLE_ALTIVEC=OFF -DCPU_POWER8=ON)
-      cmake_options=(-DENABLE_ALTIVEC=ON -DCPU_POWER8=ON -DENABLE_PIC=ON)
-    ;;
-    powerpc64)
-      cmake_options_12=(-DENABLE_ALTIVEC=OFF -DCPU_POWER8=OFF)
-      cmake_options_10=(-DENABLE_ALTIVEC=OFF -DCPU_POWER8=OFF)
-      cmake_options=(-DENABLE_ALTIVEC=OFF -DCPU_POWER8=OFF -DENABLE_PIC=ON)
-    ;;
-    powerpc)
-      cmake_options_12=(-DENABLE_ALTIVEC=OFF -DCPU_POWER8=OFF)
-      cmake_options_10=(-DENABLE_ALTIVEC=OFF -DCPU_POWER8=OFF)
-      cmake_options=(-DENABLE_ALTIVEC=ON -DCPU_POWER8=OFF -DENABLE_PIC=ON)
-    ;;
-  esac
+  local common_options=(
+    -S x265/source
+    -G Ninja
+    -D CMAKE_INSTALL_PREFIX=/usr
+    -D ENABLE_HDR10_PLUS=TRUE
+    -W no-dev
+  ) hdr_options=(
+    "${common_options[@]}"
+    -D ENABLE_CLI=FALSE
+    -D ENABLE_SHARED=FALSE
+    -D EXPORT_C_API=FALSE
+    -D HIGH_BIT_DEPTH=TRUE
+  ) final_options=(
+    "${common_options[@]}"
+    -D ENABLE_SHARED=TRUE
+    -D EXTRA_LIB='x265_main10.a;x265_main12.a'
+    -D EXTRA_LINK_FLAGS='-L .'
+    -D LINKED_10BIT=TRUE
+    -D LINKED_12BIT=TRUE
+  )
 
+  # POWER: x265's AltiVec/VSX kernels are 8-bit only, so the 10- and 12-bit
+  # static libraries build without them and only the final 8-bit library
+  # enables them. CPU_POWER8 (the default) adds -mcpu=power8 as a compile
+  # option, which CMake places after makepkg's CFLAGS: both pools get a
+  # POWER8-tuned x265, as they did with 4.1. Turning it off would also drop
+  # X265_ARCH_POWER8 and with it the POWER8 kernels.
+  if [[ $CARCH == powerpc64le ]]; then
+    hdr_options+=(-D ENABLE_ALTIVEC=OFF -D CPU_POWER8=ON)
+    final_options+=(-D ENABLE_ALTIVEC=ON -D CPU_POWER8=ON -D ENABLE_PIC=ON)
+  fi
 
-  cmake -S x265_git/source -B build-12 -G Ninja \
-    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DCMAKE_INSTALL_PREFIX=/usr \
-    -DHIGH_BIT_DEPTH=TRUE \
-    -DMAIN12=TRUE \
-    -DEXPORT_C_API=FALSE \
-    -DENABLE_CLI=FALSE \
-    -DENABLE_SHARED=FALSE \
-    -Wno-dev ${cmake_options_12[@]}
-  ninja -C build-12
+  cmake -B build-10 "${hdr_options[@]}"
+  cmake --build build-10
 
-  cmake -S x265_git/source -B build-10 -G Ninja \
-    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DCMAKE_INSTALL_PREFIX=/usr \
-    -DHIGH_BIT_DEPTH=TRUE \
-    -DEXPORT_C_API=FALSE \
-    -DENABLE_CLI=FALSE \
-    -DENABLE_SHARED=FALSE \
-    -Wno-dev ${cmake_options_10[@]}
-  ninja -C build-10
+  cmake -B build-12 "${hdr_options[@]}" -D MAIN12=TRUE
+  cmake --build build-12
 
-  cmake -S x265_git/source -B build -G Ninja \
-    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
-    -DCMAKE_INSTALL_PREFIX=/usr \
-    -DENABLE_SHARED=TRUE \
-    -DENABLE_HDR10_PLUS=TRUE \
-    -DEXTRA_LIB='x265_main10.a;x265_main12.a' \
-    -DEXTRA_LINK_FLAGS='-L .' \
-    -DLINKED_10BIT=TRUE \
-    -DLINKED_12BIT=TRUE \
-    -Wno-dev ${cmake_options[@]}
-  ln -s ../build-10/libx265.a build/libx265_main10.a
-  ln -s ../build-12/libx265.a build/libx265_main12.a
-  ninja -C build
+  cmake -B build "${final_options[@]}"
+  ln -sr build-10/libx265.a build/libx265_main10.a
+  ln -sr build-12/libx265.a build/libx265_main12.a
+  cmake --build build
 }
 
 package() {
-  DESTDIR="${pkgdir}" ninja -C build install
+  DESTDIR="${pkgdir}" cmake --install build
 }
 
 # vim: ts=2 sw=2 et:
