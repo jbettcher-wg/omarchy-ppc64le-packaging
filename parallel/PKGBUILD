@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Johannes Löthberg <johannes@kyriasis.com>
 # Maintainer: George Rawlinson <grawlinson@archlinux.org>
 # Contributor: Timothy Redaelli <timothy.redaelli@gmail.com>
@@ -7,44 +6,34 @@
 
 pkgbase=parallel
 pkgname=(parallel parallel-docs)
-pkgver=20260622
+pkgver=20261022
 pkgrel=1
 pkgdesc='A shell tool for executing jobs in parallel'
 arch=(any)
 url='https://www.gnu.org/software/parallel/'
-license=(GPL-3.0-or-later)
-makedepends=(
-  git
-  perl
-  libreoffice-fresh
-  graphviz
-  jdk-openjdk
-  perl-pod2pdf
-  perl-pod-pom-view-restructured
-  # pod2texi provided by texinfo in base-devel
-)
+license=(GPL-3.0-only)
 source=(
-  "$pkgname::git+https://git.savannah.gnu.org/git/parallel.git?signed#tag=${pkgver}"
+  "https://ftp.gnu.org/gnu/$pkgbase/$pkgbase-$pkgver.tar.bz2"{,.sig}
   0001-Remove-citation-things.patch
 )
-sha512sums=('1d04c9a9d3b830a94e50155fcac8bfc056ef5aa00bc8f8460ce59d49b4ba124d581ec8a059acfbc9053f43c6cf7d6cc00a5964a7f17a0d5b05c7a39c8984f97e'
-            '6e651e199896be8682f2adcf94a86e89feb2de5fa8870cf1d204fc154fc5a505df9d792810b12516e463bef9a859ad6a6bd5b25e44f30b0bb6ebb1433acac742')
-b2sums=('e985d5fcfabc6450c8a791c855140559177d4bd2f88186c0d80cc5794c432f46ecf720bbba62cd0f61ae9d7b76efcd67fe3e48f46f4221f5d237a05f7aae92a0'
-        'c5e58edec928ff0934215faa74de5dfd32967937774bf0468108c610bc420a8ed0926320ba541f7c531f001b7c385ce92e4806d2f74e955adbb974c505fd6970')
+sha512sums=('69a0ea3795bb606c9275fa37a0eca9896a488d43755498543d874a5fb0e312eb00e7f219281051eaaa32525393e41bdd8c72658cbb7e1e59de03a6000e94c652'
+            'SKIP'
+            '26572c0a47deba4d5da461168ec4a8e6b11c19a4bda641994ae2d78021378f661c3663382a265f76cd76e728d6d3bd990457708a0243d04461834453bbf6b8bb')
+b2sums=('23bac814e98636ddf75b844ef0a96e93ddea59ba4a7974300903aa6b189f2bb94c431b259f6b7919917d7ae9d6e8b61ae12f96ba52aec709d33d5f1fb8a1d014'
+        'SKIP'
+        '4ace1eb0f2545ffc49c67f8afc189355a8b361074e4cd5e5bf31193d95aebf309cc79a4264ade009b674323fad11e531b567aaaa206b0f08a766dd222164df80')
 validpgpkeys=('CDA01A4208C4F74506107E7BD1AB451688888888')
 
 prepare() {
-  cd "$pkgbase"
+  cd "$pkgbase-$pkgver"
 
   # remove citation warnings
   # https://en.opensuse.org/openSUSE:Packaging_guidelines#Donation_requests
   patch -p1 -i "$srcdir/0001-Remove-citation-things.patch"
-
-  autoreconf -fiv
 }
 
 build() {
-  cd "$pkgbase"
+  cd "$pkgbase-$pkgver"
 
   ./configure --prefix=/usr
 
@@ -52,10 +41,10 @@ build() {
 }
 
 package_parallel() {
-  depends=(perl procps)
+  depends=('perl' 'procps')
   optdepends=('parallel-docs: documentation')
 
-  cd "$pkgbase"
+  cd "$pkgbase-$pkgver"
 
   make DESTDIR="$pkgdir" install
 
@@ -66,9 +55,10 @@ package_parallel() {
 package_parallel-docs() {
   pkgdesc+=' (documentation)'
 
-  cd "$pkgbase"
+  cd "$pkgbase-$pkgver"
 
   install -vd "$pkgdir/usr/share/doc"
   mv -v docs/* "$pkgdir/usr/share/doc"
 }
+
 # vim:set ts=2 sw=2 et:

@@ -1,9 +1,8 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Maxime Gauduin <alucryd@archlinux.org>
 # Maintainer: Carl Smedstad <carsme@archlinux.org>
 
 pkgname=python-trio
-pkgver=0.33.0
+pkgver=0.35.0
 pkgrel=1
 pkgdesc='A friendly Python library for async concurrency and I/O'
 arch=(any)
@@ -35,14 +34,8 @@ checkdepends=(
   python-yaml
 )
 provides=(python-multio-provider)
-_tag=3073f0c2108bad83c27dda6c83474a9b8ce4a957
-source=("git+$url.git#tag=$_tag")
-b2sums=('5cff98fb630237d861922bbb1323fd0933cea6a222640a31534e065ccff269aee4e9db782b045b7727cf24c53a373f105e892ff04a0772ad339680b9acc30376')
-
-pkgver() {
-  cd ${pkgname#python-}
-  git describe --tags | sed 's/^v//'
-}
+source=(git+https://github.com/python-trio/trio.git#tag=v${pkgver})
+b2sums=('8d6d8384ebc621e26eb716a626cdba0455d1bcb63e56b8a0808f83bda8762984874db1f8bf5a3cf04fa5cc419fa3e198505415a5caca472d2ff84bdfb7babe79')
 
 build() {
   cd ${pkgname#python-}
@@ -61,6 +54,11 @@ check() {
 package() {
   cd ${pkgname#python-}
   python -m installer --destdir="$pkgdir" dist/*.whl
+  # don't ship the test suite or dev tools
+  rm -rf \
+    "$pkgdir"/usr/lib/python*/site-packages/trio/_tests \
+    "$pkgdir"/usr/lib/python*/site-packages/trio/_tools \
+    "$pkgdir"/usr/lib/python*/site-packages/trio/_core/_tests
   install -vDm644 -t "$pkgdir/usr/share/licenses/python-trio" LICENSE
 }
 

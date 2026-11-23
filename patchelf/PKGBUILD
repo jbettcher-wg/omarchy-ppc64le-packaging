@@ -1,15 +1,14 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Maintainer: T.J. Townsend <blakkheim@archlinux.org>
 # Contributor: Daniel Wallace <danielwallace at gtmanfred dot com>
 # Contributor: xduugu
 
 pkgname=patchelf
-pkgver=0.19.1
+pkgver=0.19.3
 pkgrel=1
 pkgdesc='Small utility to modify the dynamic linker and RPATH of ELF executables'
 url='https://nixos.org/patchelf.html'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 license=('GPL-3.0-or-later')
 makedepends=('git')
 depends=(
@@ -17,8 +16,8 @@ depends=(
   'libstdc++'
 )
 source=(git+https://github.com/NixOS/patchelf.git#tag=${pkgver})
-sha512sums=('521824ede56be8e5f51cceb2921d05ede4f4c7e3588937a17d25ae85d3abc7502145ea1de15c529283ccdc6d7bcbe6c13a9ef8b85f7d6240bd420cc4906d5f2e')
-b2sums=('e9196b800c5927346ea4e8268bc55de304cc33b18dd54de136f190d4103342f47934e65f33cf376799240199a7b32ef596819909bdb321ae4c029ba531966c08')
+sha512sums=('5d91e4fd07456afef592b310dccec5f0806d538877ac651e18f2326165194b11e7feab1a8f7b20e2778586ace1112e5ccb48f3889450980e9c80518f132a5da4')
+b2sums=('4e35b37364c26a67140c0574d2a2b70db29977ae22fe473a73ad85a8f816d96564285e2c5eca7d2acbf91f31bff632d53317bfe4f3f35e60cdb31eff66097e44')
 
 prepare() {
   cd ${pkgname}

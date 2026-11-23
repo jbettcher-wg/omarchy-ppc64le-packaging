@@ -1,43 +1,44 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 # Maintainer: Carl Smedstad <carsme@archlinux.org>
 # Contributor: Francois Boulogne <fboulogne at april dot org>
 
 pkgname=python-watchdog
-pkgver=6.0.0
-pkgrel=2
+pkgver=7.1.1
+pkgrel=1
 pkgdesc="Python API and shell utilities to monitor file system events"
-arch=(any)
+arch=('any')
 url="https://github.com/gorakhargosh/watchdog"
-license=('Apache-2.0')
+license=('Apache-2.0' 'PSF-2.0')
 depends=('python')
 makedepends=(
+  'git'
   'python-build'
   'python-installer'
   'python-setuptools'
   'python-wheel'
 )
 checkdepends=(
+  'python-flaky'
   'python-pytest'
   'python-pytest-timeout'
+  'python-yaml'
 )
 optdepends=('python-yaml: for watchmedo')
-source=("https://github.com/gorakhargosh/watchdog/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha512sums=('4a13e1f5b27d1f2d063018ced423709d58ca2a6a77a8d34f59a0bd29b1e34368d38ad0c3b1aa3fbdbf358f72f25da9ba0bbce6d7e23418cb4864cbf1cd4df8bd')
+source=("git+https://github.com/gorakhargosh/watchdog.git#tag=v$pkgver")
+sha512sums=('0d9d76510dbbb957b358d3a9c2fda1853d46e8b2472fb88a3072f532afe03dc0079a12dcbb4913c00779e5e42a1ac7ecff7d036c622400b48e1d239182867ae7')
 
 build() {
-  cd ${pkgname#python-}-$pkgver
+  cd watchdog
   python -m build --wheel --no-isolation
 }
 
 check() {
-  cd ${pkgname#python-}-$pkgver
-  # Invokes sudo
-  pytest --override-ini="addopts=" \
-    --deselect tests/test_inotify_c.py::test_select_fd
+  cd watchdog
+  python -m pytest
 }
 
 package() {
-  cd ${pkgname#python-}-$pkgver
+  cd watchdog
   python -m installer --destdir="$pkgdir" dist/*.whl
+  install -Dm644 THIRD_PARTY_LICENSES.md -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

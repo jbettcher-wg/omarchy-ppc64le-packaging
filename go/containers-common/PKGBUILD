@@ -1,65 +1,60 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: David Runge <dvzrv@archlinux.org>
 
 pkgname=containers-common
-pkgver=0.62.3
-pkgrel=1
+_upstream=container-libs
+pkgver=0.70.0
+pkgrel=2
 epoch=1
-_image_pkgver=5.34.3
-_podman_pkgver=5.4.1
+_buildah_pkgver=1.46.0
+_podman_pkgver=6.2.0
 _shortnames_pkgver=2025.03.19
-_skopeo_pkgver=1.18.0
-_storage_pkgver=1.57.2
+_skopeo_pkgver=1.25.1
 pkgdesc="Configuration files and manpages for containers"
 arch=(any)
-url="https://github.com/containers"
+url="https://github.com/podman-container-tools/container-libs"
 license=(Apache-2.0)
 depends=('container-network-stack>1')
-makedepends=(go-md2man)
-checkdepends=(ripgrep)
-backup=(
-  etc/containers/containers.conf
-  etc/containers/mounts.conf
-  etc/containers/policy.json
-  etc/containers/registries.conf
-  etc/containers/seccomp.json
-  etc/containers/storage.conf
-)
+makedepends=(git go-md2man)
 # configuration override directories need to exist
 options=(emptydirs)
 source=(
-  common-$pkgver.tar.gz::https://github.com/containers/common/archive/v$pkgver.tar.gz
-  image-$_image_pkgver.tar.gz::https://github.com/containers/image/archive/v$_image_pkgver.tar.gz
-  podman-$_podman_pkgver.tar.gz::https://github.com/containers/podman/archive/v$_podman_pkgver.tar.gz
-  skopeo-$_skopeo_pkgver.tar.gz::https://github.com/containers/skopeo/archive/v$_skopeo_pkgver.tar.gz
-  storage-$_storage_pkgver.tar.gz::https://github.com/containers/storage/archive/v$_storage_pkgver.tar.gz
+  git+https://github.com/podman-container-tools/container-libs.git#tag=common/v$pkgver
+  buildah-$_buildah_pkgver.tar.gz::https://github.com/podman-container-tools/buildah/archive/refs/tags/v$_buildah_pkgver.tar.gz
+  podman-$_podman_pkgver.tar.gz::https://github.com/podman-container-tools/podman/archive/v$_podman_pkgver.tar.gz
+  skopeo-$_skopeo_pkgver.tar.gz::https://github.com/podman-container-tools/skopeo/archive/v$_skopeo_pkgver.tar.gz
   shortnames-$_shortnames_pkgver.tar.gz::https://github.com/containers/shortnames/archive/refs/tags/v$_shortnames_pkgver.tar.gz
-  mounts.conf
   tmpfiles.conf
+  00-containers-arch.conf
+  00-storage-arch.conf
+  00-storage-arch-rootless.conf
+  00-storage-arch-rootful.conf
   $pkgname-0.48.0-init_path.patch
 )
-sha512sums=('9b866e0ba10a6d37f37423794930b5cc13bb37d08bfa487d6d4f1903f7aa339eb35b3cfa52a6171069e316574f8413331c719bea8468d276a1f95ee3755e2e17'
-            '33e56d7105ed4ef37e7f508b6f86cf9be625d03107f23580f6d5172e1bc1e5e1eae72b73db0597eb47cbe114bee39d575ae3493572e282c3cee1216fb78edced'
-            '7cbe02c4fdfce83e8becd5c167768d25eab621794e736e7741ca8d4d1384e7db550c59b2f45356aaabd49d9d236bae65bad7f60dc2392a0903ceec812fa5d1c2'
-            '7d56d78b4e0299c187eb2ea46a2d6ac41a4ad30848e9f5fe43285af74c5207f6fc4ee98c15bd5114de7a660e52846f75c26632ae1aa3ccf656b504798a6b1d56'
-            'f092df52d2b8512d453ca4964304363481ef6bda3d05998654a2e3269fc9494af3a9c7c98f2a6895f6595c43733a4e9ebd39e3b62e1575a036134a8547dc3081'
+sha512sums=('09601303ec2f15188366e4df2f294ec3d1951b59ea90262f655b2d2cf91a833f3ee78029ef47e53b8ac40ce6bedcee43bcbae304e62af2f7e27feba239b69a19'
+            '965d70e8d77f83267c0b6ecc12ccc5849939e802a35a26d99d8d6418e936ad2a505ebadc9d26be073e23c8c2d964f7902ce9bb496327aca40b72a9c9e52b4aa1'
+            '10b1559e9e34023f30af29903f0bed91b0727feeaffa5aa3dcd6446f41b1cf086e8a0659334d1a932d3bb6cd42f40de1ae899ce4c56d351be1b5f96de4f94bcb'
+            '2e7b50690db3806c853b376c2258afaae91a8411189a23795441d4782773bc2f7d525a1c1b8ea4d3db33c7607da3d5fbe06a429ec64b8a3613f038f3519a42b3'
             'edadadda8920ac4880f2c44f396e5d4c844bf15c964d7ef5d14c68637ac43e0df91f4efd2be747bca74bd0da959ea21cc3200ab14b2b57aba5975cff8f2fbefa'
-            '11fa515bbb0686d2b49c4fd2ab35348cb19f9c6780d6eb951a33b07ed7b7c72a676627f36e8c74e1a2d15e306d4537178f0e127fd3490f6131d078e56b46d5e1'
             '2b187c119db95cda439f36509545fd0f45530c69d9139823387f9aa68ea2e9c4b3dee8ee21a517daa73a88ac63cc694e0e170061bfc1503425c21868b2ccf7dd'
+            '852275de0f5852e5568b172148fd19b1caa0e20890b81d97830336f011bd9c84cd5827d501d099f20ac4a17906f7c8e08209dda936c30a11c0e02007a43715dd'
+            '575a4fa1f483390d1594d4378cc772441e553ac200855fe8387c121a97240a0c674cb9730d916c67729713351f3c39dff4aedfebd002a554b294ada684d60523'
+            'a5778dd2c04c7735336066777d0f8c46685db00de8825efa52bd818d5c33dfe1959d5531207b551f5e780d19f873ee8441a8c42e568e0d7ce3b8df6e3bc1bc2b'
+            'a12ef437c392503ed5a895a3cfbdd6882ea969d76cad163ab403c6534bad966bab3c4824e163e56117580d888ed88f6cc96ebed6ba80e91f1b63675f4bd81f95'
             '4a6526d01f192f0eb4dcbd28c019a2b0db6dc2128af644e8e89992e5dcfa45a02c739b06ee01e22606b5cb847213c002f8ab5f87a576846ac73f73eed9b2b469')
-b2sums=('9621b349f75341592a1b1fea6e35ce3816b5386c79519a6560ed0ceb7003a107fcfa0c151a0adfa77fe605740475609b5436c8e839d2432c4773f501c593f8ef'
-        'c6cdc3cd6d59e87e38737d753c98e06ea43073ca7f54b19c805d9257127b44d9c5ca37ddebfc7c117b3573d1198a28e22bcd3f97fd5517377985d7da75eebb29'
-        '33e2afa9a89a76333940d354af800d7f6b9959e6366d15bd573bccc724b02291d44cdee58d7359956955b014b892c034130e4df2df04fdca15d4f7144920f1cb'
-        'ebbd9c481fd9ae03ff853042276037a521a7911ded67006faa1b11d6a70affadce35bdcea67209250cde36196ae87f1206ba654f9a52c7ec833cb25fe6c0af1e'
-        '1d068aaeb984060d1934c55e71824520963f32fe00c19b978e317032408c555c7f0ac028c9900e840a4ba7d1369892669cca15acb4f2d4ce9bdae77e3c29c636'
+b2sums=('a2c5512ae0090da977efcb7537d0dde70b466671683beaeb31ad1bdfa8a09c62445a469ea3b3699961b681d2684a4e1e9c2a704ab5acbf19c41dd077a8012b3f'
+        '18a1b95093371f158543ebfc4a11968c6700b5d3940cc565bd14093d9d9237ebdadb04342b297710c453f5f6b17b8332dffabdef0e5342da40e8cd4d3df07acf'
+        '7a9771590b460667ccf3ed9a9faea1c151e264ecc5c9408f8a369b5053254dc0c445927d078088b91e476e61928dc5e40fe56f980d435559e37def9fd345f6e5'
+        'ae3636b64ed2482b4b4f3d8c0260b28c1a794244f269df617647ff20ef033c19351808b82378f544c7067faebb2a9b5639dcc9f63d4441ec4f39ad5b999de766'
         'a72160f65aa13316c33b984173e151f0519720ec9617395980f0d7c5f25dc14b400aafbcb2fa8769eace9c1e51d4f1ddbe783e68fc0e40280743f90fbce30aa9'
-        '2f4b0af3271103362a898e7fcc3ec05f06755902ad664ac3107bb8debb8b2ac0d50de311d5fc651279a817a56e3ff05864a7e77c0d8fc628ff7411bfb98c9b69'
         '1cd6884f06269c3e6cbdfa542bdf8e178574062ec11252defc48187b60a98d0193353cc8a12ba186d338ce7da6b879a1e9dc249d2f40c28fe997c433c91e8e0e'
+        '3270faf98171379655357462c7ee9e1233434866f72410a8101df12d0c3ffce3fbac0bdd6ee6e1fa4c216044a1bfb3bb683f85a1b40ce5530b8797d34a004d42'
+        'e9f87dbcc159ff09884f6a28b9464d3d50031f569114a800e05e62d8b54741545fe2eb9947ce892e7445ad4638e6f311ce642fadf81128e5bc0a4a0f587e0279'
+        '2d6b02d91102e7b409fd4a621814453aa42fa85740a640bdc442d3c34f7a5aeafaf445be87b796173a74e9c981290060ab3465ceac45707456627657d30abd9b'
+        '849f1b42216ec5e80c695b59a2ef90748b05212d22ef35ffbeb64ab89098cde0c7f40fcd666efc9f18c402c441ddaed5bc892d54db3f8a00cb9e99ba890cf073'
         '89e95f468785f6ca1309b0de37921702bd4eb6fb191afc0d93454bec7b7096a1b84e19408b5a0abcdfd89ce2ebd228879cbc42a0d409425fb41caab6a8f049f5')
 
 prepare() {
-  sed -r 's/(GOMD2MAN = ).*/\1 go-md2man/' -i storage-$_storage_pkgver/docs/Makefile
-  patch -Np1 -d common-$pkgver -i ../$pkgname-0.48.0-init_path.patch
+  patch -Np1 -d $_upstream/common -i ../../$pkgname-0.48.0-init_path.patch
   mkdir -vp build/{man1,man5}
 }
 
@@ -67,101 +62,110 @@ build() {
 
   (
     printf "Creating common man pages...\n"
-    cd common-$pkgver
+    cd $_upstream/common
     for _man_page in docs/*.md pkg/hooks/docs/*.md; do
-      go-md2man -in $_man_page -out ../build/man5/$(basename ${_man_page//.md})
+      go-md2man -in "$_man_page" -out ../../build/man5/"$(basename "${_man_page}" .md)"
     done
   )
-
+ 
   (
     printf "Creating image man pages...\n"
-    cd image-$_image_pkgver
+    cd $_upstream/image
     mkdir -vp man5
     mv -v docs/*.5.md man5/
     for _man_page in docs/*.md; do
-      go-md2man -in $_man_page -out ../build/man1/$(basename ${_man_page//.md}).1
+      go-md2man -in "$_man_page" -out ../../build/man1/"$(basename "${_man_page//.md}")".1
     done
     for _man_page in man5/*.md; do
-      go-md2man -in $_man_page -out ../build/man5/$(basename ${_man_page//.md})
+      go-md2man -in "$_man_page" -out ../../build/man5/"$(basename "${_man_page//.md}")"
     done
   )
-
+ 
   (
     printf "Creating storage documentation...\n"
-    cd storage-$_storage_pkgver
-    make -C docs
+    GOMD2MAN="go-md2man" make -C $_upstream/storage/docs
   )
+
 }
 
 check() {
-  local _podman_common_ver
-  _podman_common_ver="$(rg "github.com/containers/common" podman-$_podman_pkgver/go.mod | cut -d ' ' -f2 | sed 's/v//')"
-  _podman_image_ver="$(rg "github.com/containers/image" podman-$_podman_pkgver/go.mod | cut -d ' ' -f2 | sed 's/v//')"
-  _podman_storage_ver="$(rg "github.com/containers/storage" podman-$_podman_pkgver/go.mod | cut -d ' ' -f2 | sed 's/v//')"
+  local name project_common_version project_version
+  declare -A project_versions=(
+    ["buildah"]="$_buildah_pkgver"
+    ["podman"]="$_podman_pkgver"
+    ["skopeo"]="$_skopeo_pkgver"
+  )
 
-  printf "Common version in podman: %s\n" $_podman_common_ver
-  printf "Image version in podman: %s\n" $_podman_image_ver
-  printf "Storage version in podman: %s\n" $_podman_storage_ver
-
-  # NOTE: we are comparing the major.minor version of containers/common required by podman with the one of containers/common that we are trying to build
+  # NOTE: We check whether the major.minor version requirements of containers-common dependents match its current version.
   # https://github.com/containers/common/issues/923
-  if (( $(vercmp "${_podman_common_ver%.*}" "${pkgver%.*}") != 0 )); then
-    printf "The podman package in version %s requires containers/common in version %s but we are trying to build version %s\n" $_podman_pkgver ${_podman_common_ver%.*} ${pkgver%.*}
-    exit 1
-  fi
-  if (( $(vercmp "${_podman_image_ver%.*}" "${_image_pkgver%.*}") != 0 )); then
-    printf "The podman package in version %s requires containers/image in version %s but we are trying to use version %s\n" $_podman_pkgver ${_podman_image_ver%.*} ${_image_pkgver%.*}
-    exit 1
-  fi
-  if (( $(vercmp "${_podman_storage_ver%.*}" "${_storage_pkgver%.*}") != 0 )); then
-    printf "The podman package in version %s requires containers/storage in version %s but we are trying to use version %s\n" $_podman_pkgver ${_podman_storage_ver%.*} ${_storage_pkgver%.*}
-    exit 1
-  fi
+  for name in "${!project_versions[@]}"; do
+    project_version="${project_versions["$name"]}"
+    project_common_version="$(sed --regexp-extended --quiet 's|.*go.podman.io/common v(.*)|\1|p' "$name-$project_version/go.mod")"
+    printf '%s %s uses containers-common %s\n' "$name" "$project_version" "$project_common_version"
+
+    if (( $(vercmp "${project_common_version%.*}" "${pkgver%.*}") != 0 )); then
+      printf 'The %s package in version %s requires container-libs/common in version %s but we are trying to build version %s\n' "$name" "$project_version" "${project_common_version%.*}" "${pkgver%.*}"
+      exit 1
+    fi
+  done
 }
 
 package() {
-  # directories
+  # User configs files
   install -vdm 755 "$pkgdir/etc/containers/containers.conf.d/"
+  install -vdm 755 "$pkgdir/etc/containers/certs.d/"
   install -vdm 755 "$pkgdir/etc/containers/oci/hooks.d/"
+  install -vdm 755 "$pkgdir/etc/containers/networks/"
+  install -vdm 755 "$pkgdir/etc/containers/systemd/"
   install -vdm 755 "$pkgdir/etc/containers/registries.conf.d/"
-  install -vdm 755 "$pkgdir/usr/share/containers/oci/hooks.d/"
+  install -vdm 755 "$pkgdir/etc/containers/registries.d/"
+
+  # System directories
+  install -vdm 755 "$pkgdir/var/lib/containers/sigstore/"
+  install -vdm 755 "$pkgdir/usr/share/containers/systemd/"
+
+  # tmpfiles
   install -vDm 644 tmpfiles.conf "$pkgdir/usr/lib/tmpfiles.d/$pkgname.conf"
 
-  # configs
-  install -vDm 644 mounts.conf -t "$pkgdir/etc/containers/"
+  # Arch defaults
+  install -vDm 644 00-containers-arch.conf "$pkgdir/usr/share/containers/containers.conf.d/00-containers-arch.conf"
+  install -vDm 644 00-storage-arch.conf "$pkgdir/usr/share/containers/storage.conf.d/00-storage-arch.conf"
+  install -vDm 644 00-storage-arch-rootful.conf "$pkgdir/usr/share/containers/storage.rootful.conf.d/00-storage-arch-rootful.conf"
+  install -vDm 644 00-storage-arch-rootless.conf "$pkgdir/usr/share/containers/storage.rootless.conf.d/00-storage-arch-rootless.conf"
+
+  # Persist the version, so that consumers can rely on it.
+  printf '%s\n' "$pkgver" > "$pkgdir/usr/share/containers/container-libs.version"
 
   (
-    cd common-$pkgver
+    cd $_upstream/common
     # configs
-    install -vDm 644 pkg/config/containers.conf -t "$pkgdir/etc/containers/"
     install -vDm 644 pkg/config/containers.conf -t "$pkgdir/usr/share/containers/"
-    install -vDm 644 pkg/seccomp/seccomp.json -t "$pkgdir/etc/containers/"
     install -vDm 644 pkg/seccomp/seccomp.json -t "$pkgdir/usr/share/containers/"
   )
+
   (
-    cd image-$_image_pkgver
+    cd $_upstream/image
     # configs
-    install -vDm 644 registries.conf -t "$pkgdir/etc/containers/"
-  )
-  (
-    cd shortnames-$_shortnames_pkgver
-    install -vDm 644 shortnames.conf "$pkgdir/etc/containers/registries.conf.d/00-shortnames.conf"
-  )
-  (
-    cd skopeo-$_skopeo_pkgver
-    # configs
+    install -vDm 644 registries.conf -t "$pkgdir/usr/share/containers/"
+    install -vDm 644 default-policy.json "$pkgdir/usr/share/containers/policy.json"
+    install -vDm 644 default.yaml -t "$pkgdir/usr/share/containers/registries.d/"
+
+    # TODO: Remove when cri-o has been updated
     install -vDm 644 default-policy.json "$pkgdir/etc/containers/policy.json"
-    install -vDm 644 default.yaml -t "$pkgdir/etc/containers/registries.d/"
   )
+
   (
-    cd storage-$_storage_pkgver
-    # configs
-    install -vDm 644 storage.conf -t "$pkgdir/etc/containers/"
+    cd $_upstream/storage
     install -vDm 644 storage.conf -t "$pkgdir/usr/share/containers/"
-    # man pages
     install -vDm 644 docs/*.1 -t "$pkgdir/usr/share/man/man1/"
     install -vDm 644 docs/*.5 -t "$pkgdir/usr/share/man/man5/"
   )
+
+  (
+    cd shortnames-$_shortnames_pkgver
+    install -vDm 644 shortnames.conf "$pkgdir/usr/share/containers/registries.conf.d/00-shortnames.conf"
+  )
+
   # man pages
   install -vDm 644 build/man1/*.1 "$pkgdir/usr/share/man/man1/"
   install -vDm 644 build/man5/*.5 "$pkgdir/usr/share/man/man5/"
