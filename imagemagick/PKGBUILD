@@ -1,14 +1,13 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
 # Contributor: Eric Bélanger <eric@archlinux.org>
 
 pkgname=imagemagick
-pkgver=7.1.2.29
+pkgver=7.1.2.36
 _pkgver=${pkgver%.*}-${pkgver##*.}
 pkgrel=2
 pkgdesc='An image viewing/manipulation program'
 url='https://www.imagemagick.org/'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 license=(ImageMagick)
 depends=(bzip2
          cairo
@@ -37,6 +36,7 @@ optdepends=('ghostscript: PS/PDF support'
             'libraw: DNG support'
             'librsvg: SVG support'
             'libtiff: TIFF support'
+            'libultrahdr: UHDR support'
             'libwebp: WEBP support'
             'libwmf: WMF support'
             'libzip: OpenRaster support'
@@ -45,9 +45,6 @@ optdepends=('ghostscript: PS/PDF support'
             'openjpeg2: JPEG2000 support'
             'djvulibre: DJVU support'
             'pango: Text rendering')
-optdepends_x86_64=(
-            'libultrahdr: UHDR support'
-)
 options+=(!emptydirs libtool)
 backup=(etc/ImageMagick-7/{colors,delegates,log,mime,policy,quantization-table,thresholds,type,type-{dejavu,ghostscript}}.xml)
 provides=(libmagick)
@@ -62,6 +59,7 @@ makedepends=(chrpath
              libjxl
              libraw
              librsvg
+             libultrahdr
              libwebp
              libwmf
              libzip
@@ -69,14 +67,11 @@ makedepends=(chrpath
              opencl-headers
              openexr
              openjpeg2)
-makedepends_x86_64=(
-             libultrahdr
-)
 checkdepends=(gsfonts
               ttf-dejavu)
 replaces=(imagemagick-doc)
 source=(git+https://github.com/ImageMagick/ImageMagick#tag=$_pkgver)
-sha256sums=('5770e21317b3b61e631ee157bfa135f2e4b054f4f69fb8e1ecd90c2d08f4d71d')
+sha256sums=('7225b225c82a0b14be5c0eee42982510e05ecc7b88ab55efc3c8708d25f048db')
 validpgpkeys=(C305FEBD4C4081119CB3C12CE640E67B2C7F96AA)  # Dirk Lemstra <dirk@lemstra.org>
 
 build() {

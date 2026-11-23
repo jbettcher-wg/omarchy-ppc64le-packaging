@@ -1,12 +1,3 @@
-ffmpeg 9 compatibility for mplayer r38542: AVCodec.sample_fmts is gone.
-
-ffmpeg 9 removed the deprecated AVCodec.sample_fmts field; the encoder's
-supported sample formats now come from avcodec_get_supported_config()
-(available since ffmpeg 7.1). Taken unchanged from Arch Linux's mplayer
-packaging (ffmpeg-9.patch, carried by Arch POWER as of mplayer 38542-9),
-applied on top of the existing ffmpeg-7/ffmpeg-8 patches. Upstreamable: yes
-(requires ffmpeg >= 7.1); not yet in mplayer svn.
-
 diff -ru mplayer-38542.orig/libmpcodecs/ae_lavc.c mplayer-38542/libmpcodecs/ae_lavc.c
 --- mplayer-38542.orig/libmpcodecs/ae_lavc.c	2026-08-05 19:55:27.791172070 +0200
 +++ mplayer-38542/libmpcodecs/ae_lavc.c	2026-08-05 19:57:05.618558825 +0200
