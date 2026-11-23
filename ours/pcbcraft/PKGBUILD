@@ -1,0 +1,123 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+#
+# PCBCraft: electronics design in Rust from Tangency Labs, SolidCraft's makers.
+# Same stack as ours/solidcraft (egui/eframe 0.37, egui-wgpu, winit), so it
+# ports by recompiling.
+#
+# LOCAL ONLY -- NOT FOR THE POOLS. PCBCraft's own code is MIT OR Apache-2.0,
+# but it links solidcraft-ui-kit, solidcraft-look and solidcraft-theme (git,
+# solidcraft rev 73bdb6cd), which are SolidCraft "Brand Material": LICENSE-BRAND
+# 3a/3b need the maintainers' written permission to link them from other
+# software or to distribute them other than as part of SolidCraft. PCBCraft's
+# ATTRIBUTION.md records a maintainer's direction to include them; the written
+# record is still only requested (tangency-labs/solidcraft#14690, open on
+# 2026-11-23). Until a grant covers distributions, build() refuses to write
+# into either pool -- build with bq --pkgdest pointing elsewhere.
+#
+# No tags or releases yet: pinned to a commit, versioned from the workspace's
+# 0.1.0 plus the commit count and hash.
+#
+# NETWORK: no telemetry and no update check. ureq (rustls with ring) is used
+# only by the agent feature's model providers, which the user configures
+# (Ollama, LM Studio, Anthropic, OpenAI, OpenRouter, opencode).
+#
+# Two binaries, as upstream's packaging/macos/package.sh builds them:
+#   pcbcraft       the GUI
+#   pcbcraft-cli   PCBCraft without a window: runs the MCP server
+# apps/pcbcraft-web is a wasm32 target and is not built.
+#
+# Upstream has no Linux desktop entry or icon yet (packaging/ is macOS only), so
+# a minimal desktop entry under its app id, io.tangencylabs.pcbcraft, is ours.
+#
+# The release profile is upstream's: opt-level "s", sized for the browser build.
+#
+# ISA: as ours/solidcraft -- RUSTFLAGS' target-cpu (pwr8/pwr9) governs codegen,
+# and build() checks it names one.
+
+pkgname=pcbcraft
+_commit=09031e47af9cab28df3dc204afc8d42ac4311f9a   # main, 2026-11-22
+pkgver=0.1.0.r1739.g09031e4
+pkgrel=1
+_appid=io.tangencylabs.pcbcraft
+pkgdesc='Electronics design that feels like KiCad, built for people and agents to work on the same board'
+arch=('powerpc64le')
+url='https://github.com/tangency-labs/pcbcraft'
+license=('MIT OR Apache-2.0' 'LicenseRef-SolidCraft-Brand-and-Interface' 'OFL-1.1')
+# Same windowing/GPU stack as solidcraft, whose binaries dlopen all of these;
+# re-measure from usr/bin/pcbcraft's SONAME strings after the first build.
+depends=(
+  glibc
+  gcc-libs
+  dbus
+  libglvnd
+  libx11
+  libxcb
+  libxcursor
+  libxi
+  libxkbcommon
+  libxkbcommon-x11
+  wayland
+  vulkan-icd-loader
+)
+makedepends=(
+  cargo
+  git
+  pkgconf
+  rust
+)
+optdepends=(
+  'xdg-desktop-portal: file open/save dialogs'
+)
+source=("$pkgname::git+$url.git#commit=$_commit"
+        "$_appid.desktop")
+sha256sums=('SKIP'
+            'ffcd17b6f04f5ea16a26e87d81de752818c9d79105f41e758406fdb97b12cdfe')
+options=('!lto')   # the workspace sets its own release profile (lto = "thin")
+
+prepare() {
+  cd "$pkgname"
+  export CARGO_HOME="$srcdir/cargo-home"
+  cargo fetch --locked
+}
+
+build() {
+  # See LOCAL ONLY above. Remove once a written grant covers distributions.
+  case "${PKGDEST:-}" in
+    */omarchy-ppc64le/repo|*/omarchy-ppc64le/repo/|*/omarchy-ppc64le/repo-ppc64le|*/omarchy-ppc64le/repo-ppc64le/)
+      echo "ERROR: pcbcraft is local-only (SolidCraft brand licence, solidcraft#14690); PKGDEST is a pool: $PKGDEST" >&2
+      return 1 ;;
+  esac
+
+  cd "$pkgname"
+  export CARGO_HOME="$srcdir/cargo-home"
+  case " ${RUSTFLAGS:-} " in
+    *target-cpu=power*)
+      echo "ERROR: RUSTFLAGS names power8/power9; rustc wants pwr8/pwr9: $RUSTFLAGS" >&2
+      return 1 ;;
+  esac
+  case " ${RUSTFLAGS:-} " in
+    *target-cpu=pwr*) ;;
+    *) echo "ERROR: RUSTFLAGS sets no pwr8/pwr9 target-cpu: ${RUSTFLAGS:-<unset>}" >&2
+       return 1 ;;
+  esac
+
+  cargo build --release --frozen -p pcbcraft -p pcbcraft-cli
+}
+
+package() {
+  cd "$pkgname"
+
+  install -Dm755 target/release/pcbcraft     "$pkgdir/usr/bin/pcbcraft"
+  install -Dm755 target/release/pcbcraft-cli "$pkgdir/usr/bin/pcbcraft-cli"
+  install -Dm644 "$srcdir/$_appid.desktop" "$pkgdir/usr/share/applications/$_appid.desktop"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  local _l=$pkgdir/usr/share/licenses/$pkgname
+  install -Dm644 -t "$_l" LICENSE-APACHE LICENSE-MIT ATTRIBUTION.md \
+    crates/chrome/assets/shared-ui/SOLIDCRAFT-UI-LICENSE
+  # The fonts compiled into the binary keep their OFL notices.
+  install -Dm644 crates/chrome/assets/fonts/ibm-plex-sans/OFL.txt "$_l/OFL-ibm-plex-sans.txt"
+  install -Dm644 crates/chrome/assets/fonts/ibm-plex-mono/OFL.txt "$_l/OFL-ibm-plex-mono.txt"
+  install -Dm644 crates/chrome/assets/fonts/noto-emoji/OFL.txt    "$_l/OFL-noto-emoji.txt"
+  install -Dm644 crates/engine/assets/fonts/pcbcraft-technical/OFL.txt "$_l/OFL-pcbcraft-technical.txt"
+}
