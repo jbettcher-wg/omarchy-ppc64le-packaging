@@ -1,10 +1,9 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: David Runge <dvzrv@archlinux.org>
 
 _name=sphinxygen
 pkgname=python-sphinxygen
 pkgver=1.0.12
-pkgrel=2
+pkgrel=2.1
 pkgdesc="A script to read Doxygen XML output and emit ReST for Sphinx"
 arch=(any)
 url="https://gitlab.com/drobilla/sphinxygen"
@@ -24,10 +23,19 @@ checkdepends=(
 optdepends=(
   'python-html5lib: for HTML5 support'
 )
-source=($url/-/archive/v$pkgver/$_name-v$pkgver.tar.gz)
-sha512sums=('c953b04a03982bfb08fdbc77b323ea5a43dbb5ad7a7f6802f47711c669bbfd3d8d157f52a242bde2782012f8cce114bc2fe6be5e5394e51cfb2916ac57d9f3e1')
-b2sums=('f524be8f5d5878e540c6d46b73fb2f33ed1474ad608e3003df53767e01435f04c42ecc8387a84fe07908208d193cd47d22e8881c4c500f6e6a5cdbb696076308')
+source=($url/-/archive/v$pkgver/$_name-v$pkgver.tar.gz
+        doxygen-1.18-typedef.patch)
+sha512sums=('c953b04a03982bfb08fdbc77b323ea5a43dbb5ad7a7f6802f47711c669bbfd3d8d157f52a242bde2782012f8cce114bc2fe6be5e5394e51cfb2916ac57d9f3e1'
+            'adac026526dd656a1602f92d178eed4ebabe5f05524cb2756c413841fa5dbaacac0bdd400dbe8d3b0f13e023270bdf54e8e78bfc397db81969fa33763e2d694d')
+b2sums=('f524be8f5d5878e540c6d46b73fb2f33ed1474ad608e3003df53767e01435f04c42ecc8387a84fe07908208d193cd47d22e8881c4c500f6e6a5cdbb696076308'
+        '62e315a7bc6da74399d8b3dc4a02a44663c5dbdb8b535061a19fe1cc159ad9ee60833de7ed326c7a5b8fc429c1df9ce8e00d3c3a200ca8118f9a64d022ddc702')
 validpgpkeys=()
+
+prepare() {
+  cd $_name-v$pkgver
+  # doxygen 1.18 splits function pointer typedefs differently; see the patch.
+  patch -Np1 -i ../doxygen-1.18-typedef.patch
+}
 
 build() {
   cd $_name-v$pkgver

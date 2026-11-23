@@ -1,12 +1,11 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Tobias Powalowski <tpowa@archlinux.org>
 # Contributor: Surain Mallawa Arachchi <mas@crc32.net>
 
 pkgname=linux-atm
 pkgver=2.5.2
-pkgrel=9.1
+pkgrel=9
 pkgdesc="Drivers and tools to support ATM networking under Linux."
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64)
+arch=('x86_64' powerpc64le)
 depends=('glibc')
 optdepends=('flex: for atmsigd')
 url="http://linux-atm.sourceforge.net/"
@@ -15,10 +14,10 @@ source=(https://downloads.sourceforge.net/sourceforge/${pkgname}/${pkgname}-${pk
         linux-atm-man-pages.patch
         linux-atm-remove-define-hacks.patch
         linux-atm-linux-5.2-SIOCGSTAMP.patch
-        linux-atm-2.5.2-linux-headers-5.19.patch
-        linux-atm-2.5.2-headers.patch
+	linux-atm-2.5.2-linux-headers-5.19.patch
+	linux-atm-2.5.2-headers.patch
         linux-atm-string-formatting.patch
-        linux-atm-use_socklen_t.patch)
+	linux-atm-use_socklen_t.patch)
 options=(!makeflags)
 b2sums=('329aad437a1e6a17fd7d7d2b81c976a76c684aaf127006ed3af1e998a0f52df056747cc84fc13c933dc15c07246f1f00e4ff101ac98ef1dd1bea102830a83625'
         'eb7dca42e6729a3f6ba15ee353d6054e9487ff04791fe03dbd5c29c8e3edf7d4909d450ee7ac99e20c78568977bc6e2300078c1e353dfe14fe9eabc58a54775b'
@@ -47,6 +46,10 @@ prepare() {
 
 build() {
   cd "${srcdir}/${pkgname}-${pkgver}"
+  # gcc 16 defaults to C23, where bool is a keyword; load_lex.h and load.c
+  # still define their own.
+  CFLAGS+=' -std=gnu17'
+  # The bundled config.guess (2009-11-20) predates ppc64le.
   ./configure --prefix=/usr --sbindir=/usr/bin --sysconfdir=/etc --build=${CHOST}
   make
 }

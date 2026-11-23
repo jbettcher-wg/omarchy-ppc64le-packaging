@@ -1,0 +1,22 @@
+Doxygen 1.18 changed how it splits a function pointer typedef between
+<type> and <argsstring>: "uint32_t(*)" and "(void *controller, ...)",
+where earlier versions gave "uint32_t(*" and ")(void *controller, ...)".
+read_typedef() asserted the old split, and suil 0.10.26's docs build
+failed on it.
+Accept both, and keep building the same type and definition strings.
+
+diff -ruN a/src/sphinxygen/sphinxygen.py b/src/sphinxygen/sphinxygen.py
+--- a/src/sphinxygen/sphinxygen.py
++++ b/src/sphinxygen/sphinxygen.py
+@@ -709,6 +709,11 @@
+         args_text = member.find("argsstring").text
+         target_text = plain_text(member.find("type"))
+         if args_text is not None:  # Function pointer
++            if target_text.endswith("(*)") and args_text.startswith("("):
++                # Doxygen 1.18 closes the declarator in the type, giving
++                # "T(*)" and "(args)" where earlier versions gave "T(*" and
++                # ")(args)". Split it the old way.
++                target_text, args_text = target_text[:-1], ")" + args_text
+             assert target_text[-2:] == "(*" and args_text[0] == ")"
+             record["type"] = target_text + args_text
+             record["definition"] = target_text + name + args_text
