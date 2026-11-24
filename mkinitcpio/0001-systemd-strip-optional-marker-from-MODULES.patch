@@ -1,0 +1,26 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: install/systemd: strip the optional marker from MODULES
+
+A trailing '?' marks a MODULES entry optional: add_module() tolerates its
+absence, and parse_config() strips it ("${MODULES[@]%\?}") before writing
+the busybox image's MODULES. The systemd hook writes the array raw into
+/etc/modules-load.d/MODULES.conf, so systemd-modules-load in the initrd
+looks for the module named 'nvme?' and logs, for every optional entry,
+
+  systemd-modules-load[1321]: Failed to find module 'nvme?'
+
+Strip the marker here too.
+
+--- a/install/systemd
++++ b/install/systemd
+@@ -198,7 +198,9 @@
+       # shellcheck disable=SC1091,SC2154 source=mkinitcpio.conf
+       . "$_f_config"
+       set -f
+-      printf '%s\n' "${MODULES[@]}" | add_file - '/etc/modules-load.d/MODULES.conf' 644
++      # A trailing '?' marks a module optional for add_module(); it is not part
++      # of the name, and systemd-modules-load would look for 'nvme?' literally.
++      printf '%s\n' "${MODULES[@]%\?}" | add_file - '/etc/modules-load.d/MODULES.conf' 644
+     )
+
+     [[ -f /etc/fstab.initramfs ]] && add_file "/etc/fstab.initramfs" "/etc/fstab"

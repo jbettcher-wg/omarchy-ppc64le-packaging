@@ -24,11 +24,14 @@ optdepends=('xz: Use lzma or xz compression for the initramfs image'
 provides=('initramfs')
 backup=('etc/mkinitcpio.conf')
 source=("git+$url.git#tag=v${pkgver}?signed"
-        mkinitcpio-archpower-support.patch)
+        mkinitcpio-archpower-support.patch
+        0001-systemd-strip-optional-marker-from-MODULES.patch)
 sha512sums=('ddc6cb65586ea690ebdcf04f12eb0b441306efc900fb3045816512ec43b25cdec484d72cb1cbb928911a14ffd8637b14a2b7d0706232dd58797a3a07b0d40fc2'
-            '3b497c097e4be77ab65bd1a66c2d8a4afbd20f54afef428cdd0a8b09266ce8141a46a0480f00b092cf5c3ff8e04cd1f521d4fc71e02f3049bfec9d752f43785e')
+            '3b497c097e4be77ab65bd1a66c2d8a4afbd20f54afef428cdd0a8b09266ce8141a46a0480f00b092cf5c3ff8e04cd1f521d4fc71e02f3049bfec9d752f43785e'
+            'f404f41e9c59c69c295c89e50905555111576b24ae938dc424cd908ae84883fca2592298bca4f182fd6b9a9000600b59e47d50fcc7e4fabc9727c0b97ddef4c4')
 b2sums=('b2fb0987878f13a26ebae0c2b4a75b15f52d3f1f8d5eb46ba7e8114629889070472232a4cb5cb259a3fae0c1658ac2d049f17933bbaa6bab9fdd31cd8af18640'
-        'cbdd629e6a982d5bb014f120917082d0bca84532c3eb5559281b00eef425d07a56aeb4c281e733ca2e4603a98272985feff50550097434468112e09febfa79ba')
+        'cbdd629e6a982d5bb014f120917082d0bca84532c3eb5559281b00eef425d07a56aeb4c281e733ca2e4603a98272985feff50550097434468112e09febfa79ba'
+        'aabf554c086562eb2797597b0395bf9c12fb16c903999f39fe5c6616a1a3e4cf59607331c9e6ac3fbe96a250b64150bc1428267fb21b6019031ce77f9f880544')
 validpgpkeys=('ECCAC84C1BA08A6CC8E63FBBF22FB1D78A77AEAB'    # Giancarlo Razzolini
               'BB8E6F1B81CF0BB301D74D1CBF425A01E68B38EF')   # nl6720
 
@@ -42,6 +45,9 @@ prepare() {
   # and the systemd hook adds systemd-tpm2-setup and nvpcr files only when
   # systemd has them (a non-EFI build has neither).
   patch -Np1 -i ../mkinitcpio-archpower-support.patch
+  # Not POWER-specific: the systemd hook wrote MODULES' optional marker into
+  # modules-load.d ("Failed to find module 'nvme?'"). Still in upstream master.
+  patch -Np1 -i ../0001-systemd-strip-optional-marker-from-MODULES.patch
 }
 
 build(){
