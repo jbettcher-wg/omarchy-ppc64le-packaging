@@ -67,14 +67,19 @@ build() {
   # without libb2 (a fresh pacstrap of base, the ISO builder). First fixed in
   # 3.8.8-2.1 (14346cac); the 3.8.11 port dropped it, hence the check below,
   # which bq's --nocheck cannot skip.
+  # ac_cv_*: likewise GNU libiconv (in the baseline pool as enca's build
+  # dependency): configure took its libcharset, and the build then fails on
+  # _libiconv_version. Arch's chroot has no libiconv; glibc's iconv serves.
   ./configure \
+      ac_cv_header_localcharset_h=no \
+      ac_cv_lib_charset_locale_charset=no \
       --prefix=/usr \
       --without-nettle \
       --without-libb2 \
       --disable-static
   make
-  if readelf -d .libs/libarchive.so | grep -q 'libb2\.so'; then
-    echo 'libarchive links libb2, which depends= does not bring' >&2
+  if readelf -d .libs/libarchive.so | grep -qE 'lib(b2|charset|iconv)\.so'; then
+    echo 'libarchive links libb2 or GNU libiconv, which depends= does not bring' >&2
     return 1
   fi
 }
