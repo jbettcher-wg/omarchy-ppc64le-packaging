@@ -13,6 +13,17 @@ options=('!emptydirs')
 source=("https://downloads.sourceforge.net/project/goom/goom2k4/0/goom-2k4-0-src.tar.gz")
 sha512sums=('790e3ab8dee122320ad8b3ae15f6a1cd2780222d5ae97979f614f16ba73b4b853960e7945ef9053ad9eddf9e29e69d0c52f0875d07c5c6c7cee41d764bf4ea5f')
 
+prepare() {
+  cd "${srcdir}/goom2k4-0"
+  # Two sprintf calls pass the message text as the format string: a format
+  # string bug, and an error under makepkg's -Werror=format-security. Give
+  # them "%s"; fail unless both changed.
+  sed -i -e 's/sprintf (goomInfo->update_message.message, message);/sprintf (goomInfo->update_message.message, "%s", message);/' \
+         -e 's/sprintf (msg, goomInfo->update_message.message);/sprintf (msg, "%s", goomInfo->update_message.message);/' \
+      src/goom_core.c
+  [ "$(grep -c '"%s", ' src/goom_core.c)" -ge 2 ]
+}
+
 build() {
   cd "${srcdir}/goom2k4-0"
 
