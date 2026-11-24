@@ -16,7 +16,8 @@ sha512sums=('790e3ab8dee122320ad8b3ae15f6a1cd2780222d5ae97979f614f16ba73b4b85396
 build() {
   cd "${srcdir}/goom2k4-0"
 
-  ./configure --prefix=/usr \
+  # The bundled config.guess predates ppc64le ("cannot guess build type").
+  ./configure --prefix=/usr --build=${CHOST} \
               --without-xmms \
               --without-sdl
   make
