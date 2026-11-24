@@ -1,10 +1,17 @@
-diff -ruN mkinitcpio-40.orig/functions mkinitcpio-40/functions
---- mkinitcpio-40.orig/functions	2026-01-15 12:52:02.597263028 +0100
-+++ mkinitcpio-40/functions	2026-01-15 12:52:16.749954348 +0100
-@@ -156 +156 @@ kver_x86() {
+diff --git i/functions w/functions
+index 37633f3..73f00b1 100755
+--- i/functions
++++ w/functions
+@@ -153,7 +153,7 @@ kver_x86() {
+     #
+     # https://www.kernel.org/doc/html/v6.7/arch/x86/boot.html
+     # https://git.kernel.org/pub/scm/linux/kernel/git/torvalds/linux.git/tree/arch/x86/boot/header.S?h=v6.7
 -    offset="$(od -An -j0x20E -dN2 "$1")" || return
 +    offset="$(od --endian=little -An -j0x20E -dN2 "$1")" || return
-@@ -161,6 +161,24 @@
+ 
+     read -r kver _ < \
+         <(dd if="$1" bs=1 count=127 skip=$((offset + 0x200)) 2>/dev/null)
+@@ -161,6 +161,24 @@ kver_x86() {
      printf '%s' "$kver"
  }
  
@@ -29,20 +36,21 @@ diff -ruN mkinitcpio-40.orig/functions mkinitcpio-40/functions
  detect_compression() {
      # Detect standard compressed files. Not Linux-kernel specific.
  
-@@ -290,8 +308,9 @@ _zboot_cat() {
+@@ -290,9 +308,10 @@ _zboot_cat() {
      # Read a pair of u32s from 0x08 (right after the "zimg" magic
      # identifier) for the starting-offset and size of the compressed
      # data.
-+    # EFI zboot header fields are always little-endian.
 -    start="$(od -An -j "$((offset+0x08))" -t u4 -N4 "$file" | tr -dc '[:alnum:]')"
 -    size="$(od -An -j "$((offset+0x0c))" -t u4 -N4 "$file" | tr -dc '[:alnum:]')"
+-
++    # EFI zboot header fields are always little-endian.
 +    start="$(od --endian=little -An -j "$((offset+0x08))" -t u4 -N4 "$file" | tr -dc '[:alnum:]')"
 +    size="$(od --endian=little -An -j "$((offset+0x0c))" -t u4 -N4 "$file" | tr -dc '[:alnum:]')"
--
 +    # Reject malformed offsets before using them below.
      [[ "$start" =~ ^[0-9]+$ ]] || return 1
      [[ "$size" =~ ^[0-9]+$ ]] || return 1
-@@ -456,11 +474,17 @@
+ 
+@@ -456,11 +475,17 @@ kver() {
  
      local arch
      arch="$(uname -m)"
@@ -64,7 +72,7 @@ diff -ruN mkinitcpio-40.orig/functions mkinitcpio-40/functions
  
      [[ "$kver" =~ $re ]] || return 1
  
-@@ -1177,7 +1201,7 @@
+@@ -1203,7 +1228,7 @@ initialize_buildroot() {
          ln -s "../run"  "$root/var/run"
  
          case "$arch" in
@@ -73,10 +81,11 @@ diff -ruN mkinitcpio-40.orig/functions mkinitcpio-40/functions
                  ln -s "lib"     "$root/usr/lib64"
                  ln -s "usr/lib" "$root/lib64"
                  ;;
-diff -ruN mkinitcpio-40.orig/init_functions mkinitcpio-40/init_functions
---- mkinitcpio-40.orig/init_functions	2026-01-15 12:52:02.598059412 +0100
-+++ mkinitcpio-40/init_functions	2026-01-15 12:52:16.752942483 +0100
-@@ -35,6 +35,10 @@
+diff --git i/init_functions w/init_functions
+index 1260f84..defe5eb 100644
+--- i/init_functions
++++ w/init_functions
+@@ -35,6 +35,10 @@ poll_device() {
      # tenths of a second
      sleepinterval=1
  
@@ -87,10 +96,11 @@ diff -ruN mkinitcpio-40.orig/init_functions mkinitcpio-40/init_functions
      [ -b "$device" ] && return 0
  
      # assigned in /init
-diff -ruN mkinitcpio-40.orig/install/fsck mkinitcpio-40/install/fsck
---- mkinitcpio-40.orig/install/fsck	2026-01-15 12:52:02.598561383 +0100
-+++ mkinitcpio-40/install/fsck	2026-01-15 12:52:16.753454408 +0100
-@@ -15,6 +15,10 @@
+diff --git i/install/fsck w/install/fsck
+index 3fcf89b..c227eb9 100644
+--- i/install/fsck
++++ w/install/fsck
+@@ -15,6 +15,10 @@ build() {
                      add_file /etc/e2fsck.conf
                  fi
                  ;;
@@ -101,10 +111,11 @@ diff -ruN mkinitcpio-40.orig/install/fsck mkinitcpio-40/install/fsck
              xfs)
                  add_binary fsck.xfs
                  add_binary xfs_repair
-diff -ruN mkinitcpio-40.orig/install/kms mkinitcpio-40/install/kms
---- mkinitcpio-40.orig/install/kms	2026-01-15 12:52:02.598983666 +0100
-+++ mkinitcpio-40/install/kms	2026-01-15 12:52:16.753892177 +0100
-@@ -7,10 +7,12 @@
+diff --git i/install/kms w/install/kms
+index f7ed46e..fa3be05 100644
+--- i/install/kms
++++ w/install/kms
+@@ -7,10 +7,12 @@ build() {
      # AGP and DRM modules for GPUs
      map add_checked_modules '/drivers/char/agp/' '/drivers/gpu/drm/'
  
@@ -121,17 +132,66 @@ diff -ruN mkinitcpio-40.orig/install/kms mkinitcpio-40/install/kms
      fi
  }
  
-diff -ruN mkinitcpio-40.orig/libalpm/scripts/mkinitcpio mkinitcpio-40/libalpm/scripts/mkinitcpio
---- mkinitcpio-40.orig/libalpm/scripts/mkinitcpio	2025-11-04 15:21:40.000000000 -0600
-+++ mkinitcpio-40/libalpm/scripts/mkinitcpio	2026-07-17 13:01:32.394117633 -0500
-@@ -112,0 +113,3 @@
+diff --git i/install/systemd w/install/systemd
+index 1e33b00..a490454 100644
+--- i/install/systemd
++++ w/install/systemd
+@@ -85,13 +85,18 @@ build() {
+         /usr/lib/systemd/systemd-hibernate-resume \
+         /usr/lib/systemd/systemd-shutdown \
+         /usr/lib/systemd/systemd-sulogin-shell \
+-        /usr/lib/systemd/systemd-tpm2-setup \
+         /usr/lib/systemd/systemd-validatefs \
+         /usr/lib/systemd/system-generators/systemd-fstab-generator \
+         /usr/lib/systemd/system-generators/systemd-gpt-auto-generator \
+         /usr/lib/systemd/system-generators/systemd-hibernate-resume-generator \
+         /usr/lib/systemd/system-generators/systemd-debug-generator
+ 
++    # systemd builds systemd-tpm2-setup and the nvpcr definitions only with its
++    # bootloader/EFI parts, which a non-EFI build (POWER) does not have.
++    if [[ -x /usr/lib/systemd/systemd-tpm2-setup ]]; then
++        add_binary /usr/lib/systemd/systemd-tpm2-setup
++    fi
++
+     add_symlink /usr/bin/halt systemctl
+     add_symlink /usr/bin/reboot systemctl
+     add_symlink /usr/bin/poweroff systemctl
+@@ -216,7 +221,7 @@ build() {
+ 
+     # Include nvpcr files
+     for nvpcr in /usr/lib/nvpcr/*.nvpcr; do
+-        add_file "$nvpcr"
++        [[ -f "$nvpcr" ]] && add_file "$nvpcr"
+     done
+ }
+ 
+diff --git i/libalpm/scripts/mkinitcpio w/libalpm/scripts/mkinitcpio
+index d2178c9..c9de74f 100644
+--- i/libalpm/scripts/mkinitcpio
++++ w/libalpm/scripts/mkinitcpio
+@@ -110,6 +110,9 @@ read_preset() {
+             elif [[ -v ALL_kver ]]; then
+                 if is_kernelcopy "${ALL_kver}"; then
+                     unsorted_filelist+=("${ALL_kver}")
 +    # Device trees are installed alongside the kernel and initramfs images.
 +    unsorted_filelist+=("/boot/dtbs-${pkgbase}")
 +
-@@ -126 +129 @@ install_kernel() {
+                 fi
+                 unsorted_kernellist+=("${ALL_kver}")
+             fi
+@@ -136,7 +139,7 @@ read_preset() {
+ 
+ install_kernel() {
+     local pkgbase="$1"
 -    local kernel preset="/etc/mkinitcpio.d/${pkgbase}.preset"
 +    local dtbs kernel kver preset="/etc/mkinitcpio.d/${pkgbase}.preset"
-@@ -140,0 +144,8 @@ install_kernel() {
+ 
+     install_preset "$pkgbase" "$preset"
+     (
+@@ -151,6 +154,14 @@ install_kernel() {
+                 install -Dm644 -- "${line}" "${kernel}"
+             fi
+         done
 +
 +        kver="${line#usr/lib/modules/}"
 +        kver="${kver%/vmlinuz}"
@@ -140,25 +200,30 @@ diff -ruN mkinitcpio-40.orig/libalpm/scripts/mkinitcpio mkinitcpio-40/libalpm/sc
 +            install -d -- "/boot/dtbs-${pkgbase}"
 +            cp -a -- "${dtbs}/." "/boot/dtbs-${pkgbase}/"
 +        fi
-diff -ruN mkinitcpio-40.orig/meson.build mkinitcpio-40/meson.build
---- mkinitcpio-40.orig/meson.build	2025-11-04 22:34:36.424376700 +0100
-+++ mkinitcpio-40/meson.build	2026-01-15 12:54:13.101482771 +0100
-@@ -33,9 +33,9 @@
+     )
+ 
+     add_pkgbase_to_args "$pkgbase"
+diff --git i/meson.build w/meson.build
+index 46ae333..f39d61f 100644
+--- i/meson.build
++++ w/meson.build
+@@ -36,9 +36,9 @@ want_docs = get_option('docs')
  vconsole_conf = get_option('vconsole_conf')
  want_systemd_hooks = get_option('systemd_hooks')
  
 -hooks = 'base udev autodetect microcode modconf kms keyboard keymap consolefont block filesystems fsck'
 +hooks = 'base udev autodetect modconf kms keyboard keymap consolefont block filesystems fsck'
  if want_systemd_hooks
--    hooks = 'base systemd autodetect microcode modconf kms keyboard keymap sd-vconsole block filesystems fsck'
-+    hooks = 'base systemd autodetect modconf kms keyboard keymap sd-vconsole block filesystems fsck'
+-    hooks = 'base systemd autodetect microcode modconf kms keyboard sd-vconsole block filesystems fsck'
++    hooks = 'base systemd autodetect modconf kms keyboard sd-vconsole block filesystems fsck'
  endif
  
  conf_data = configuration_data({
-diff -ruN mkinitcpio-40.orig/mkinitcpio mkinitcpio-40/mkinitcpio
---- mkinitcpio-40.orig/mkinitcpio	2026-01-15 12:52:02.599520893 +0100
-+++ mkinitcpio-40/mkinitcpio	2026-01-15 12:52:16.754507789 +0100
-@@ -146,7 +146,7 @@
+diff --git i/mkinitcpio w/mkinitcpio
+index 3266aca..1e816b3 100755
+--- i/mkinitcpio
++++ w/mkinitcpio
+@@ -139,7 +139,7 @@ resolve_kernver() {
      error "invalid kernel specified: '%s'" "$1"
  
      arch="$(uname -m)"
@@ -167,10 +232,11 @@ diff -ruN mkinitcpio-40.orig/mkinitcpio mkinitcpio-40/mkinitcpio
          error "kernel version extraction from image not supported for '%s' architecture" "$arch"
          error "there's a chance the generic version extractor may work with a valid uncompressed kernel image"
      fi
-diff -ruN mkinitcpio-40.orig/test/cases/zsh-completion.bats mkinitcpio-40/test/cases/zsh-completion.bats
---- mkinitcpio-40.orig/test/cases/zsh-completion.bats	2026-01-15 12:52:02.600155103 +0100
-+++ mkinitcpio-40/test/cases/zsh-completion.bats	2026-01-15 12:52:16.755155492 +0100
-@@ -13,6 +13,9 @@
+diff --git i/test/cases/zsh-completion.bats w/test/cases/zsh-completion.bats
+index 5217ccc..107757d 100644
+--- i/test/cases/zsh-completion.bats
++++ w/test/cases/zsh-completion.bats
+@@ -13,6 +13,9 @@ setup() {
  }
  
  @test "_detect_kver" {
