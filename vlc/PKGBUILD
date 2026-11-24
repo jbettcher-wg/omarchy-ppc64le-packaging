@@ -9,9 +9,11 @@ pkgname=(
   libvlc
   vlc-cli
   vlc-gui-{ncurses,qt,skins2}
-  vlc-plugin-{a52dec,aalib,alsa,aom,archive,aribb24,aribb25,ass,avahi,bluray,caca,cddb,chromecast,dav1d,dbus,dbus-screensaver,dca,dvb,dvd,faad2,ffmpeg,firewire,flac,fluidsynth,freetype,gme,gnutls,gstreamer,inflate,jack,journal,jpeg,kate,libsecret,lirc,live555,lua,mad,matroska,mdns,modplug,mpeg2,mpg123,mtp,musepack,nfs,notify,ogg,opus,png,pulse,qsv,samplerate,sdl,sftp,shout,smb,soxr,speex,srt,svg,tag,theora,twolame,udev,upnp,vorbis,vpx,x264,x265,xml,zvbi}
+  vlc-plugin-{a52dec,aalib,alsa,aom,archive,aribb24,aribb25,ass,avahi,bluray,caca,cddb,chromecast,dav1d,dbus,dbus-screensaver,dca,dvb,dvd,faad2,ffmpeg,firewire,flac,fluidsynth,freetype,gme,gnutls,gstreamer,inflate,jack,journal,jpeg,kate,libsecret,lirc,live555,lua,mad,matroska,mdns,modplug,mpeg2,mpg123,mtp,musepack,nfs,notify,ogg,opus,png,pulse,samplerate,sdl,sftp,shout,smb,soxr,speex,srt,svg,tag,theora,twolame,udev,upnp,vorbis,vpx,x264,x265,xml,zvbi}
   vlc-plugins-{all,base,extra,video-output,visualization}
 )
+# Intel QuickSync (libvpl) exists on x86_64 only.
+[[ $CARCH == x86_64 ]] && pkgname+=(vlc-plugin-qsv)
 pkgver=3.0.24
 pkgrel=4
 pkgdesc='Free and open source cross-platform multimedia player and framework'
@@ -21,6 +23,7 @@ license=(
   GPL-2.0-or-later
   LGPL-2.1-or-later
 )
+makedepends_x86_64=(libvpl)
 makedepends=(
   a52dec
   aalib
@@ -95,7 +98,6 @@ makedepends=(
   libupnp
   libva
   libvorbis
-  libvpl
   libvpx
   libx11
   libxcb
@@ -213,7 +215,7 @@ build() {
     --enable-libmpeg2
     --enable-librist
     --enable-libva
-    --enable-libvpl
+    $([[ $CARCH == x86_64 ]] && echo --enable-libvpl || echo --disable-libvpl)
     --enable-libxml2
     --enable-lirc
     --enable-live555
@@ -533,7 +535,9 @@ package_vlc() {
     _pick $pkgname-plugin-vorbis usr/lib/vlc/plugins/codec/libvorbis_plugin.so
 
     _pick $pkgname-plugin-vpx usr/lib/vlc/plugins/codec/libvpx_plugin.so
-    _pick $pkgname-plugin-qsv usr/lib/vlc/plugins/codec/libqsv_plugin.so
+    if [[ $CARCH == x86_64 ]]; then
+      _pick $pkgname-plugin-qsv usr/lib/vlc/plugins/codec/libqsv_plugin.so
+    fi
 
     _pick $pkgname-plugin-x264 usr/lib/vlc/plugins/codec/libx26410b_plugin.so
     _pick $pkgname-plugin-x264 usr/lib/vlc/plugins/codec/libx264_plugin.so
