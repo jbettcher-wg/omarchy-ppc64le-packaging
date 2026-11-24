@@ -20,9 +20,18 @@ makedepends=(
   asciidoc
   diffutils
 )
-source=(https://www.nasm.us/pub/nasm/releasebuilds/${pkgver}/${pkgname}-${pkgver}.tar.xz)
-sha512sums=('dc80d8a9a582423e62703da3cc3f37ee57735939b975faa8a72d061a8b596f763d206c7cc3e48c32d2ad726f38e430dc3b85cffd0c3b32e71e20ad9cc24f4804')
-b2sums=('616a807e7ab126a1223618a457266b6f00ee3f212cbb11027125ce3ecf3beebaa935cd96e3f9640cc46d99659ad19c9d6506bf5e5a062718b203cc62f8a217fe')
+source=(https://www.nasm.us/pub/nasm/releasebuilds/${pkgver}/${pkgname}-${pkgver}.tar.xz
+        findfont-fontconfig-2.18.patch)
+sha512sums=('dc80d8a9a582423e62703da3cc3f37ee57735939b975faa8a72d061a8b596f763d206c7cc3e48c32d2ad726f38e430dc3b85cffd0c3b32e71e20ad9cc24f4804'
+            'ca40d49a3ec08ce34a115b73275362aa0e8a37acf1180ec8d684eaf82b861492f4d45c9aa0e085543ba067bd1d34982482f831c2530f106c0b17b966219e37a9')
+b2sums=('616a807e7ab126a1223618a457266b6f00ee3f212cbb11027125ce3ecf3beebaa935cd96e3f9640cc46d99659ad19c9d6506bf5e5a062718b203cc62f8a217fe'
+        '01736a8bea3b9e55b1d177be60ceb4394be212e715d9cecfc5bad3a9609f56c06342c90434bc7b09ed3d9d73d4d69490d8b24b81f1f6f8ed27d8ce4aa8fc3b2e')
+
+prepare() {
+  cd $pkgname-$pkgver
+  # fontconfig 2.18.4 ignores a bare :postscriptname= query; see the patch.
+  patch -Np1 -i ../findfont-fontconfig-2.18.patch
+}
 
 build() {
   cd ${pkgname}-${pkgver}

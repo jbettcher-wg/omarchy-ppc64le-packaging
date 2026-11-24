@@ -20,6 +20,7 @@ depends=(
   slang
 )
 makedepends=(
+  git
   "tcl>=$_tclver"
   python
 )
@@ -27,8 +28,12 @@ optdepends=(
   'python: libnewt support with the _snack module'
   'tcl: whiptcl support'
 )
-source=("https://pagure.io/newt/archive/r$_pkgver/newt-r$_pkgver.tar.gz")
-b2sums=('d6bdc09589e409687cc56a0a7e4e3d943e8026c769d9f95ef1e9af693b51c818af32700270d117c5796b52ed3f14417753e6db1e7377118054960721c3b9bb15')
+# pagure.io no longer serves tag archives (404). Its git still has the tag;
+# a tag archive is the tagged tree, so fetch that commit into the same
+# directory name.
+_commit=9b9e7e8936f51f83a7259c5f0a9b4ff909cbd39a  # tag r0-52-25
+source=("newt-r$_pkgver::git+https://pagure.io/newt.git#commit=$_commit")
+b2sums=('SKIP')
 
 prepare() {
   cd "newt-r$_pkgver"

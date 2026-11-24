@@ -1,0 +1,31 @@
+fontconfig 2.18.4 does not match ":postscriptname=X" alone: fc-match returns
+its default font (LiberationSans) even when X is installed. findfont() then
+recorded the font as missing without trying its own directory scan, and the
+PostScript manual failed ("no font found of: RobotoMono-Bold, ...").
+Use fontconfig's answer only when it is the font asked for; otherwise scan.
+
+--- a/doc/findfont.ph
++++ b/doc/findfont.ph
+@@ -110,14 +110,14 @@
+         chomp($file = <$fh>);
+         chomp($psname = <$fh>);
+         close($fh);
+-        if ( -f $file ) {
+-            if ($psname eq $fontname) {
+-                add_file_to_font_hash($file);
+-            }
+-            if (!exists($font_info_hash{$fontname})) {
+-                $font_info_hash{$fontname} = undef;
+-            }
+-            return $font_info_hash{$fontname};
++        # Trust fontconfig only when it returns the font asked for. fontconfig
++        # 2.18.4 does not match on postscriptname alone and hands back its
++        # default (LiberationSans); fall through to the directory scan below
++        # instead of giving up on a font that is installed.
++        if ( -f $file && $psname eq $fontname ) {
++            add_file_to_font_hash($file);
++            return $font_info_hash{$fontname}
++                if (exists($font_info_hash{$fontname}));
+         }
+     }
+ 
