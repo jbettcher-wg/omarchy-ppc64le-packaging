@@ -4,7 +4,7 @@
 pkgbase=dav1d
 pkgname=('dav1d' 'dav1d-doc')
 pkgver=1.5.4
-pkgrel=1
+pkgrel=1.1
 pkgdesc="AV1 cross-platform decoder focused on speed and correctness"
 url="https://code.videolan.org/videolan/dav1d"
 arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
@@ -12,18 +12,29 @@ license=('BSD-2-Clause')
 makedepends=('doxygen' 'glibc' 'graphviz' 'meson' 'ninja' 'xxhash')
 makedepends_x86_64=('nasm')
 source=("https://downloads.videolan.org/pub/videolan/${pkgname}/${pkgver}/${pkgname}-${pkgver}.tar.xz"{,.asc}
-        "https://code.videolan.org/videolan/dav1d-test-data/-/archive/${pkgver}/dav1d-test-data-${pkgver}.tar.gz")
+        "https://code.videolan.org/videolan/dav1d-test-data/-/archive/${pkgver}/dav1d-test-data-${pkgver}.tar.gz"
+        "checkasm-1.2.0.tar.gz::https://code.videolan.org/videolan/checkasm/-/archive/v1.2.0/checkasm-v1.2.0.tar.gz"
+        0001-ppc-Add-VSX-motion-compensation-for-8-bpc.patch)
 sha512sums=('75ab7c922bc9647d73534c9f6c95a514748557adbf7a4debf95eee52ef1db681012cbaad165a46141d904cdd01c1e6319cdea33d254afb5c6b3d968679e55b98'
             'SKIP'
-            '8e8def3d249e5fe96ec341b60da31ee360c850e312564a084f83f0ebd2051ebef02ba538497de6a9785dcc099f2447e90400c519b434568e2829a741227ddcca')
+            '8e8def3d249e5fe96ec341b60da31ee360c850e312564a084f83f0ebd2051ebef02ba538497de6a9785dcc099f2447e90400c519b434568e2829a741227ddcca'
+            '645f5b26fc3084f756b10fd943f08f6bfec6607233f69384dc04cc76994b3f3e0009c6920ed092806f66328de0cb796f6fc2f7f226f4385a9006e07c70de7ad0'
+            '2a79c28caa124d4161dc8ba3a7641e6f8dbad84e2e36e7e01d54c8add96abf9e8c8e691a112582fd3682b2192b5d310d3285e8ba3e0506cf3d5cd54c2c5247d1')
 b2sums=('52db76db6c498301c0ff0fd1c28aeb9820e303846b5c6243c1dd8c8f9f0e0d1de1194cd618015e3ecf7f717ec1b901bc548d1103dc0c49203f2ef207ee867ed5'
         'SKIP'
-        '9efa489893cfbfa372d5221b55722ff587b2c2bd8765e9004511a81e688f9d5b37d3fcc7a8b311efd62277a86bba874f8f20541daac84f0a2138b403f23fe02a')
+        '9efa489893cfbfa372d5221b55722ff587b2c2bd8765e9004511a81e688f9d5b37d3fcc7a8b311efd62277a86bba874f8f20541daac84f0a2138b403f23fe02a'
+        '3532664fb72b458a83dfe494f42e640ddfa4ade8150435f6181cbb50f1f6825335a5cefa2806e64d5229e99175b3adaa3f5e8089a25ea335ab4ba9e23265dd40'
+        '47e4c625013b1d1d2c2bb23ae4006e7ab2a6a119c2dbe94e83de04b236484f8a1fcc2d72603a8168b1f4099f10a61390681a838d5b8aed56215555d2107218c4')
 validpgpkeys=('65F7C6B4206BD057A7EB73787180713BE58D1ADC') # VideoLAN Release Signing Key
 
 prepare() {
 	cd "${pkgbase}-${pkgver}"
 	ln -s "${srcdir}/dav1d-test-data-${pkgver}" tests/dav1d-test-data
+	# checkasm for the gate in build(); wraps are never downloaded here
+	ln -s "${srcdir}/checkasm-v1.2.0" subprojects/checkasm
+
+	# VSX motion compensation (POWER8 and later), ours
+	patch -Np1 -i ../0001-ppc-Add-VSX-motion-compensation-for-8-bpc.patch
 }
 
 build() {
@@ -33,6 +44,14 @@ build() {
 		-Denable_docs='true' \
 		build
 	ninja -C build all doc/html
+
+	if [[ $CARCH == powerpc64le ]]; then
+		# bq builds with --nocheck, so gate here: the VSX kernels must match
+		# C in checkasm and every conformance vector must decode bit-exactly
+		local _jobs
+		_jobs=$(sed -nE 's/.*-j *([0-9]+).*/\1/p' <<<"$MAKEFLAGS")
+		meson test -C build --print-errorlogs --num-processes "${_jobs:-8}"
+	fi
 }
 
 check() {
