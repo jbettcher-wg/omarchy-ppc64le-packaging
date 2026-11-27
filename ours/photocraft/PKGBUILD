@@ -1,44 +1,62 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 #
-# Photoshop reimplemented in Rust, from the storytold suite. Native
-# egui/eframe with wgpu for the canvas -- no webview, no Electron, no bundled
-# JS toolchain, which is why this ports by recompiling rather than by patching.
+# PhotoCraft, from the storytold craft suite: native Rust, egui/eframe with wgpu
+# for the canvas -- no webview, no Electron, no bundled JS toolchain, which is why
+# this ports by recompiling rather than by patching.
 #
-# The workspace holds four kinds of crate and we want two of them:
-#   photocraft      the GUI application
-#   photocraft-cli  the command line tool
-#   photocraft-web  a wasm32 target -- not built here
-#   xtask           repo build tooling -- not built here
-# `cargo build --workspace` would take all four and fail on the wasm one, so
-# the packages are named explicitly.
+# The workspace is crates/*, apps/* and xtask. We build photocraft (the GUI) and
+# photocraft-cli, exactly as upstream's packaging/linux/package.sh does;
+# apps/photocraft-web is a wasm32 target, so the packages are named explicitly.
+# Upstream's own builds (CI, packaging/, release) add `--features heif`,
+# which its Cargo.toml leaves for distributors to choose; we take it too.
+#
+# BUILD INPUTS: upstream's releases embed repositories that are not cargo
+# dependencies, read by build.rs from environment variables. We pin them where
+# the v0.23.1 tag pins them and make them required, as the release workflow does:
+#   craft-i18n   craft-i18n.rev                       CRAFT_I18N_DIR
+#   craft-fonts  .github/workflows/release.yml        CRAFT_FONTS_DIR
+#                (craft-fonts-ref)
+#
+# UPDATE CHECK: craft-update asks api.github.com for releases at start and offers
+# whatever is newer, with no regard to the architecture -- there are no ppc64le
+# release assets, and a pacman install is updated by pacman.
+# We turn the preference's default off; Preferences can turn it back on, and
+# Help > Check for Updates still works.
+#
+# MAN PAGES: photocraft-cli's man pages and shell completions come from its
+# man-and-completions example, built and run here as package.sh does.
 #
 # ISA: nothing in this tree computes its own -mcpu, so RUSTFLAGS from the
 # buildroot's makepkg.conf governs codegen -- `-C target-cpu=pwr9` for the
-# POWER9 pool and pwr8 for the baseline. Note rustc only *warns* on an
-# unrecognised target-cpu and then silently emits generic ppc64, so the name is
-# pwr8/pwr9, never power8/power9. See tools/makepkg.conf.d/00-power8.conf,
-# which asserts the substitution took.
+# POWER9 pool and pwr8 for the baseline. rustc only *warns* on an unrecognised
+# target-cpu and then silently emits generic ppc64, so the name is pwr8/pwr9,
+# never power8/power9. See tools/makepkg.conf.d/00-power8.conf, which asserts
+# the substitution took.
 
 pkgname=photocraft
-pkgver=0.5.0
+pkgver=0.23.1
 pkgrel=1
-_commit=3e8d54896d5933a1a0ed8d90ea7aacdf03dec7b3
-pkgdesc='Raster image editor -- a clean-room reimplementation of Adobe Photoshop in Rust'
+_commit=45066c48292e92229ada3459a83453439514c83d        # refs/tags/v0.23.1
+_i18n_commit=e02939ef009218e81c44e8ec001fbb7603461de4   # craft-i18n.rev at v0.23.1
+_fonts_commit=b076417b5880bd4154bd22f00695b1d28c6bea83  # release.yml craft-fonts-ref at v0.23.1
+_appid=ai.storyteller.photocraft
+pkgdesc='Edit photos and layered PSD documents'
 arch=('powerpc64le')
 url='https://github.com/storytold/photocraft'
-license=('Apache-2.0' 'MIT')
+license=('Apache-2.0 OR MIT' 'OFL-1.1')
 depends=(
   glibc
   gcc-libs
-  fontconfig
-  libxkbcommon
-  wayland
+  dbus
+  libglvnd
   libx11
+  libxcb
   libxcursor
-  libxrandr
   libxi
+  libxkbcommon
+  libxkbcommon-x11
+  wayland
   vulkan-icd-loader
-  gtk3
 )
 makedepends=(
   cargo
@@ -46,12 +64,27 @@ makedepends=(
   pkgconf
   rust
 )
-source=("$pkgname::git+$url.git#commit=$_commit")
-sha256sums=('SKIP')
+optdepends=(
+  'xdg-desktop-portal: file open/save dialogs'
+)
+source=("$pkgname::git+$url.git#commit=$_commit"
+        "craft-i18n::git+https://github.com/storytold/craft-i18n.git#commit=$_i18n_commit"
+        "craft-fonts::git+https://github.com/storytold/craft-fonts.git#commit=$_fonts_commit")
+sha256sums=('SKIP'
+            'SKIP'
+            'SKIP')
 options=('!lto')   # the workspace sets its own release profile
 
 prepare() {
   cd "$pkgname"
+
+  # No startup update check (see UPDATE CHECK above). Asserted, so a moved line
+  # fails the build instead of shipping the check.
+  local _f=crates/engine/src/prefs.rs
+  [[ $(grep -c '^ *automatically_check_updates: true,$' "$_f") == 1 ]] || {
+    echo "ERROR: 'automatically_check_updates: true,' not found exactly once in $_f" >&2; return 1; }
+  sed -i 's/^\( *\)automatically_check_updates: true,$/\1automatically_check_updates: false,/' "$_f"
+
   export CARGO_HOME="$srcdir/cargo-home"
   cargo fetch --locked
 }
@@ -74,32 +107,58 @@ build() {
        return 1 ;;
   esac
 
-  cargo build --release --frozen -p photocraft -p photocraft-cli
+  export CRAFT_I18N_DIR="$srcdir/craft-i18n" CRAFT_I18N_REQUIRED=1
+  export CRAFT_FONTS_DIR="$srcdir/craft-fonts" CRAFT_FONTS_REQUIRED=1
+  cargo build --release --frozen -p $pkgname -p $pkgname-cli --features heif --bins
+  cargo build --release --frozen -p $pkgname-cli --features heif --example man-and-completions
+  rm -rf "$srcdir/cli-docs"
+  target/release/examples/man-and-completions "$srcdir/cli-docs"
 
+  # bq runs makepkg --nocheck, so the smoke test lives here. The CLI must start
+  # and report the packaged version.
+  local _v
+  _v=$(target/release/$pkgname-cli --version)
+  echo "$pkgname-cli --version: $_v"
+  [[ $_v == *"$pkgver"* ]] || { echo "ERROR: $pkgname-cli reports '$_v', expected $pkgver" >&2; return 1; }
 }
 
 package() {
   cd "$pkgname"
-  install -Dm755 "target/release/photocraft"     "$pkgdir/usr/bin/photocraft"
-  install -Dm755 "target/release/photocraft-cli" "$pkgdir/usr/bin/photocraft-cli"
 
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
-  install -Dm644 LICENSE-MIT    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm755 target/release/$pkgname     "$pkgdir/usr/bin/$pkgname"
+  install -Dm755 target/release/$pkgname-cli "$pkgdir/usr/bin/$pkgname-cli"
 
-  # Scalable SVG only -- upstream ships no raster sizes, and hicolor's
-  # scalable/ is the right home for that.
-  install -Dm644 "assets/app-icon/photocraft.svg" \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/photocraft.svg"
+  # Upstream's desktop entry, MIME types and AppStream metadata. The metainfo is a
+  # template: package.sh substitutes @VERSION@ and @DATE@, so do the same.
+  local _p=packaging/linux
+  install -Dm644 "$_p/$_appid.desktop"  "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "$_p/$_appid.mime.xml" "$pkgdir/usr/share/mime/packages/$_appid.xml"
+  install -d "$pkgdir/usr/share/metainfo"
+  sed -e "s/@VERSION@/$pkgver/g" \
+      -e "s/@DATE@/$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%d)/g" \
+      "$_p/$_appid.metainfo.xml.in" \
+      > "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
 
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/photocraft.desktop" <<-DESKTOP
-	[Desktop Entry]
-	Type=Application
-	Name=PhotoCraft
-	GenericName=Raster image editor
-	Comment=Raster image editor
-	Exec=photocraft
-	Icon=photocraft
-	Terminal=false
-	Categories=Graphics;2DGraphics;RasterGraphics;Photography;
-	DESKTOP
+  install -d "$pkgdir/usr/share/icons"
+  cp -R --no-preserve=ownership assets/app-icon/hicolor "$pkgdir/usr/share/icons/"
+
+  local _c="$srcdir/cli-docs"
+  install -Dm644 -t "$pkgdir/usr/share/man/man1" "$_c"/*.1
+  install -Dm644 "$_c/$pkgname-cli.bash" "$pkgdir/usr/share/bash-completion/completions/$pkgname-cli"
+  install -Dm644 "$_c/_$pkgname-cli"     "$pkgdir/usr/share/zsh/site-functions/_$pkgname-cli"
+  install -Dm644 "$_c/$pkgname-cli.fish" "$pkgdir/usr/share/fish/vendor_completions.d/$pkgname-cli.fish"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 docs/mcp.md "$pkgdir/usr/share/doc/$pkgname/mcp.md"
+  install -Dm644 docs/control-protocol.md "$pkgdir/usr/share/doc/$pkgname/control-protocol.md"
+  local _f _d="$pkgdir/usr/share/licenses/$pkgname"
+  for _f in LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md; do
+    install -Dm644 "$_f" "$_d/$_f"
+  done
+  [[ ! -d licenses ]] || cp -R --no-preserve=ownership licenses "$_d/"
+  # The embedded craft-fonts faces carry their OFL texts, named as package.sh
+  # names them (copy_font_licences).
+  for _f in "$srcdir"/craft-fonts/fonts/*/OFL.txt; do
+    install -Dm644 "$_f" "$_d/OFL-$(basename "$(dirname "$_f")").txt"
+  done
 }

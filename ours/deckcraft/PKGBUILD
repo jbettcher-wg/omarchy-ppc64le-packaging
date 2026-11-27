@@ -1,44 +1,57 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 #
-# PowerPoint reimplemented in Rust, from the storytold suite. Native
-# egui/eframe with wgpu for the canvas -- no webview, no Electron, no bundled
-# JS toolchain, which is why this ports by recompiling rather than by patching.
+# DeckCraft, from the storytold craft suite: native Rust, egui/eframe with wgpu
+# for the canvas -- no webview, no Electron, no bundled JS toolchain, which is why
+# this ports by recompiling rather than by patching.
 #
-# The workspace holds four kinds of crate and we want two of them:
-#   deckcraft       the GUI application
-#   deckcraft-cli   the command line tool
-#   deckcraft-web   a wasm32 target -- not built here
-#   xtask           repo build tooling -- not built here
-# `cargo build --workspace` would take all four and fail on the wasm one, so
-# the packages are named explicitly.
+# The workspace is crates/*, apps/* and xtask. We build deckcraft (the GUI) and
+# deckcraft-cli, exactly as upstream's packaging/linux/package.sh does;
+# apps/deckcraft-web is a wasm32 target, so the packages are named explicitly.
+#
+# BUILD INPUTS: upstream's releases embed repositories that are not cargo
+# dependencies, read by build.rs from environment variables. We pin them where
+# the v0.19.1 tag pins them and make them required, as the release workflow does:
+#   craft-fonts  .github/workflows/release.yml        CRAFT_FONTS_DIR
+#                (craft-fonts-ref)
+#
+# UPDATE CHECK: craft-update asks api.github.com for releases at start and offers
+# whatever is newer, with no regard to the architecture -- there are no ppc64le
+# release assets, and a pacman install is updated by pacman.
+# DeckCraft has no preference for it, so we stop main.rs turning the startup
+# check on; Help > Check for Updates still works.
+# DECKCRAFT_BUILD_CHANNEL and DECKCRAFT_VERSION stay unset: that is the
+# stable flavour (nightly-v1 is the ArtCraft Launcher's).
 #
 # ISA: nothing in this tree computes its own -mcpu, so RUSTFLAGS from the
 # buildroot's makepkg.conf governs codegen -- `-C target-cpu=pwr9` for the
-# POWER9 pool and pwr8 for the baseline. Note rustc only *warns* on an
-# unrecognised target-cpu and then silently emits generic ppc64, so the name is
-# pwr8/pwr9, never power8/power9. See tools/makepkg.conf.d/00-power8.conf,
-# which asserts the substitution took.
+# POWER9 pool and pwr8 for the baseline. rustc only *warns* on an unrecognised
+# target-cpu and then silently emits generic ppc64, so the name is pwr8/pwr9,
+# never power8/power9. See tools/makepkg.conf.d/00-power8.conf, which asserts
+# the substitution took.
 
 pkgname=deckcraft
-pkgver=0.3.0
+pkgver=0.19.1
 pkgrel=1
-_commit=d0e57d7e25f9852179cc66be12dd6188f1c05535
-pkgdesc='Presentations and slide shows -- a clean-room reimplementation of Adobe PowerPoint in Rust'
+_commit=4a980c33ddf37eb64157777fcaeab6d19baa5878        # refs/tags/v0.19.1
+_fonts_commit=37827adc41fd165f9a9234ac40f94dbad353aa69  # release.yml craft-fonts-ref at v0.19.1
+_appid=ai.storyteller.deckcraft
+pkgdesc='Create and present slide decks'
 arch=('powerpc64le')
 url='https://github.com/storytold/deckcraft'
-license=('Apache-2.0' 'MIT')
+license=('Apache-2.0 OR MIT' 'OFL-1.1')
 depends=(
   glibc
   gcc-libs
-  fontconfig
-  libxkbcommon
-  wayland
+  dbus
+  libglvnd
   libx11
+  libxcb
   libxcursor
-  libxrandr
   libxi
+  libxkbcommon
+  libxkbcommon-x11
+  wayland
   vulkan-icd-loader
-  gtk3
   alsa-lib
 )
 makedepends=(
@@ -47,12 +60,25 @@ makedepends=(
   pkgconf
   rust
 )
-source=("$pkgname::git+$url.git#commit=$_commit")
-sha256sums=('SKIP')
+optdepends=(
+  'xdg-desktop-portal: file open/save dialogs'
+)
+source=("$pkgname::git+$url.git#commit=$_commit"
+        "craft-fonts::git+https://github.com/storytold/craft-fonts.git#commit=$_fonts_commit")
+sha256sums=('SKIP'
+            'SKIP')
 options=('!lto')   # the workspace sets its own release profile
 
 prepare() {
   cd "$pkgname"
+
+  # No startup update check (see UPDATE CHECK above). Asserted, so a moved line
+  # fails the build instead of shipping the check.
+  local _f=apps/deckcraft/src/main.rs
+  [[ $(grep -c '^ *app\.enable_update_checks();$' "$_f") == 1 ]] || {
+    echo "ERROR: 'app.enable_update_checks();' not found exactly once in $_f" >&2; return 1; }
+  sed -i 's/^\( *\)app\.enable_update_checks();$/\1\/\/ startup update check: off in the distribution package/' "$_f"
+
   export CARGO_HOME="$srcdir/cargo-home"
   cargo fetch --locked
 }
@@ -75,28 +101,47 @@ build() {
        return 1 ;;
   esac
 
-  cargo build --release --frozen -p deckcraft -p deckcraft-cli
+  unset DECKCRAFT_BUILD_CHANNEL DECKCRAFT_VERSION
+  export CRAFT_FONTS_DIR="$srcdir/craft-fonts" CRAFT_FONTS_REQUIRED=1
+  cargo build --release --frozen -p $pkgname -p $pkgname-cli
 
+  # bq runs makepkg --nocheck, so the smoke test lives here. The CLI must start
+  # and report the packaged version.
+  local _v
+  _v=$(target/release/$pkgname-cli --version)
+  echo "$pkgname-cli --version: $_v"
+  [[ $_v == *"$pkgver"* ]] || { echo "ERROR: $pkgname-cli reports '$_v', expected $pkgver" >&2; return 1; }
 }
 
 package() {
   cd "$pkgname"
-  install -Dm755 "target/release/deckcraft"     "$pkgdir/usr/bin/deckcraft"
-  install -Dm755 "target/release/deckcraft-cli" "$pkgdir/usr/bin/deckcraft-cli"
 
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
-  install -Dm644 LICENSE-MIT    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm755 target/release/$pkgname     "$pkgdir/usr/bin/$pkgname"
+  install -Dm755 target/release/$pkgname-cli "$pkgdir/usr/bin/$pkgname-cli"
 
+  # Upstream's desktop entry, MIME types and AppStream metadata. The metainfo is a
+  # template: package.sh substitutes @VERSION@ and @DATE@, so do the same.
+  local _p=packaging/linux
+  install -Dm644 "$_p/$_appid.desktop"  "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "$_p/$_appid.mime.xml" "$pkgdir/usr/share/mime/packages/$_appid.xml"
+  install -d "$pkgdir/usr/share/metainfo"
+  sed -e "s/@VERSION@/$pkgver/g" \
+      -e "s/@DATE@/$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%d)/g" \
+      "$_p/$_appid.metainfo.xml.in" \
+      > "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
 
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/deckcraft.desktop" <<-DESKTOP
-	[Desktop Entry]
-	Type=Application
-	Name=DeckCraft
-	GenericName=Presentations and slide shows
-	Comment=Presentations and slide shows
-	Exec=deckcraft
-	
-	Terminal=false
-	Categories=Office;Presentation;
-	DESKTOP
+  install -d "$pkgdir/usr/share/icons"
+  cp -R --no-preserve=ownership assets/app-icon/hicolor "$pkgdir/usr/share/icons/"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  local _f _d="$pkgdir/usr/share/licenses/$pkgname"
+  for _f in LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md; do
+    install -Dm644 "$_f" "$_d/$_f"
+  done
+  [[ ! -d licenses ]] || cp -R --no-preserve=ownership licenses "$_d/"
+  # The embedded craft-fonts faces carry their OFL texts, named as package.sh
+  # names them (copy_font_licences).
+  for _f in "$srcdir"/craft-fonts/fonts/*/OFL.txt; do
+    install -Dm644 "$_f" "$_d/OFL-$(basename "$(dirname "$_f")").txt"
+  done
 }

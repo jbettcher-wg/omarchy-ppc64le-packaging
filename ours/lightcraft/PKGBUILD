@@ -1,44 +1,55 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 #
-# Lightroom reimplemented in Rust, from the storytold suite. Native
-# egui/eframe with wgpu for the canvas -- no webview, no Electron, no bundled
-# JS toolchain, which is why this ports by recompiling rather than by patching.
+# LightCraft, from the storytold craft suite: native Rust, egui/eframe with wgpu
+# for the canvas -- no webview, no Electron, no bundled JS toolchain, which is why
+# this ports by recompiling rather than by patching.
 #
-# The workspace holds four kinds of crate and we want two of them:
-#   lightcraft      the GUI application
-#   lightcraft-cli  the command line tool
-#   lightcraft-web  a wasm32 target -- not built here
-#   xtask           repo build tooling -- not built here
-# `cargo build --workspace` would take all four and fail on the wasm one, so
-# the packages are named explicitly.
+# The workspace is crates/*, apps/* and xtask. We build lightcraft (the GUI) and
+# lightcraft-cli, exactly as upstream's packaging/linux/package.sh does;
+# apps/lightcraft-web is a wasm32 target, so the packages are named explicitly.
+#
+# BUILD INPUTS: upstream's releases embed repositories that are not cargo
+# dependencies, read by build.rs from environment variables. We pin them where
+# the v0.21.1 tag pins them and make them required, as the release workflow does:
+#   craft-fonts  .github/workflows/release.yml        CRAFT_FONTS_DIR
+#                (craft-fonts-ref)
+#
+# UPDATE CHECK: craft-update asks api.github.com for releases at start and offers
+# whatever is newer, with no regard to the architecture -- there are no ppc64le
+# release assets, and a pacman install is updated by pacman.
+# LightCraft has no preference for it, so we stop main.rs turning the startup
+# check on; Help > Check for Updates still works.
 #
 # ISA: nothing in this tree computes its own -mcpu, so RUSTFLAGS from the
 # buildroot's makepkg.conf governs codegen -- `-C target-cpu=pwr9` for the
-# POWER9 pool and pwr8 for the baseline. Note rustc only *warns* on an
-# unrecognised target-cpu and then silently emits generic ppc64, so the name is
-# pwr8/pwr9, never power8/power9. See tools/makepkg.conf.d/00-power8.conf,
-# which asserts the substitution took.
+# POWER9 pool and pwr8 for the baseline. rustc only *warns* on an unrecognised
+# target-cpu and then silently emits generic ppc64, so the name is pwr8/pwr9,
+# never power8/power9. See tools/makepkg.conf.d/00-power8.conf, which asserts
+# the substitution took.
 
 pkgname=lightcraft
-pkgver=0.4.0
+pkgver=0.21.1
 pkgrel=1
-_commit=b1883231bdf0af341541de1ace336c6bf530571f
-pkgdesc='Photo cataloguing and raw development -- a clean-room reimplementation of Adobe Lightroom in Rust'
+_commit=361e3bc0c838ffe5e5cea515b1fe5b71951989c6        # refs/tags/v0.21.1
+_fonts_commit=b076417b5880bd4154bd22f00695b1d28c6bea83  # release.yml craft-fonts-ref at v0.21.1
+_appid=ai.storyteller.lightcraft
+pkgdesc='Organise photos and develop raw files, non-destructively'
 arch=('powerpc64le')
 url='https://github.com/storytold/lightcraft'
-license=('Apache-2.0' 'MIT')
+license=('Apache-2.0 OR MIT' 'OFL-1.1')
 depends=(
   glibc
   gcc-libs
-  fontconfig
-  libxkbcommon
-  wayland
+  dbus
+  libglvnd
   libx11
+  libxcb
   libxcursor
-  libxrandr
   libxi
+  libxkbcommon
+  libxkbcommon-x11
+  wayland
   vulkan-icd-loader
-  gtk3
 )
 makedepends=(
   cargo
@@ -46,12 +57,25 @@ makedepends=(
   pkgconf
   rust
 )
-source=("$pkgname::git+$url.git#commit=$_commit")
-sha256sums=('SKIP')
+optdepends=(
+  'xdg-desktop-portal: file open/save dialogs'
+)
+source=("$pkgname::git+$url.git#commit=$_commit"
+        "craft-fonts::git+https://github.com/storytold/craft-fonts.git#commit=$_fonts_commit")
+sha256sums=('SKIP'
+            'SKIP')
 options=('!lto')   # the workspace sets its own release profile
 
 prepare() {
   cd "$pkgname"
+
+  # No startup update check (see UPDATE CHECK above). Asserted, so a moved line
+  # fails the build instead of shipping the check.
+  local _f=apps/lightcraft/src/main.rs
+  [[ $(grep -c '^ *app\.set_startup_update_check(true);$' "$_f") == 1 ]] || {
+    echo "ERROR: 'app.set_startup_update_check(true);' not found exactly once in $_f" >&2; return 1; }
+  sed -i 's/^\( *\)app\.set_startup_update_check(true);$/\1app.set_startup_update_check(false);/' "$_f"
+
   export CARGO_HOME="$srcdir/cargo-home"
   cargo fetch --locked
 }
@@ -74,32 +98,46 @@ build() {
        return 1 ;;
   esac
 
-  cargo build --release --frozen -p lightcraft -p lightcraft-cli
+  export CRAFT_FONTS_DIR="$srcdir/craft-fonts" CRAFT_FONTS_REQUIRED=1
+  cargo build --release --frozen -p $pkgname -p $pkgname-cli
 
+  # bq runs makepkg --nocheck, so the smoke test lives here. The CLI must start
+  # and report the packaged version.
+  local _v
+  _v=$(target/release/$pkgname-cli --version)
+  echo "$pkgname-cli --version: $_v"
+  [[ $_v == *"$pkgver"* ]] || { echo "ERROR: $pkgname-cli reports '$_v', expected $pkgver" >&2; return 1; }
 }
 
 package() {
   cd "$pkgname"
-  install -Dm755 "target/release/lightcraft"     "$pkgdir/usr/bin/lightcraft"
-  install -Dm755 "target/release/lightcraft-cli" "$pkgdir/usr/bin/lightcraft-cli"
 
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
-  install -Dm644 LICENSE-MIT    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm755 target/release/$pkgname     "$pkgdir/usr/bin/$pkgname"
+  install -Dm755 target/release/$pkgname-cli "$pkgdir/usr/bin/$pkgname-cli"
 
-  # Scalable SVG only -- upstream ships no raster sizes, and hicolor's
-  # scalable/ is the right home for that.
-  install -Dm644 "assets/app-icon/lightcraft.svg" \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/lightcraft.svg"
+  # Upstream's desktop entry, MIME types and AppStream metadata. The metainfo is a
+  # template: package.sh substitutes @VERSION@ and @DATE@, so do the same.
+  local _p=packaging/linux
+  install -Dm644 "$_p/$_appid.desktop"  "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "$_p/$_appid.mime.xml" "$pkgdir/usr/share/mime/packages/$_appid.xml"
+  install -d "$pkgdir/usr/share/metainfo"
+  sed -e "s/@VERSION@/$pkgver/g" \
+      -e "s/@DATE@/$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%d)/g" \
+      "$_p/$_appid.metainfo.xml.in" \
+      > "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
 
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/lightcraft.desktop" <<-DESKTOP
-	[Desktop Entry]
-	Type=Application
-	Name=LightCraft
-	GenericName=Photo cataloguing and raw development
-	Comment=Photo cataloguing and raw development
-	Exec=lightcraft
-	Icon=lightcraft
-	Terminal=false
-	Categories=Graphics;Photography;
-	DESKTOP
+  install -d "$pkgdir/usr/share/icons"
+  cp -R --no-preserve=ownership assets/app-icon/hicolor "$pkgdir/usr/share/icons/"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  local _f _d="$pkgdir/usr/share/licenses/$pkgname"
+  for _f in LICENSE-APACHE LICENSE-MIT NOTICE; do
+    install -Dm644 "$_f" "$_d/$_f"
+  done
+  [[ ! -d licenses ]] || cp -R --no-preserve=ownership licenses "$_d/"
+  # The embedded craft-fonts faces carry their OFL texts, named as package.sh
+  # names them (copy_font_licences).
+  for _f in "$srcdir"/craft-fonts/fonts/*/OFL.txt; do
+    install -Dm644 "$_f" "$_d/OFL-$(basename "$(dirname "$_f")").txt"
+  done
 }

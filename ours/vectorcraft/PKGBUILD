@@ -4,41 +4,57 @@
 # egui/eframe with wgpu for the canvas -- no webview, no Electron, no bundled
 # JS toolchain, which is why this ports by recompiling rather than by patching.
 #
-# The workspace holds four kinds of crate and we want two of them:
-#   vectorcraft     the GUI application
+# The workspace is crates/*, apps/* and xtask. We build two packages, exactly
+# as upstream's packaging/linux/package.sh does:
+#   vectorcraft      the GUI application (apps/vectorcraft)
 #   vectorcraft-cli  the command line tool
-#   vectorcraft-web  a wasm32 target -- not built here
-#   xtask           repo build tooling -- not built here
-# `cargo build --workspace` would take all four and fail on the wasm one, so
-# the packages are named explicitly.
+# apps/vectorcraft-web is a wasm32 target, so `cargo build --workspace` would
+# fail; the packages are named explicitly.
+#
+# BUILD INPUT (new since 0.7.0): crates/text/build.rs embeds the craft-fonts
+# repository (CJK, Arabic and symbol fallback faces) from CRAFT_FONTS_DIR. It
+# is not a cargo dependency. We pin it where the v0.24.1 tag's release.yml
+# pins it (craft-fonts-ref) and make it required, as the release workflow does.
+#
+# UPDATE CHECK: craft-update asks api.github.com for releases at every start
+# and offers whatever is newer, with no regard to the architecture -- there
+# are no ppc64le release assets, and a pacman install is updated by pacman.
+# VectorCraft has no preference for it, so we stop main.rs turning the
+# startup check on; Help > Check for Updates still works.
+#
+# NO GTK: rfd resolves its file dialogs through the XDG desktop portal over
+# zbus.
 #
 # ISA: nothing in this tree computes its own -mcpu, so RUSTFLAGS from the
 # buildroot's makepkg.conf governs codegen -- `-C target-cpu=pwr9` for the
-# POWER9 pool and pwr8 for the baseline. Note rustc only *warns* on an
-# unrecognised target-cpu and then silently emits generic ppc64, so the name is
-# pwr8/pwr9, never power8/power9. See tools/makepkg.conf.d/00-power8.conf,
-# which asserts the substitution took.
+# POWER9 pool and pwr8 for the baseline. rustc only *warns* on an unrecognised
+# target-cpu and then silently emits generic ppc64, so the name is pwr8/pwr9,
+# never power8/power9. See tools/makepkg.conf.d/00-power8.conf, which asserts
+# the substitution took.
 
 pkgname=vectorcraft
-pkgver=0.7.0
+pkgver=0.24.1
 pkgrel=1
-_commit=fc74389b5ad3accb38f020270a201be4fa8e8fb6
+_commit=f4922aa7ac99a4f6d56fc68a83a44945207ec610        # refs/tags/v0.24.1
+_fonts_commit=b076417b5880bd4154bd22f00695b1d28c6bea83  # release.yml craft-fonts-ref at v0.24.1
+_appid=ai.storyteller.vectorcraft
 pkgdesc='Vector graphics editor -- a clean-room reimplementation of Adobe Illustrator in Rust'
 arch=('powerpc64le')
 url='https://github.com/storytold/vectorcraft'
-license=('Apache-2.0' 'MIT')
+license=('Apache-2.0 OR MIT' 'OFL-1.1')
 depends=(
   glibc
   gcc-libs
-  fontconfig
-  libxkbcommon
-  wayland
+  dbus
+  libglvnd
   libx11
+  libxcb
   libxcursor
-  libxrandr
   libxi
+  libxkbcommon
+  libxkbcommon-x11
+  wayland
   vulkan-icd-loader
-  gtk3
 )
 makedepends=(
   cargo
@@ -46,12 +62,25 @@ makedepends=(
   pkgconf
   rust
 )
-source=("$pkgname::git+$url.git#commit=$_commit")
-sha256sums=('SKIP')
+optdepends=(
+  'xdg-desktop-portal: file open/save dialogs'
+)
+source=("$pkgname::git+$url.git#commit=$_commit"
+        "craft-fonts::git+https://github.com/storytold/craft-fonts.git#commit=$_fonts_commit")
+sha256sums=('SKIP'
+            'SKIP')
 options=('!lto')   # the workspace sets its own release profile
 
 prepare() {
   cd "$pkgname"
+
+  # No startup update check (see UPDATE CHECK above). Asserted, so a moved
+  # line fails the build instead of shipping the check.
+  local _f=apps/vectorcraft/src/main.rs
+  [[ $(grep -c '^ *app\.set_startup_update_check(true);$' "$_f") == 1 ]] || {
+    echo "ERROR: set_startup_update_check(true) not found exactly once in $_f" >&2; return 1; }
+  sed -i 's/^\( *app\.set_startup_update_check(\)true);$/\1false);/' "$_f"
+
   export CARGO_HOME="$srcdir/cargo-home"
   cargo fetch --locked
 }
@@ -74,32 +103,46 @@ build() {
        return 1 ;;
   esac
 
+  export CRAFT_FONTS_DIR="$srcdir/craft-fonts" CRAFT_FONTS_REQUIRED=1
   cargo build --release --frozen -p vectorcraft -p vectorcraft-cli
 
+  # bq runs makepkg --nocheck, so the smoke test lives here. The CLI must
+  # start and report the packaged version.
+  local _v
+  _v=$(target/release/vectorcraft-cli --version)
+  echo "vectorcraft-cli --version: $_v"
+  [[ $_v == *"$pkgver"* ]] || { echo "ERROR: vectorcraft-cli reports '$_v', expected $pkgver" >&2; return 1; }
 }
 
 package() {
   cd "$pkgname"
-  install -Dm755 "target/release/vectorcraft"     "$pkgdir/usr/bin/vectorcraft"
-  install -Dm755 "target/release/vectorcraft-cli" "$pkgdir/usr/bin/vectorcraft-cli"
 
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
-  install -Dm644 LICENSE-MIT    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm755 target/release/vectorcraft     "$pkgdir/usr/bin/vectorcraft"
+  install -Dm755 target/release/vectorcraft-cli "$pkgdir/usr/bin/vectorcraft-cli"
 
-  # Scalable SVG only -- upstream ships no raster sizes, and hicolor's
-  # scalable/ is the right home for that.
-  install -Dm644 "assets/app-icon/vectorcraft.svg" \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/vectorcraft.svg"
+  # Upstream's desktop entry, MIME types and AppStream metadata. The metainfo
+  # is a template: package.sh substitutes @VERSION@ and @DATE@, so do the same.
+  local _p=packaging/linux
+  install -Dm644 "$_p/$_appid.desktop"  "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "$_p/$_appid.mime.xml" "$pkgdir/usr/share/mime/packages/$_appid.xml"
+  install -d "$pkgdir/usr/share/metainfo"
+  sed -e "s/@VERSION@/$pkgver/g" \
+      -e "s/@DATE@/$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%d)/g" \
+      "$_p/$_appid.metainfo.xml.in" \
+      > "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
 
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/vectorcraft.desktop" <<-DESKTOP
-	[Desktop Entry]
-	Type=Application
-	Name=VectorCraft
-	GenericName=Vector graphics editor
-	Comment=Vector graphics editor
-	Exec=vectorcraft
-	Icon=vectorcraft
-	Terminal=false
-	Categories=Graphics;2DGraphics;VectorGraphics;
-	DESKTOP
+  install -d "$pkgdir/usr/share/icons"
+  cp -R --no-preserve=ownership assets/app-icon/hicolor "$pkgdir/usr/share/icons/"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  local _f _d="$pkgdir/usr/share/licenses/$pkgname"
+  for _f in LICENSE-APACHE LICENSE-MIT NOTICE ASSETS.md ATTRIBUTION.md; do
+    install -Dm644 "$_f" "$_d/$_f"
+  done
+  cp -R --no-preserve=ownership licenses "$_d/"
+  # The embedded craft-fonts faces carry their OFL texts, named as package.sh
+  # names them (copy_font_licences).
+  for _f in "$srcdir"/craft-fonts/fonts/*/OFL.txt; do
+    install -Dm644 "$_f" "$_d/OFL-$(basename "$(dirname "$_f")").txt"
+  done
 }

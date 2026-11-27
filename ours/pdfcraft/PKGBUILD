@@ -4,41 +4,68 @@
 # egui/eframe with wgpu for the canvas -- no webview, no Electron, no bundled
 # JS toolchain, which is why this ports by recompiling rather than by patching.
 #
-# The workspace holds four kinds of crate and we want two of them:
-#   pdfcraft        the GUI application
-#   pdfcraft-cli    the command line tool
-#   pdfcraft-web    a wasm32 target -- not built here
-#   xtask           repo build tooling -- not built here
-# `cargo build --workspace` would take all four and fail on the wasm one, so
-# the packages are named explicitly.
+# The workspace is crates/*, apps/* and xtask. We build two packages, exactly
+# as upstream's packaging/linux/package.sh does:
+#   pdfcraft        the GUI application (apps/pdfcraft)
+#   pdfcraft-cli    the command line tool and opt-in MCP server
+# apps/pdfcraft-web is a wasm32 target, so `cargo build --workspace` would
+# fail; the packages are named explicitly.
+#
+# BUILD INPUTS (new since 0.4.0). Upstream's releases embed two repositories
+# that are not cargo dependencies, read by build.rs from environment variables;
+# without them the app is English only and lacks the CJK/Arabic fonts. We pin
+# them where the v0.22.0 tag pins them and make them required, as the release
+# workflow does:
+#   craft-i18n   craft-i18n.rev                          CRAFT_I18N_DIR
+#   craft-fonts  .github/workflows/release.yml           CRAFT_FONTS_DIR
+#                (craft-fonts-ref)
+# OCR models: two ONNX files listed in ATTRIBUTION.toml (kind = "model"), which
+# the app looks for in <bindir>/../share/pdfcraft/models. They are sources
+# here, checked against upstream's SHA-256s; `cargo xtask models` then finds
+# them already verified and only writes ATTRIBUTION.txt, so the directory is
+# the one upstream's packages ship.
+#
+# UPDATE CHECK: craft-update asks api.github.com for releases at every start
+# (`update_check_at_start`, default on) and offers whatever is newer, with no
+# regard to the architecture -- there are no ppc64le release assets, and a
+# pacman install is updated by pacman. We turn the default off; Preferences
+# can turn it back on, and Help > Check for Updates still works.
+#
+# NO GTK: rfd resolves its file dialogs through the XDG desktop portal over
+# zbus. Printing shells out to CUPS' lp/lpstat; without them the Print dialog
+# offers Save as PDF.
 #
 # ISA: nothing in this tree computes its own -mcpu, so RUSTFLAGS from the
 # buildroot's makepkg.conf governs codegen -- `-C target-cpu=pwr9` for the
-# POWER9 pool and pwr8 for the baseline. Note rustc only *warns* on an
-# unrecognised target-cpu and then silently emits generic ppc64, so the name is
-# pwr8/pwr9, never power8/power9. See tools/makepkg.conf.d/00-power8.conf,
-# which asserts the substitution took.
+# POWER9 pool and pwr8 for the baseline. rustc only *warns* on an unrecognised
+# target-cpu and then silently emits generic ppc64, so the name is pwr8/pwr9,
+# never power8/power9. See tools/makepkg.conf.d/00-power8.conf, which asserts
+# the substitution took.
 
 pkgname=pdfcraft
-pkgver=0.4.0
+pkgver=0.22.0
 pkgrel=1
-_commit=a6bc63a497954af87c1cd5a2a1e72e928a11c039
+_commit=ac140f809d554981a5276d748e6193fcf4d4bdfa        # refs/tags/v0.22.0
+_i18n_commit=866aff71dd63d8369eb100b9c432b5af1400c22a   # craft-i18n.rev at v0.22.0
+_fonts_commit=b076417b5880bd4154bd22f00695b1d28c6bea83  # release.yml craft-fonts-ref at v0.22.0
+_appid=ai.storyteller.pdfcraft
 pkgdesc='PDF viewer and editor -- a clean-room reimplementation of Adobe Acrobat in Rust'
 arch=('powerpc64le')
 url='https://github.com/storytold/pdfcraft'
-license=('Apache-2.0' 'MIT')
+license=('Apache-2.0 OR MIT' 'OFL-1.1' 'CC-BY-SA-4.0')
 depends=(
   glibc
   gcc-libs
-  fontconfig
-  libxkbcommon
-  wayland
+  dbus
+  libglvnd
   libx11
+  libxcb
   libxcursor
-  libxrandr
   libxi
+  libxkbcommon
+  libxkbcommon-x11
+  wayland
   vulkan-icd-loader
-  gtk3
 )
 makedepends=(
   cargo
@@ -46,12 +73,34 @@ makedepends=(
   pkgconf
   rust
 )
-source=("$pkgname::git+$url.git#commit=$_commit")
-sha256sums=('SKIP')
+optdepends=(
+  'xdg-desktop-portal: file open/save dialogs'
+  'cups: printing to system printers'
+)
+source=("$pkgname::git+$url.git#commit=$_commit"
+        "craft-i18n::git+https://github.com/storytold/craft-i18n.git#commit=$_i18n_commit"
+        "craft-fonts::git+https://github.com/storytold/craft-fonts.git#commit=$_fonts_commit"
+        "pdfcraft-text-detection.onnx::https://ocrs-models.s3-accelerate.amazonaws.com/text-detection.onnx"
+        "pdfcraft-text-recognition.onnx::https://ocrs-models.s3-accelerate.amazonaws.com/text-recognition.onnx"
+        "cc-by-sa-4.0-legalcode.txt::https://creativecommons.org/licenses/by-sa/4.0/legalcode.txt")
+sha256sums=('SKIP'
+            'SKIP'
+            'SKIP'
+            'a917b23dbd9524b465df7e922641b3ff2981623df4ded5a0234004ef2fee7cfe'
+            '86c145c2edb96c8caed5b1ebb8f44d706408922211451c309c625157dd6061c5'
+            '28a9529c7d0bb4dc51f4bf5c116a3d16ef247a052f7591466768ddf563fd1cf5')
 options=('!lto')   # the workspace sets its own release profile
 
 prepare() {
   cd "$pkgname"
+
+  # Update check at start: default off (see UPDATE CHECK above). Asserted, so
+  # a moved line fails the build instead of shipping the check.
+  local _f=crates/ui-egui/src/app.rs
+  [[ $(grep -c '^ *update_check_at_start: true,$' "$_f") == 1 ]] || {
+    echo "ERROR: update_check_at_start default not found exactly once in $_f" >&2; return 1; }
+  sed -i 's/^\( *update_check_at_start: \)true,$/\1false,/' "$_f"
+
   export CARGO_HOME="$srcdir/cargo-home"
   cargo fetch --locked
 }
@@ -74,32 +123,61 @@ build() {
        return 1 ;;
   esac
 
+  export CRAFT_I18N_DIR="$srcdir/craft-i18n" CRAFT_I18N_REQUIRED=1
+  export CRAFT_FONTS_DIR="$srcdir/craft-fonts" CRAFT_FONTS_REQUIRED=1
   cargo build --release --frozen -p pdfcraft -p pdfcraft-cli
 
+  # OCR models, laid out as `cargo xtask models` lays them out. With the files
+  # already in place and matching, it downloads nothing.
+  local _m="$srcdir/models" _n
+  install -d "$_m"
+  for _n in text-detection.onnx text-recognition.onnx; do
+    cp "$srcdir/pdfcraft-$_n" "$_m/$_n"
+    cp "$srcdir/cc-by-sa-4.0-legalcode.txt" "$_m/$_n.LICENCE.txt"
+  done
+  CARGO_NET_OFFLINE=true cargo run --frozen -p xtask -- models "$_m"
+  [[ -s $_m/ATTRIBUTION.txt ]] || { echo "ERROR: xtask wrote no models/ATTRIBUTION.txt" >&2; return 1; }
+
+  # bq runs makepkg --nocheck, so the smoke test lives here. The CLI must
+  # start and report the packaged version.
+  local _v
+  _v=$(target/release/pdfcraft-cli --version)
+  echo "pdfcraft-cli --version: $_v"
+  [[ $_v == *"$pkgver"* ]] || { echo "ERROR: pdfcraft-cli reports '$_v', expected $pkgver" >&2; return 1; }
 }
 
 package() {
   cd "$pkgname"
-  install -Dm755 "target/release/pdfcraft"     "$pkgdir/usr/bin/pdfcraft"
-  install -Dm755 "target/release/pdfcraft-cli" "$pkgdir/usr/bin/pdfcraft-cli"
 
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
-  install -Dm644 LICENSE-MIT    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm755 target/release/pdfcraft     "$pkgdir/usr/bin/pdfcraft"
+  install -Dm755 target/release/pdfcraft-cli "$pkgdir/usr/bin/pdfcraft-cli"
 
-  # Scalable SVG only -- upstream ships no raster sizes, and hicolor's
-  # scalable/ is the right home for that.
-  install -Dm644 "assets/app-icon/pdfcraft.svg" \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/pdfcraft.svg"
+  # Upstream's desktop entry, MIME types and AppStream metadata. The metainfo
+  # is a template: package.sh substitutes @VERSION@ and @DATE@, so do the same.
+  local _p=packaging/linux
+  install -Dm644 "$_p/$_appid.desktop"  "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "$_p/$_appid.mime.xml" "$pkgdir/usr/share/mime/packages/$_appid.xml"
+  install -d "$pkgdir/usr/share/metainfo"
+  sed -e "s/@VERSION@/$pkgver/g" \
+      -e "s/@DATE@/$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%d)/g" \
+      "$_p/$_appid.metainfo.xml.in" \
+      > "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
 
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/pdfcraft.desktop" <<-DESKTOP
-	[Desktop Entry]
-	Type=Application
-	Name=PDFCraft
-	GenericName=PDF viewer and editor
-	Comment=PDF viewer and editor
-	Exec=pdfcraft
-	Icon=pdfcraft
-	Terminal=false
-	Categories=Office;Viewer;
-	DESKTOP
+  install -d "$pkgdir/usr/share/icons"
+  cp -R --no-preserve=ownership assets/app-icon/hicolor "$pkgdir/usr/share/icons/"
+
+  install -d "$pkgdir/usr/share/pdfcraft/models"
+  install -m644 "$srcdir"/models/* "$pkgdir/usr/share/pdfcraft/models/"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  local _f _d="$pkgdir/usr/share/licenses/$pkgname"
+  for _f in LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md; do
+    install -Dm644 "$_f" "$_d/$_f"
+  done
+  cp -R --no-preserve=ownership licenses "$_d/"
+  # The embedded craft-fonts faces carry their OFL texts, named as package.sh
+  # names them (copy_font_licences).
+  for _f in "$srcdir"/craft-fonts/fonts/*/OFL.txt; do
+    install -Dm644 "$_f" "$_d/OFL-$(basename "$(dirname "$_f")").txt"
+  done
 }

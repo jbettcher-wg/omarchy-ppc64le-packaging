@@ -1,44 +1,58 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 #
-# Word reimplemented in Rust, from the storytold suite. Native
-# egui/eframe with wgpu for the canvas -- no webview, no Electron, no bundled
-# JS toolchain, which is why this ports by recompiling rather than by patching.
+# WordCraft, from the storytold craft suite: native Rust, egui/eframe with wgpu
+# for the canvas -- no webview, no Electron, no bundled JS toolchain, which is why
+# this ports by recompiling rather than by patching.
 #
-# The workspace holds four kinds of crate and we want two of them:
-#   wordcraft       the GUI application
-#   wordcraft-cli   the command line tool
-#   wordcraft-web   a wasm32 target -- not built here
-#   xtask           repo build tooling -- not built here
-# `cargo build --workspace` would take all four and fail on the wasm one, so
-# the packages are named explicitly.
+# The workspace is crates/*, apps/* and xtask. We build wordcraft (the GUI) and
+# wordcraft-cli, exactly as upstream's packaging/linux/package.sh does;
+# apps/wordcraft-web is a wasm32 target, so the packages are named explicitly.
+#
+# BUILD INPUTS: upstream's releases embed repositories that are not cargo
+# dependencies, read by build.rs from environment variables. We pin them where
+# the v0.19.1 tag pins them and make them required, as the release workflow does:
+#   craft-i18n   craft-i18n.rev                       CRAFT_I18N_DIR
+#   craft-fonts  .github/workflows/release.yml        CRAFT_FONTS_DIR
+#                (craft-fonts-ref)
+#
+# UPDATE CHECK: craft-update asks api.github.com for releases at start and offers
+# whatever is newer, with no regard to the architecture -- there are no ppc64le
+# release assets, and a pacman install is updated by pacman.
+# WordCraft has no preference for it, so we stop main.rs turning the startup
+# check on; Help > Check for Updates still works.
 #
 # ISA: nothing in this tree computes its own -mcpu, so RUSTFLAGS from the
 # buildroot's makepkg.conf governs codegen -- `-C target-cpu=pwr9` for the
-# POWER9 pool and pwr8 for the baseline. Note rustc only *warns* on an
-# unrecognised target-cpu and then silently emits generic ppc64, so the name is
-# pwr8/pwr9, never power8/power9. See tools/makepkg.conf.d/00-power8.conf,
-# which asserts the substitution took.
+# POWER9 pool and pwr8 for the baseline. rustc only *warns* on an unrecognised
+# target-cpu and then silently emits generic ppc64, so the name is pwr8/pwr9,
+# never power8/power9. See tools/makepkg.conf.d/00-power8.conf, which asserts
+# the substitution took.
 
 pkgname=wordcraft
-pkgver=0.3.0
+pkgver=0.19.1
 pkgrel=1
-_commit=7584b9b2930ffddfe7db96b6eba977262e55135c
-pkgdesc='Word processor -- a clean-room reimplementation of Adobe Word in Rust'
+_commit=5d658dc033f3139926839bffd6ae0eef558c210c        # refs/tags/v0.19.1
+_i18n_commit=e56d26244bbac099bfd42e23fb12f78a4be418a7   # craft-i18n.rev at v0.19.1
+_fonts_commit=b076417b5880bd4154bd22f00695b1d28c6bea83  # release.yml craft-fonts-ref at v0.19.1
+_appid=ai.storyteller.wordcraft
+pkgdesc='Write and design documents; open and save Word files'
 arch=('powerpc64le')
 url='https://github.com/storytold/wordcraft'
-license=('Apache-2.0' 'MIT')
+license=('Apache-2.0 OR MIT' 'OFL-1.1')
 depends=(
   glibc
   gcc-libs
-  fontconfig
-  libxkbcommon
-  wayland
+  dbus
+  fontconfig           # yeslogic-fontconfig-sys, dlopen
+  libglvnd
   libx11
+  libxcb
   libxcursor
-  libxrandr
   libxi
+  libxkbcommon
+  libxkbcommon-x11
+  wayland
   vulkan-icd-loader
-  gtk3
 )
 makedepends=(
   cargo
@@ -46,12 +60,27 @@ makedepends=(
   pkgconf
   rust
 )
-source=("$pkgname::git+$url.git#commit=$_commit")
-sha256sums=('SKIP')
+optdepends=(
+  'xdg-desktop-portal: file open/save dialogs'
+)
+source=("$pkgname::git+$url.git#commit=$_commit"
+        "craft-i18n::git+https://github.com/storytold/craft-i18n.git#commit=$_i18n_commit"
+        "craft-fonts::git+https://github.com/storytold/craft-fonts.git#commit=$_fonts_commit")
+sha256sums=('SKIP'
+            'SKIP'
+            'SKIP')
 options=('!lto')   # the workspace sets its own release profile
 
 prepare() {
   cd "$pkgname"
+
+  # No startup update check (see UPDATE CHECK above). Asserted, so a moved line
+  # fails the build instead of shipping the check.
+  local _f=apps/wordcraft/src/main.rs
+  [[ $(grep -c '^ *app\.set_startup_update_check(true);$' "$_f") == 1 ]] || {
+    echo "ERROR: 'app.set_startup_update_check(true);' not found exactly once in $_f" >&2; return 1; }
+  sed -i 's/^\( *\)app\.set_startup_update_check(true);$/\1app.set_startup_update_check(false);/' "$_f"
+
   export CARGO_HOME="$srcdir/cargo-home"
   cargo fetch --locked
 }
@@ -74,32 +103,47 @@ build() {
        return 1 ;;
   esac
 
-  cargo build --release --frozen -p wordcraft -p wordcraft-cli
+  export CRAFT_I18N_DIR="$srcdir/craft-i18n" CRAFT_I18N_REQUIRED=1
+  export CRAFT_FONTS_DIR="$srcdir/craft-fonts" CRAFT_FONTS_REQUIRED=1
+  cargo build --release --frozen -p $pkgname -p $pkgname-cli
 
+  # bq runs makepkg --nocheck, so the smoke test lives here. The CLI must start
+  # and report the packaged version.
+  local _v
+  _v=$(target/release/$pkgname-cli --version)
+  echo "$pkgname-cli --version: $_v"
+  [[ $_v == *"$pkgver"* ]] || { echo "ERROR: $pkgname-cli reports '$_v', expected $pkgver" >&2; return 1; }
 }
 
 package() {
   cd "$pkgname"
-  install -Dm755 "target/release/wordcraft"     "$pkgdir/usr/bin/wordcraft"
-  install -Dm755 "target/release/wordcraft-cli" "$pkgdir/usr/bin/wordcraft-cli"
 
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
-  install -Dm644 LICENSE-MIT    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm755 target/release/$pkgname     "$pkgdir/usr/bin/$pkgname"
+  install -Dm755 target/release/$pkgname-cli "$pkgdir/usr/bin/$pkgname-cli"
 
-  # Scalable SVG only -- upstream ships no raster sizes, and hicolor's
-  # scalable/ is the right home for that.
-  install -Dm644 "assets/app-icon/wordcraft.svg" \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/wordcraft.svg"
+  # Upstream's desktop entry, MIME types and AppStream metadata. The metainfo is a
+  # template: package.sh substitutes @VERSION@ and @DATE@, so do the same.
+  local _p=packaging/linux
+  install -Dm644 "$_p/$_appid.desktop"  "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "$_p/$_appid.mime.xml" "$pkgdir/usr/share/mime/packages/$_appid.xml"
+  install -d "$pkgdir/usr/share/metainfo"
+  sed -e "s/@VERSION@/$pkgver/g" \
+      -e "s/@DATE@/$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%d)/g" \
+      "$_p/$_appid.metainfo.xml.in" \
+      > "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
 
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/wordcraft.desktop" <<-DESKTOP
-	[Desktop Entry]
-	Type=Application
-	Name=WordCraft
-	GenericName=Word processor
-	Comment=Word processor
-	Exec=wordcraft
-	Icon=wordcraft
-	Terminal=false
-	Categories=Office;WordProcessor;
-	DESKTOP
+  install -d "$pkgdir/usr/share/icons"
+  cp -R --no-preserve=ownership assets/app-icon/hicolor "$pkgdir/usr/share/icons/"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  local _f _d="$pkgdir/usr/share/licenses/$pkgname"
+  for _f in LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md; do
+    install -Dm644 "$_f" "$_d/$_f"
+  done
+  [[ ! -d licenses ]] || cp -R --no-preserve=ownership licenses "$_d/"
+  # The embedded craft-fonts faces carry their OFL texts, named as package.sh
+  # names them (copy_font_licences).
+  for _f in "$srcdir"/craft-fonts/fonts/*/OFL.txt; do
+    install -Dm644 "$_f" "$_d/OFL-$(basename "$(dirname "$_f")").txt"
+  done
 }

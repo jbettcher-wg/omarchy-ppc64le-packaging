@@ -1,44 +1,51 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 #
-# Pro Tools reimplemented in Rust, from the storytold suite. Native
-# egui/eframe with wgpu for the canvas -- no webview, no Electron, no bundled
-# JS toolchain, which is why this ports by recompiling rather than by patching.
+# SoundCraft, from the storytold craft suite: native Rust, egui/eframe with wgpu
+# for the canvas -- no webview, no Electron, no bundled JS toolchain, which is why
+# this ports by recompiling rather than by patching.
 #
-# The workspace holds four kinds of crate and we want two of them:
-#   soundcraft      the GUI application
-#   soundcraft-cli  the command line tool
-#   soundcraft-web  a wasm32 target -- not built here
-#   xtask           repo build tooling -- not built here
-# `cargo build --workspace` would take all four and fail on the wasm one, so
-# the packages are named explicitly.
+# The workspace is crates/*, apps/* and xtask. We build soundcraft (the GUI) and
+# soundcraft-cli, exactly as upstream's packaging/linux/package.sh does;
+# apps/soundcraft-web is a wasm32 target, so the packages are named explicitly.
+#
+# UPDATE CHECK: craft-update asks api.github.com for releases at start and offers
+# whatever is newer, with no regard to the architecture -- there are no ppc64le
+# release assets, and a pacman install is updated by pacman.
+# SoundCraft has no preference for it, so we stop main.rs turning the startup
+# check on; Help > Check for Updates still works.
+#
+# MAN PAGES: soundcraft-cli's man pages and shell completions come from its
+# man-and-completions example, built and run here as package.sh does.
 #
 # ISA: nothing in this tree computes its own -mcpu, so RUSTFLAGS from the
 # buildroot's makepkg.conf governs codegen -- `-C target-cpu=pwr9` for the
-# POWER9 pool and pwr8 for the baseline. Note rustc only *warns* on an
-# unrecognised target-cpu and then silently emits generic ppc64, so the name is
-# pwr8/pwr9, never power8/power9. See tools/makepkg.conf.d/00-power8.conf,
-# which asserts the substitution took.
+# POWER9 pool and pwr8 for the baseline. rustc only *warns* on an unrecognised
+# target-cpu and then silently emits generic ppc64, so the name is pwr8/pwr9,
+# never power8/power9. See tools/makepkg.conf.d/00-power8.conf, which asserts
+# the substitution took.
 
 pkgname=soundcraft
-pkgver=0.3.0
+pkgver=0.20.1
 pkgrel=1
-_commit=c51e5d5ec52f11c6264b72e26661fa712feb5345
-pkgdesc='Digital audio workstation -- a clean-room reimplementation of Adobe Pro Tools in Rust'
+_commit=a52bbdccbe15342f44e0de1906bf71a621e7a68f        # refs/tags/v0.20.1
+_appid=ai.storyteller.soundcraft
+pkgdesc='Record, edit and mix audio and MIDI'
 arch=('powerpc64le')
 url='https://github.com/storytold/soundcraft'
-license=('Apache-2.0' 'MIT')
+license=('Apache-2.0 OR MIT')
 depends=(
   glibc
   gcc-libs
-  fontconfig
-  libxkbcommon
-  wayland
+  dbus
+  libglvnd
   libx11
+  libxcb
   libxcursor
-  libxrandr
   libxi
+  libxkbcommon
+  libxkbcommon-x11
+  wayland
   vulkan-icd-loader
-  gtk3
   alsa-lib
 )
 makedepends=(
@@ -47,12 +54,23 @@ makedepends=(
   pkgconf
   rust
 )
+optdepends=(
+  'xdg-desktop-portal: file open/save dialogs'
+)
 source=("$pkgname::git+$url.git#commit=$_commit")
 sha256sums=('SKIP')
 options=('!lto')   # the workspace sets its own release profile
 
 prepare() {
   cd "$pkgname"
+
+  # No startup update check (see UPDATE CHECK above). Asserted, so a moved line
+  # fails the build instead of shipping the check.
+  local _f=apps/soundcraft/src/main.rs
+  [[ $(grep -c '^ *app\.set_startup_update_check(true);$' "$_f") == 1 ]] || {
+    echo "ERROR: 'app.set_startup_update_check(true);' not found exactly once in $_f" >&2; return 1; }
+  sed -i 's/^\( *\)app\.set_startup_update_check(true);$/\1app.set_startup_update_check(false);/' "$_f"
+
   export CARGO_HOME="$srcdir/cargo-home"
   cargo fetch --locked
 }
@@ -75,32 +93,49 @@ build() {
        return 1 ;;
   esac
 
-  cargo build --release --frozen -p soundcraft -p soundcraft-cli
+  cargo build --release --frozen -p $pkgname -p $pkgname-cli --bins \
+    --example man-and-completions
+  rm -rf "$srcdir/cli-docs"
+  target/release/examples/man-and-completions "$srcdir/cli-docs"
 
+  # bq runs makepkg --nocheck, so the smoke test lives here. The CLI must start
+  # and report the packaged version.
+  local _v
+  _v=$(target/release/$pkgname-cli --version)
+  echo "$pkgname-cli --version: $_v"
+  [[ $_v == *"$pkgver"* ]] || { echo "ERROR: $pkgname-cli reports '$_v', expected $pkgver" >&2; return 1; }
 }
 
 package() {
   cd "$pkgname"
-  install -Dm755 "target/release/soundcraft"     "$pkgdir/usr/bin/soundcraft"
-  install -Dm755 "target/release/soundcraft-cli" "$pkgdir/usr/bin/soundcraft-cli"
 
-  install -Dm644 LICENSE-APACHE "$pkgdir/usr/share/licenses/$pkgname/LICENSE-APACHE"
-  install -Dm644 LICENSE-MIT    "$pkgdir/usr/share/licenses/$pkgname/LICENSE-MIT"
+  install -Dm755 target/release/$pkgname     "$pkgdir/usr/bin/$pkgname"
+  install -Dm755 target/release/$pkgname-cli "$pkgdir/usr/bin/$pkgname-cli"
 
-  # Scalable SVG only -- upstream ships no raster sizes, and hicolor's
-  # scalable/ is the right home for that.
-  install -Dm644 "assets/app-icon/icon.svg" \
-    "$pkgdir/usr/share/icons/hicolor/scalable/apps/soundcraft.svg"
+  # Upstream's desktop entry, MIME types and AppStream metadata. The metainfo is a
+  # template: package.sh substitutes @VERSION@ and @DATE@, so do the same.
+  local _p=packaging/linux
+  install -Dm644 "$_p/$_appid.desktop"  "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "$_p/$_appid.mime.xml" "$pkgdir/usr/share/mime/packages/$_appid.xml"
+  install -d "$pkgdir/usr/share/metainfo"
+  sed -e "s/@VERSION@/$pkgver/g" \
+      -e "s/@DATE@/$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%d)/g" \
+      "$_p/$_appid.metainfo.xml.in" \
+      > "$pkgdir/usr/share/metainfo/$_appid.metainfo.xml"
 
-  install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/soundcraft.desktop" <<-DESKTOP
-	[Desktop Entry]
-	Type=Application
-	Name=SoundCraft
-	GenericName=Digital audio workstation
-	Comment=Digital audio workstation
-	Exec=soundcraft
-	Icon=soundcraft
-	Terminal=false
-	Categories=AudioVideo;Audio;AudioVideoEditing;
-	DESKTOP
+  install -d "$pkgdir/usr/share/icons"
+  cp -R --no-preserve=ownership assets/app-icon/hicolor "$pkgdir/usr/share/icons/"
+
+  local _c="$srcdir/cli-docs"
+  install -Dm644 -t "$pkgdir/usr/share/man/man1" "$_c"/*.1
+  install -Dm644 "$_c/$pkgname-cli.bash" "$pkgdir/usr/share/bash-completion/completions/$pkgname-cli"
+  install -Dm644 "$_c/_$pkgname-cli"     "$pkgdir/usr/share/zsh/site-functions/_$pkgname-cli"
+  install -Dm644 "$_c/$pkgname-cli.fish" "$pkgdir/usr/share/fish/vendor_completions.d/$pkgname-cli.fish"
+
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  local _f _d="$pkgdir/usr/share/licenses/$pkgname"
+  for _f in LICENSE-APACHE LICENSE-MIT NOTICE ATTRIBUTION.md; do
+    install -Dm644 "$_f" "$_d/$_f"
+  done
+  [[ ! -d licenses ]] || cp -R --no-preserve=ownership licenses "$_d/"
 }

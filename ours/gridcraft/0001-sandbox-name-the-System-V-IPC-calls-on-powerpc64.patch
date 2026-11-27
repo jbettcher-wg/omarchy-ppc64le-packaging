@@ -1,0 +1,116 @@
+From 2f6268b13ee7b486ef0949207e84a1e91493d623 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Thu, 26 Nov 2026 10:31:14 -0600
+Subject: [PATCH] sandbox: name the System V IPC calls on powerpc64
+
+The `libc` crate (0.2.190) defines no SYS_shm*, SYS_msg* or SYS_sem*
+constants for powerpc64, so gridcraft-sandbox did not compile there.
+The kernel gave these calls numbers of their own on powerpc only in
+Linux 5.1 (392-402 in arch/powerpc/kernel/syscalls/syscall.tbl);
+before that they all went through the multiplexed ipc() call, and
+semop still has no number of its own.
+
+Take the kernel's numbers on powerpc64, with ipc standing in for
+semop, and libc's names everywhere else. Behaviour is unchanged: arch()
+still offers no seccomp filter on powerpc64, so the sandbox reports
+itself unsupported and launch_command refuses, as on Windows, FreeBSD
+and riscv64.
+---
+ crates/sandbox/src/linux.rs | 67 ++++++++++++++++++++++++++++---------
+ 1 file changed, 51 insertions(+), 16 deletions(-)
+
+diff --git a/crates/sandbox/src/linux.rs b/crates/sandbox/src/linux.rs
+index 9866e034f..a03603456 100644
+--- a/crates/sandbox/src/linux.rs
++++ b/crates/sandbox/src/linux.rs
+@@ -38,6 +38,41 @@ const SYS_KEXEC_FILE_LOAD: libc::c_long = 294;
+ #[cfg(not(target_arch = "riscv64"))]
+ const SYS_KEXEC_FILE_LOAD: libc::c_long = libc::SYS_kexec_file_load;
+ 
++/// System V IPC. `libc` (0.2.190) names none of these calls on powerpc64: the kernel gave them
++/// numbers of their own there only in Linux 5.1 (arch/powerpc/kernel/syscalls/syscall.tbl). Until
++/// then every one went through the multiplexed `ipc` call, and `semop` still has no number of its
++/// own, so on powerpc64 `ipc` stands in for it.
++#[cfg(target_arch = "powerpc64")]
++mod sysv {
++    pub const SHMGET: libc::c_long = 395;
++    pub const SHMAT: libc::c_long = 397;
++    pub const SHMCTL: libc::c_long = 396;
++    pub const SHMDT: libc::c_long = 398;
++    pub const MSGGET: libc::c_long = 399;
++    pub const MSGSND: libc::c_long = 400;
++    pub const MSGRCV: libc::c_long = 401;
++    pub const MSGCTL: libc::c_long = 402;
++    pub const SEMGET: libc::c_long = 393;
++    pub const SEMOP: libc::c_long = libc::SYS_ipc;
++    pub const SEMCTL: libc::c_long = 394;
++    pub const SEMTIMEDOP: libc::c_long = 392;
++}
++#[cfg(not(target_arch = "powerpc64"))]
++mod sysv {
++    pub const SHMGET: libc::c_long = libc::SYS_shmget;
++    pub const SHMAT: libc::c_long = libc::SYS_shmat;
++    pub const SHMCTL: libc::c_long = libc::SYS_shmctl;
++    pub const SHMDT: libc::c_long = libc::SYS_shmdt;
++    pub const MSGGET: libc::c_long = libc::SYS_msgget;
++    pub const MSGSND: libc::c_long = libc::SYS_msgsnd;
++    pub const MSGRCV: libc::c_long = libc::SYS_msgrcv;
++    pub const MSGCTL: libc::c_long = libc::SYS_msgctl;
++    pub const SEMGET: libc::c_long = libc::SYS_semget;
++    pub const SEMOP: libc::c_long = libc::SYS_semop;
++    pub const SEMCTL: libc::c_long = libc::SYS_semctl;
++    pub const SEMTIMEDOP: libc::c_long = libc::SYS_semtimedop;
++}
++
+ pub fn support() -> Support {
+     match arch() {
+         Some(_) => Support::Available("Landlock and seccomp (checked again at each launch)".into()),
+@@ -164,18 +199,18 @@ fn denied_calls() -> Vec<libc::c_long> {
+         libc::SYS_move_pages,
+         // System V shared memory, message queues and semaphores: a segment or queue this user can
+         // open holds what another process put there, and no path rule covers them.
+-        libc::SYS_shmget,
+-        libc::SYS_shmat,
+-        libc::SYS_shmctl,
+-        libc::SYS_shmdt,
+-        libc::SYS_msgget,
+-        libc::SYS_msgsnd,
+-        libc::SYS_msgrcv,
+-        libc::SYS_msgctl,
+-        libc::SYS_semget,
+-        libc::SYS_semop,
+-        libc::SYS_semctl,
+-        libc::SYS_semtimedop,
++        sysv::SHMGET,
++        sysv::SHMAT,
++        sysv::SHMCTL,
++        sysv::SHMDT,
++        sysv::MSGGET,
++        sysv::MSGSND,
++        sysv::MSGRCV,
++        sysv::MSGCTL,
++        sysv::SEMGET,
++        sysv::SEMOP,
++        sysv::SEMCTL,
++        sysv::SEMTIMEDOP,
+         // What changes a file without Landlock having a right for it: permissions, owner, extended
+         // attributes, times and flags, by path or by descriptor, on any file this user owns.
+         libc::SYS_fchmod,
+@@ -401,10 +436,10 @@ mod tests {
+             libc::SYS_get_robust_list,
+             libc::SYS_migrate_pages,
+             libc::SYS_move_pages,
+-            libc::SYS_shmget,
+-            libc::SYS_shmat,
+-            libc::SYS_msgget,
+-            libc::SYS_semget,
++            sysv::SHMGET,
++            sysv::SHMAT,
++            sysv::MSGGET,
++            sysv::SEMGET,
+             libc::SYS_mq_open,
+             libc::SYS_mq_unlink,
+             libc::SYS_mq_timedsend,
+-- 
+2.56.1
+
