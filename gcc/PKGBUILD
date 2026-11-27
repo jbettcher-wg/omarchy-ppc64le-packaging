@@ -18,6 +18,17 @@
 #    every long double -> integer conversion on POWER8. The POWER9 lane keeps
 #    gcc's built-in (power8) default for plain `gcc`.
 #  * CET is x86. SFrame/hwasan likewise.
+#  * 0001-rs6000-Cost-integer-vector-multiply.patch (ours, not upstream yet):
+#    rs6000_rtx_costs priced a vector multiply's CONST_VECTOR operand one
+#    element at a time, so every integer vector multiply by a constant became
+#    a vspltisw/vslw/vadduwm chain instead of one vmuluwm (2.5x the throughput
+#    on POWER9), in vectorized loops and vec_mul alike; the same for V8HI
+#    (vmladduhm) and, on POWER10, V2DI (vmulld). The patch costs it as one
+#    multiply; cheap constants (x * 3) still become a shift and an add.
+#    Bootstrapped (stage 2 = stage 3) and regtested at --with-cpu=power8 and
+#    power9 against the same tree without it, 2026-11-27: of ~565k results
+#    each (gcc, g++, gfortran, libstdc++, libgomp, libatomic, libitm) the only
+#    changes are its own two tests' six checks, FAIL -> PASS.
 # Maintainer: Giancarlo Razzolini <grazzolini@archlinux.org>
 # Maintainer: Frederik Schwan <freswa at archlinux dot org>
 # Contributor:  Bartłomiej Piotrowski <bpiotrowski@archlinux.org>
@@ -71,7 +82,7 @@ if [[ ${CARCH} != x86_64 ]]; then
 fi
 pkgver=16.2.1+r23+gd564253eb6c8
 _commit=d564253eb6c859e266d3cae18e82fb4db9a88316
-pkgrel=1
+pkgrel=1.1
 pkgdesc='The GNU Compiler Collection'
 arch=(x86_64 powerpc64le)
 license=(
@@ -119,6 +130,8 @@ sha256sums=('c4def1816bc86f2bb981deb958a572ca63eb0ef784418f0414f1071a4efee44d'
             '44ea973558842f3f4bd666bdaf6e810fd7b7c7bd36b5cc4c69f93d2cd0124fc7'
             '1773f5137f08ac1f48f0f7297e324d5d868d55201c03068670ee4602babdef2f'
             '838e14d4ef76079107a5373316598025915eaf747a10522ec9f8842125ca9a8e')
+source_powerpc64le=(0001-rs6000-Cost-integer-vector-multiply.patch)
+sha256sums_powerpc64le=('fdc8050791cb9970d7e06efe7a4b6d4b96c3826ca86a56ea40795c73cfc3f75f')
 pkgver() {
   cd gcc
   echo "$(cat gcc/BASE-VER)+$(git describe --abbrev=12 --tags | sed 's/[^-]*-[^-]*-//;s/[^-]*-/r&/;s/-/+/g;s/_/./')"
@@ -138,6 +151,11 @@ prepare() {
 
   # tune branch prediction cost
   patch -Np1 < ../tune_branch_prediction_cost.patch
+
+  # Omarchy ppc64le: integer vector multiply by a constant (see the header)
+  if [[ ${CARCH} == powerpc64le ]]; then
+    patch -Np1 < ../0001-rs6000-Cost-integer-vector-multiply.patch
+  fi
 
   mkdir -p "$srcdir"/gcc-build
   mkdir -p "$srcdir"/libgccjit-build

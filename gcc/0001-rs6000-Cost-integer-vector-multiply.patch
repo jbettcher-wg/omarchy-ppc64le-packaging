@@ -1,0 +1,165 @@
+From ce22079486d1db56d1fb23cc00423de085180c84 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Fri, 27 Nov 2026 00:36:07 -0600
+Subject: [PATCH] rs6000: Cost integer vector multiply
+
+rs6000_rtx_costs has no case for a vector MULT.  It takes the scalar
+path, which sets mulsi and returns false, so rtx_cost goes on to add the
+cost of each operand, and a CONST_VECTOR operand is costed element by
+element.  The multiply of a register by a constant splat then looks so
+expensive that expand_mult always prefers synth_mult's shift and add
+sequence: x * 1567 on V4SImode becomes three vspltisw, three vslw and
+three vadduwm/vsubuwm instead of one vspltisw (or a load) and one
+vmuluwm.  This happens in vectorized loops and in explicit vector code
+(vec_mul with a vec_splats operand) alike, at -O2 and -O3, for Power8
+and Power9.
+
+On Power9 the vmuluwm form has 2.5 times the throughput (1.68 against
+4.3 cycles per multiply) and well under half the latency (9.2 against
+20.6 cycles).  The same applies to V8HImode, where vmladduhm is one
+instruction, and on Power10 to V2DImode and vmulld.
+
+Cost these multiplies as the scalar multiply plus one instruction for a
+constant operand, which is a single splat or constant pool load, and
+return true so the operand is not costed again.  Constants that
+synthesize in a sequence cheaper than that, such as x * 3, still do.
+
+gcc/ChangeLog:
+
+	* config/rs6000/rs6000.cc (rs6000_rtx_costs) <case MULT>: Cost
+	V8HImode, V4SImode for TARGET_P8_VECTOR and V2DImode for
+	TARGET_POWER10 as one multiply instruction plus the operands.
+
+gcc/testsuite/ChangeLog:
+
+	* gcc.target/powerpc/vec-mul-const-1.c: New test.
+	* gcc.target/powerpc/vec-mul-const-2.c: New test.
+---
+ gcc/config/rs6000/rs6000.cc                   | 19 +++++++
+ .../gcc.target/powerpc/vec-mul-const-1.c      | 55 +++++++++++++++++++
+ .../gcc.target/powerpc/vec-mul-const-2.c      | 21 +++++++
+ 3 files changed, 95 insertions(+)
+ create mode 100644 gcc/testsuite/gcc.target/powerpc/vec-mul-const-1.c
+ create mode 100644 gcc/testsuite/gcc.target/powerpc/vec-mul-const-2.c
+
+diff --git a/gcc/config/rs6000/rs6000.cc b/gcc/config/rs6000/rs6000.cc
+index e60a99b6485..54ba67a15fb 100644
+--- a/gcc/config/rs6000/rs6000.cc
++++ b/gcc/config/rs6000/rs6000.cc
+@@ -22502,6 +22502,25 @@ rs6000_rtx_costs (rtx x, machine_mode mode, int outer_code,
+       return false;
+ 
+     case MULT:
++      /* An integer vector multiply that is one instruction (vmladduhm,
++	 vmuluwm on ISA 2.07, vmulld on ISA 3.1).  A constant operand is one
++	 splat or one load, not a constant per element: priced as the
++	 generic code would price it, the MULT of a CONST_VECTOR looks so
++	 dear that expand_mult synthesizes chains of shifts and adds six or
++	 more instructions long, 2.5x slower in throughput and 2.2x in
++	 latency than vmuluwm on POWER9.  */
++      if (mode == V8HImode
++	  || (mode == V4SImode && TARGET_P8_VECTOR)
++	  || (mode == V2DImode && TARGET_POWER10))
++	{
++	  *total = rs6000_cost->mulsi;
++	  if (CONSTANT_P (XEXP (x, 1)))
++	    *total += COSTS_N_INSNS (1);
++	  else
++	    *total += rtx_cost (XEXP (x, 1), mode, MULT, 1, speed);
++	  *total += rtx_cost (XEXP (x, 0), mode, MULT, 0, speed);
++	  return true;
++	}
+       if (CONST_INT_P (XEXP (x, 1))
+ 	  && satisfies_constraint_I (XEXP (x, 1)))
+ 	{
+diff --git a/gcc/testsuite/gcc.target/powerpc/vec-mul-const-1.c b/gcc/testsuite/gcc.target/powerpc/vec-mul-const-1.c
+new file mode 100644
+index 00000000000..6946d8d7a1f
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/powerpc/vec-mul-const-1.c
+@@ -0,0 +1,55 @@
++/* { dg-do compile } */
++/* { dg-options "-mdejagnu-cpu=power8 -mvsx -O2 -ftree-vectorize -fno-vect-cost-model -fno-unroll-loops" } */
++/* { dg-require-effective-target powerpc_vsx } */
++
++/* An integer vector multiply by a constant is a splat or a load and one
++   vmuluwm (ISA 2.07) or vmladduhm.  rs6000_rtx_costs used to price the
++   CONST_VECTOR operand as one constant per element, so expand_mult chose a
++   chain of vspltisw/vslw/vadduwm/vsubuwm instead, both in vectorized loops
++   and in explicit vector code.  */
++
++#include <altivec.h>
++
++#define N 128
++
++extern signed int si_a[N], si_c[N];
++extern unsigned int ui_a[N], ui_c[N];
++extern signed short hi_a[N], hi_c[N];
++
++__attribute__ ((noipa)) void
++test_si ()
++{
++  for (int i = 0; i < N; i++)
++    si_c[i] = si_a[i] * 1567;
++}
++
++__attribute__ ((noipa)) void
++test_ui ()
++{
++  for (int i = 0; i < N; i++)
++    ui_c[i] = ui_a[i] * 3784u;
++}
++
++__attribute__ ((noipa)) void
++test_hi ()
++{
++  for (int i = 0; i < N; i++)
++    hi_c[i] = hi_a[i] * 1567;
++}
++
++vector signed int
++test_v4si (vector signed int x)
++{
++  return vec_mul (x, vec_splats (1567));
++}
++
++vector signed short
++test_v8hi (vector signed short x)
++{
++  return vec_mul (x, vec_splats ((signed short) 1567));
++}
++
++/* { dg-final { scan-assembler-times {\mvmuluwm\M} 3 } } */
++/* { dg-final { scan-assembler-times {\mvmladduhm\M} 2 } } */
++/* { dg-final { scan-assembler-not {\mvslw\M} } } */
++/* { dg-final { scan-assembler-not {\mvslh\M} } } */
+diff --git a/gcc/testsuite/gcc.target/powerpc/vec-mul-const-2.c b/gcc/testsuite/gcc.target/powerpc/vec-mul-const-2.c
+new file mode 100644
+index 00000000000..8d348d18ab8
+--- /dev/null
++++ b/gcc/testsuite/gcc.target/powerpc/vec-mul-const-2.c
+@@ -0,0 +1,21 @@
++/* { dg-do compile } */
++/* { dg-options "-mdejagnu-cpu=power10 -mvsx -O2 -ftree-vectorize -fno-vect-cost-model -fno-unroll-loops" } */
++/* { dg-require-effective-target powerpc_vsx } */
++/* { dg-require-effective-target power10_ok } */
++
++/* A V2DI multiply by a constant is one vmulld on ISA 3.1, not a chain of
++   vsld and vaddudm/vsubudm; see vec-mul-const-1.c.  */
++
++#define N 128
++
++extern signed long long di_a[N], di_c[N];
++
++__attribute__ ((noipa)) void
++test_di ()
++{
++  for (int i = 0; i < N; i++)
++    di_c[i] = di_a[i] * 1567;
++}
++
++/* { dg-final { scan-assembler-times {\mvmulld\M} 1 } } */
++/* { dg-final { scan-assembler-not {\mvsld\M} } } */
+-- 
+2.56.1
+
