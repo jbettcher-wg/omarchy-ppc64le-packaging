@@ -19,7 +19,7 @@
 
 pkgname=chromium
 pkgver=158.0.8127.88
-pkgrel=1
+pkgrel=2
 _launcher_ver=8
 _manual_clone=0
 _system_clang=1
@@ -173,6 +173,8 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         ppc64le-v8-silence-nan-after-arithmetic.patch
         ppc64le-v8-changeint32-redundant-extsw.patch
         ppc64le-v8-simd-nearestint.patch
+        ppc64le-v8-cpu-probe-getauxval.patch
+        ppc64le-v8-regexp-codegen.patch
         ppc64le-libaom-calc-centroids-rtcd.patch)
 sha256sums=('76f5aa94996e31a59b9aa01944c5bdc181043ff58553aff572f9d5750acd326d'
             'SKIP'
@@ -217,6 +219,8 @@ sha256sums=('76f5aa94996e31a59b9aa01944c5bdc181043ff58553aff572f9d5750acd326d'
             'd0700aa8c5929f91b38a9bd4aed4947be09173a338dadedb30bd3da3caabf66f'
             '4f177124eb9b73a1960ac1c1b6ec1882c6ff4af4e2404933edc99288fa7a2cdf'
             '15516f00cf96da79c7e3edda73644e9af39e57aeab6da3ad885d9a040f4cbd40'
+            '2dda7bc39c2f1b258201a747db12285c3a440f014715882d76328092c378de25'
+            '5e97e71f91c78cd1fb7da772529dab771597589a105f54886885f45e9256007f'
             '3d8e028ff748cf8f482359c2da51d1f4c2f2556487cdecb68c7d3be89ccd2110')
 
 if (( _manual_clone )); then
@@ -515,6 +519,15 @@ prepare() {
     # also gates wasm f32x4.nearest / f64x2.nearest onto Simd128Unary nodes
     # whose ppc64 visitors were UNREACHABLE(). It must stay after that patch.
     #
+    # cpu-probe-getauxval (new in 158-2) switches CPU::DetectFeatures() from
+    # fopen("/proc/self/auxv") -- which fails inside the chrooted renderer
+    # sandbox -- to getauxval(AT_HWCAP2), and teaches CpuFeaturesImpliedByCompiler
+    # about _ARCH_PWR9/_ARCH_PWR10 so mksnapshot matches the target lane.
+    # regexp-codegen (new in 158-2, must stay after regexp-simd-scans) adds
+    # X-form indexed char loads, immediate andi./subi range/mask checks, shared
+    # EmitBacktrack(), kRegExpCalleeSaved scratch exclusion, and runtime-gated
+    # ISA 3.0 mtvsrdd/cnttzd fast paths with ISA 2.07 POWER8 fallbacks.
+    #
     # Must come after the loadpc conditional above: 8 of these files are
     # shared with it, and that is the order verified against the real
     # extracted tree on both lanes.
@@ -525,7 +538,8 @@ prepare() {
                maglev-correctness regexp-simd-scans \
                select-roundtieseven-minmax single-bc-branches \
                maglev-mul32-overflow-cmpd silence-nan-after-arithmetic \
-               changeint32-redundant-extsw simd-nearestint; do
+               changeint32-redundant-extsw simd-nearestint \
+               cpu-probe-getauxval regexp-codegen; do
       msg2 "Applying ppc64le patch: ppc64le-v8-$_vp.patch"
       patch -Np1 -i "$srcdir/ppc64le-v8-$_vp.patch"
     done
