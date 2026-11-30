@@ -1,0 +1,100 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+#
+# libnxz -- IBM's userspace zlib-compatible library for POWER9+ NX-GZIP
+# (/dev/crypto/nx-gzip), the userspace partner to ours/omarchy-nx-gzip.
+#
+# Measured on omarchy-power9 (AC922, 64K pages, taskset single thread, 16 MiB):
+#   * stock zlib 1:1.3.2:   deflate   23.3 MiB/s | inflate  193.0 MiB/s
+#   * zlib-ng 2.3.3 (VSX):  deflate   51.3 MiB/s | inflate  331.0 MiB/s
+#   * libnxz 0.65 (VAS hw): deflate 6450.1 MiB/s | inflate 4721.7 MiB/s
+# The libnxz inflate number is for uncompress(). A single inflate(Z_NO_FLUSH)
+# call on the same data, which is how python and most streaming code use
+# zlib, stays in software: 246 MiB/s, against 289 for stock zlib.
+#
+# Why this is an opt-in preload/link library (and NOT a system-wide libz.so.1
+# replacement, which is zlib-ng-compat's job):
+#   * Hardware VAS windows are a finite kernel resource and have ~microsecond
+#     CRB setup cost, making VSX zlib-ng faster and zero-setup for tiny buffers
+#     and sandboxed daemons.
+#   * Upstream README explicitly warns against replacing /usr/lib/libz.so.1
+#     system-wide. Instead, preload it on bulk stream workloads via
+#     `nx-gzip-run <cmd>` (`LD_PRELOAD=/usr/lib/libnxz.so.0`), where libnxz's
+#     sw_zlib.c delegates small/unsupported streams to system `libz.so.1`
+#     and sends bulk streams straight to /dev/crypto/nx-gzip.
+#
+# That fallback needs our patch. As released, libnxz returned an error when it
+# could not use the NX for a stream: always without a usable device, and with
+# one for window sizes other than 15 and for strategies such as Z_FILTERED,
+# which libpng uses. 176 of 200 combinations of level, window size and
+# strategy failed with a working device and all 200 without one; now all work
+# in both cases. Upstream's tests (31 pass, 4 skipped) do not cover this.
+#
+# Two build-system traps fixed here:
+#   1. configure.ac runs `AX_CHECK_COMPILE_FLAG([-mcpu=power9], [CFLAGS="$CFLAGS
+#      -mcpu=power9"])`, appending -mcpu=power9 AFTER makepkg's CFLAGS and
+#      silently defeating the POWER8 baseline builder's -mcpu=power8 drop-in.
+#      Stripping that append leaves host tuning in makepkg.conf's hands: on the
+#      POWER8 lane, isa30-pkgscan reports exactly 2 ISA 3.0 instructions in the
+#      entire ELF (`copy` + `paste.` in gzip_vas.c), which execute only after
+#      opening /dev/crypto/nx-gzip (absent on POWER8, so sw_zlib.c takes over,
+#      see above).
+#   2. lib/Makefile.am defaults `ZLIB_PATH ?= libz.so`; pass `ZLIB_PATH=libz.so.1`
+#      so sw_zlib.c resolves the versioned SONAME directly.
+
+pkgname=libnxz
+pkgver=0.65
+pkgrel=1
+pkgdesc='Zlib-compatible userspace library for the POWER9+ NX-GZIP hardware accelerator'
+arch=('powerpc64le')
+url='https://github.com/libnxz/power-gzip'
+license=('Apache-2.0')
+depends=(
+  'glibc'
+  'zlib'
+)
+optdepends=(
+  'omarchy-nx-gzip: unprivileged /dev/crypto/nx-gzip udev & group access'
+)
+makedepends=(
+  'git'
+)
+source=("power-gzip::git+https://github.com/libnxz/power-gzip.git#tag=v${pkgver}"
+        0001-Fall-back-to-zlib-whenever-the-NX-cannot-be-used-for.patch)
+sha256sums=('SKIP'
+            '9bf1bffa73cebf4b593ffecf496ee4d70cab161edf11c7c982cdfae9565be8a3')
+
+prepare() {
+  cd "$srcdir/power-gzip"
+  patch -Np1 -i ../0001-Fall-back-to-zlib-whenever-the-NX-cannot-be-used-for.patch
+
+  # Let makepkg.conf own -mcpu/-mtune so the POWER8 baseline builder does not
+  # get -mcpu=power9 appended after its own CFLAGS.
+  sed -i 's/CFLAGS="\$CFLAGS -mcpu=power9"/:/g' configure configure.ac
+}
+
+build() {
+  cd "$srcdir/power-gzip"
+  ./configure \
+    --prefix=/usr \
+    --disable-static
+  make ZLIB_PATH=libz.so.1
+}
+
+package() {
+  cd "$srcdir/power-gzip"
+  make DESTDIR="$pkgdir" ZLIB_PATH=libz.so.1 install
+  rm -f "$pkgdir/usr/lib/libnxz.la"
+
+  install -Dm755 /dev/stdin "$pkgdir/usr/bin/nx-gzip-run" <<'EOF'
+#!/bin/sh
+if [ -r /dev/crypto/nx-gzip ] && [ -w /dev/crypto/nx-gzip ]; then
+  export LD_PRELOAD="/usr/lib/libnxz.so.0${LD_PRELOAD:+:$LD_PRELOAD}"
+fi
+exec "$@"
+EOF
+
+  install -Dm644 licenses/APACHE-2.0.txt \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md \
+    "$pkgdir/usr/share/doc/$pkgname/README.md"
+}

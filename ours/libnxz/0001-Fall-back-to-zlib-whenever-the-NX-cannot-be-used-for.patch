@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 09:07:32 -0600
+Subject: [PATCH] Fall back to zlib whenever the NX cannot be used for a stream
+
+In the default (auto) mode, deflateInit2_() and inflateInit2_() first
+initialize a zlib stream and then try to initialize the NX. When that
+failed, they kept the zlib stream only if errno was EAGAIN (no credits on
+PowerVM). In every other case they released it and returned an error,
+even though zlib had accepted the request. Two kinds of programs could
+not work with libnxz preloaded:
+
+ - any program on a system where the NX device is missing or cannot be
+   used: every deflateInit() and inflateInit() failed;
+ - programs that ask for something the NX does not support, also when the
+   device works: window sizes other than 15, or a strategy other than
+   Z_DEFAULT_STRATEGY and Z_FIXED. libpng, for example, uses Z_FILTERED
+   for most images.
+
+Use the zlib stream after any failure. deflateReset() and inflateReset()
+already do the same when they cannot initialize the NX.
+
+validate_stream_map_entry() expected such a stream, which has no NX
+state, only on PowerVM. Everywhere else it dereferenced a null pointer,
+for example in deflateEnd(). Check for the missing state instead.
+---
+ lib/nx_deflate.c | 24 ++++++++++--------------
+ lib/nx_inflate.c | 24 ++++++++++--------------
+ lib/nx_zlib.h    |  6 +++---
+ 3 files changed, 23 insertions(+), 31 deletions(-)
+
+diff --git a/lib/nx_deflate.c b/lib/nx_deflate.c
+index ac425e7..c023044 100644
+--- a/lib/nx_deflate.c
++++ b/lib/nx_deflate.c
+@@ -2326,21 +2326,17 @@ int deflateInit2_(z_streamp strm, int level, int method, int windowBits,
+ 			s->sw_stream = sme->sw_state = sw_state;
+ 			sme->hw_state = s;
+ 		} else {
++			/* The NX cannot be used for this stream: there is no
++			   device or no permission to use it, there are no
++			   credits left on PowerVM, or it does not support
++			   these parameters.  zlib has accepted them, so use
++			   it.  Its state is already set up, so there's
++			   nothing left to do.  */
++			prt_info("Falling back to software deflate\n");
+ 			strm->state = sw_state;
+-			if (rc == Z_STREAM_ERROR && errno == EAGAIN) {
+-				/* Failed due to lack of credits on POWERVM */
+-				prt_info("Falling back to software compression\n");
+-				sme->hw_state = NULL;
+-				sme->sw_state = sw_state;
+-				/* Since internal state is already set to
+-				   zlib's, there's nothing left to do. */
+-				rc = Z_OK;
+-			} else {
+-				/* release the sw stream */
+-				(void) sw_deflateEnd(strm);
+-				free(sme);
+-				return rc;
+-			}
++			sme->hw_state = NULL;
++			sme->sw_state = sw_state;
++			rc = Z_OK;
+ 		}
+ 
+ 		/* This should only fail if there's not enough memory to resize
+diff --git a/lib/nx_inflate.c b/lib/nx_inflate.c
+index 408c99c..52cc300 100644
+--- a/lib/nx_inflate.c
++++ b/lib/nx_inflate.c
+@@ -2028,21 +2028,17 @@ int inflateInit2_(z_streamp strm, int windowBits, const char *version, int strea
+ 			s->sw_stream = sme->sw_state = sw_state;
+ 			sme->hw_state = s;
+ 		} else {
++			/* The NX cannot be used for this stream: there is no
++			   device or no permission to use it, there are no
++			   credits left on PowerVM, or it does not support
++			   these parameters.  zlib has accepted them, so use
++			   it.  Its state is already set up, so there's
++			   nothing left to do.  */
++			prt_info("Falling back to software inflate\n");
+ 			strm->state = sw_state;
+-			if (rc == Z_STREAM_ERROR && errno == EAGAIN) {
+-				/* Failed due to lack of credits on POWERVM */
+-				prt_info("Falling back to software compression\n");
+-				sme->hw_state = NULL;
+-				sme->sw_state = sw_state;
+-				/* Since internal state is already set to
+-				   zlib's, there's nothing left to do. */
+-				rc = Z_OK;
+-			} else {
+-				/* release the sw stream */
+-				(void) sw_inflateEnd(strm);
+-				free(sme);
+-				return rc;
+-			}
++			sme->hw_state = NULL;
++			sme->sw_state = sw_state;
++			rc = Z_OK;
+ 		}
+ 
+ 		/* This should only fail if there's not enough memory to resize
+diff --git a/lib/nx_zlib.h b/lib/nx_zlib.h
+index 79f932b..c9fa604 100644
+--- a/lib/nx_zlib.h
++++ b/lib/nx_zlib.h
+@@ -433,9 +433,9 @@ static inline void validate_stream_map_entry(struct stream_map_entry *sme,
+ 
+ 	} else {
+ 		assert(strm->state == sme->sw_state);
+-		/* On PowerVM, there's a chance the NX state was not initialized
+-		   due to a lack of credits, so it may be NULL */
+-		if (nx_config.virtualization != POWERVM)
++		/* There is no NX state if it could not be initialized for
++		   this stream.  */
++		if (sme->hw_state != NULL)
+ 			assert(strm->state == sme->hw_state->sw_stream);
+ 	}
+ }
