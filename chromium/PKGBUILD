@@ -172,7 +172,8 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         ppc64le-v8-maglev-mul32-overflow-cmpd.patch
         ppc64le-v8-silence-nan-after-arithmetic.patch
         ppc64le-v8-changeint32-redundant-extsw.patch
-        ppc64le-v8-simd-nearestint.patch)
+        ppc64le-v8-simd-nearestint.patch
+        ppc64le-libaom-calc-centroids-rtcd.patch)
 sha256sums=('76f5aa94996e31a59b9aa01944c5bdc181043ff58553aff572f9d5750acd326d'
             'SKIP'
             '213e50f48b67feb4441078d50b0fd431df34323be15be97c55302d3fdac4483a'
@@ -215,7 +216,8 @@ sha256sums=('76f5aa94996e31a59b9aa01944c5bdc181043ff58553aff572f9d5750acd326d'
             'e65ab1ea4235c6028af80c8c4246e8b608d4d5ba2f708437656451b1720552c7'
             'd0700aa8c5929f91b38a9bd4aed4947be09173a338dadedb30bd3da3caabf66f'
             '4f177124eb9b73a1960ac1c1b6ec1882c6ff4af4e2404933edc99288fa7a2cdf'
-            '15516f00cf96da79c7e3edda73644e9af39e57aeab6da3ad885d9a040f4cbd40')
+            '15516f00cf96da79c7e3edda73644e9af39e57aeab6da3ad885d9a040f4cbd40'
+            '3d8e028ff748cf8f482359c2da51d1f4c2f2556487cdecb68c7d3be89ccd2110')
 
 if (( _manual_clone )); then
   source[0]=fetch-chromium-release
@@ -475,6 +477,14 @@ prepare() {
     # what defines the enumerator this case names.
     msg2 "Applying ppc64le patch: ppc64le-crashpad-minidump-system-info-arch.patch"
     patch -Np1 -i "$srcdir/ppc64le-crashpad-minidump-system-info-arch.patch"
+
+    # Debian's pregenerated libaom headers predate 158's libaom, which needs two
+    # more entries in av1_rtcd.h. The patch that adds those headers creates new
+    # files, so it always applies, even when they are out of date. On every
+    # update, compare linux/ppc64 with linux/generic for libaom and libvpx.
+    # Must stay after the series loop.
+    msg2 "Applying ppc64le patch: ppc64le-libaom-calc-centroids-rtcd.patch"
+    patch -Np1 -i "$srcdir/ppc64le-libaom-calc-centroids-rtcd.patch"
 
     # Upstream V8 unconditionally emits addpcis (ISA 3.0 / POWER9) in LoadPC,
     # causing an illegal instruction crash in builtin prologues on real POWER8.

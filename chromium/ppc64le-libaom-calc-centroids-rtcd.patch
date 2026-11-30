@@ -1,0 +1,47 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: libaom: ppc64: declare av1_calc_centroids_dim1 and _dim2
+
+Chromium 158's libaom made av1_calc_centroids_dim1() and _dim2() RTCD
+functions (av1_rtcd_defs.pl), with SSE2, AVX2 and NEON versions of dim1 and
+only C for dim2. Chromium does not run rtcd.pl at build time; it ships one
+generated av1_rtcd.h per architecture. The ppc64 one comes from Debian's
+libaom/0001-Add-pregenerated-config-for-libaom-on-ppc64.patch, generated for an
+older libaom, so it lacks both and palette.c fails to compile:
+
+  k_means_template.h:129:5: error: call to undeclared function
+  'av1_calc_centroids_dim1'
+
+Map both to their C versions, as rtcd.pl does for an architecture with no
+optimised version and as the generic header does.
+
+The patch that adds the header always applies, because it only creates new
+files. On each Chromium update, compare the declarations in linux/ppc64 with
+those in linux/generic, for libaom and for libvpx. On 158.0.8127.88 these two
+were the only ones missing.
+
+Must apply after the Debian series, which creates this file. Drop it when the
+Debian patch is regenerated for this libaom.
+
+--- a/third_party/libaom/source/config/linux/ppc64/config/av1_rtcd.h	2026-11-29 23:18:22.273261409 -0600
++++ b/third_party/libaom/source/config/linux/ppc64/config/av1_rtcd.h	2026-11-29 23:18:22.290485892 -0600
+@@ -113,6 +113,20 @@
+ void av1_build_compound_diffwtd_mask_d16_c(uint8_t *mask, DIFFWTD_MASK_TYPE mask_type, const CONV_BUF_TYPE *src0, int src0_stride, const CONV_BUF_TYPE *src1, int src1_stride, int h, int w, ConvolveParams *conv_params, int bd);
+ #define av1_build_compound_diffwtd_mask_d16 av1_build_compound_diffwtd_mask_d16_c
+ 
++void av1_calc_centroids_dim1_c(const int16_t* data,
++                               int16_t* centroids,
++                               const uint8_t* indices,
++                               int n,
++                               int k);
++#define av1_calc_centroids_dim1 av1_calc_centroids_dim1_c
++
++void av1_calc_centroids_dim2_c(const int16_t* data,
++                               int16_t* centroids,
++                               const uint8_t* indices,
++                               int n,
++                               int k);
++#define av1_calc_centroids_dim2 av1_calc_centroids_dim2_c
++
+ void av1_calc_indices_dim1_c(const int16_t *data, const int16_t *centroids, uint8_t *indices, int64_t *total_dist, int n, int k);
+ #define av1_calc_indices_dim1 av1_calc_indices_dim1_c
+ 
