@@ -668,6 +668,38 @@ index 000000000..27fbbe43f
 +        linux: unknown-linux-gnu
 +    github_artifact_attestations:
 +      signer_workflow: astral-sh/uv/.github/workflows/release.yml
+diff --git a/default/omarchy/omarchy-menu.jsonc b/default/omarchy/omarchy-menu.jsonc
+index 98a7e1fdb..015430eef 100644
+--- a/default/omarchy/omarchy-menu.jsonc
++++ b/default/omarchy/omarchy-menu.jsonc
+@@ -262,6 +262,9 @@
+   "setup.config.hyprland": {"icon":"","label":"Hyprland","action":"omarchy-launch-config-editor \"$HOME/.config/hypr/hyprland.lua\""},
+   "setup.config.hyprsunset": {"icon":"","label":"Hyprsunset","action":"omarchy-launch-config-editor ~/.config/hypr/hyprsunset.conf && omarchy-restart-hyprsunset"},
+   "setup.config.xcompose": {"icon":"󰞅","label":"XCompose","action":"omarchy-launch-config-editor ~/.XCompose && omarchy-restart-xcompose"},
++  "setup.emulated-apps": {"icon":"󰍛","label":"Emulated Apps","when":"omarchy-hw-ppc64le && omarchy-cmd-present sleeve"},
++  "setup.emulated-apps.fastppcx86": {"icon":"","label":"x86_64 Apps & Games (FastPPCx86)","when":"omarchy-hw-ppc64le && omarchy-cmd-present sleeve","action":"setsid uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal --title='Sleeve (FastPPCx86)' -e sleeve --backend fastppcx86"},
++  "setup.emulated-apps.powerarm": {"icon":"󰍛","label":"ARM64 Apps (POWERarm)","when":"omarchy-hw-ppc64le && omarchy-cmd-present sleeve","action":"setsid uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal --title='Sleeve (POWERarm)' -e sleeve --backend powerarm"},
+   "setup.direct-boot": {"icon":"","label":"Direct Boot","when":"! omarchy-hw-aarch64-apple && [[ ! -f /etc/limine-entry-tool.d/zz-omarchy-dgx-spark.conf ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-setup-direct-boot"},
+   "setup.reset": {"icon":"󰑓","label":"Reset Computer","when":"[[ $(findmnt -no FSTYPE /) == btrfs ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-system-factory-reset"},
+ 
+@@ -328,7 +331,7 @@
+   "install.ai.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","disabled":"omarchy-pkg-present openclaw","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-openclaw"},
+   "install.ai.perplexity": {"icon":"","iconFont":"omarchy","label":"Perplexity","disabled":"omarchy-pkg-present perplexity","action":"omarchy-install-and-launch Perplexity perplexity perplexity"},
+   "install.ai.t3-code": {"icon":"","iconFont":"omarchy","label":"T3 Code","disabled":"[[ -f \"$HOME/.local/share/t3code/T3-Code.AppImage\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-t3-code"},
+-  "install.gaming.steam": {"icon":"","label":"Steam","disabled":"omarchy-pkg-present steam","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-steam"},
++  "install.gaming.steam": {"icon":"","label":"Steam","disabled":"omarchy-pkg-present steam || [[ -x \"$HOME/.local/bin/steam\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-steam"},
+   "install.gaming.retroarch": {"icon":"󰯉","label":"RetroArch","disabled":"omarchy-pkg-present retroarch","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-retroarch"},
+   "install.gaming.minecraft": {"icon":"󰍳","label":"Minecraft","when":"omarchy-hw-x86","disabled":"omarchy-pkg-present minecraft-launcher","action":"omarchy-install-and-launch Minecraft minecraft-launcher minecraft-launcher"},
+   "install.gaming.geforce-now": {"icon":"󰢹","label":"NVIDIA GeForce NOW","when":"omarchy-hw-x86","disabled":"flatpak info com.nvidia.geforcenow","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-geforce-now"},
+@@ -402,7 +405,7 @@
+   "remove.ai.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","when":"omarchy-pkg-present openclaw","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-ai-openclaw"},
+   "remove.ai.perplexity": {"icon":"","iconFont":"omarchy","label":"Perplexity","when":"omarchy-pkg-present perplexity","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-ai-perplexity"},
+   "remove.ai.t3-code": {"icon":"","iconFont":"omarchy","label":"T3 Code","when":"[[ -f \"$HOME/.local/share/t3code/T3-Code.AppImage\" ]] || omarchy-pkg-present t3code-bin || omarchy-pkg-present t3code-nightly-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-ai-t3-code"},
+-  "remove.gaming.steam": {"icon":"","label":"Steam","when":"omarchy-pkg-present steam","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-steam"},
++  "remove.gaming.steam": {"icon":"","label":"Steam","when":"omarchy-pkg-present steam || [[ -x \"$HOME/.local/bin/steam\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-steam"},
+   "remove.gaming.retroarch": {"icon":"","label":"RetroArch","when":"omarchy-pkg-present retroarch","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-retroarch"},
+   "remove.gaming.minecraft": {"icon":"󰍳","label":"Minecraft","when":"omarchy-pkg-present minecraft-launcher","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-minecraft"},
+   "remove.gaming.geforce-now": {"icon":"󰢹","label":"NVIDIA GeForce NOW","when":"flatpak info com.nvidia.geforcenow","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-geforce-now"},
 diff --git a/default/pacman/ppc64le-power9/mirrorlist-stable b/default/pacman/ppc64le-power9/mirrorlist-stable
 new file mode 100644
 index 000000000..3084f3109

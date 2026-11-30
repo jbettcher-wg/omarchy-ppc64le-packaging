@@ -201,10 +201,10 @@ index 000000000..eb9dd2ea0
 +platform=$("$dir/omarchy-hw-platform") || exit 1
 +[[ $platform == "ppc64le-power9" ]]
 diff --git a/bin/omarchy-install-gaming-steam b/bin/omarchy-install-gaming-steam
-index 6837878b9..31ced7c0d 100755
+index 6837878b9..18822e97e 100755
 --- a/bin/omarchy-install-gaming-steam
 +++ b/bin/omarchy-install-gaming-steam
-@@ -5,8 +5,64 @@
+@@ -5,8 +5,116 @@
  
  set -e
  
@@ -224,6 +224,16 @@ index 6837878b9..31ced7c0d 100755
  echo "Installing Steam..."
  
 +if omarchy-hw-ppc64le; then
++  step_header() {
++    echo ""
++    if command -v gum >/dev/null 2>&1; then
++      gum style --bold --foreground 2 "▸ $1"
++    else
++      printf '\033[1;32m▸ %s\033[0m\n' "$1"
++    fi
++  }
++
++  step_header "[1/4] Ensuring FastPPCx86, Sleeve, and host Vulkan drivers"
 +  HOST_PKGS=(fastppcx86 sleeve)
 +  if lspci | grep -iE "(VGA|Display).*AMD" >/dev/null; then
 +    HOST_PKGS+=(vulkan-radeon)
@@ -234,30 +244,72 @@ index 6837878b9..31ced7c0d 100755
 +  ROOTFS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fex-emu/RootFS/$ROOTFS_NAME"
 +  OVERLAY_DIR="${ROOTFS_DIR}-overlay"
 +
++  PACMAN_RUNTIME_DIR="$(mktemp -d /tmp/omarchy-steam-fex.XXXXXX)"
++  NO_THUNKS_JSON="$PACMAN_RUNTIME_DIR/no-thunks.json"
++  printf '{"ThunksDB":{"Vulkan":0,"GL":0,"EGL":0,"WaylandClient":0,"drm":0,"xshmfence":0,"asound":0}}\n' >"$NO_THUNKS_JSON"
++  cleanup_pacman_runtime() {
++    if [[ -d "$PACMAN_RUNTIME_DIR" ]]; then
++      XDG_RUNTIME_DIR="$PACMAN_RUNTIME_DIR" FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" \
++        FEX_APP_CONFIG="$NO_THUNKS_JSON" FEX_SILENTLOG=1 \
++        unshare -r FEX /usr/bin/gpgconf --kill gpg-agent >/dev/null 2>&1 || true
++      rm -rf "$PACMAN_RUNTIME_DIR"
++    fi
++  }
++  trap cleanup_pacman_runtime EXIT
++
++  step_header "[2/4] Preparing $ROOTFS_NAME x86_64 + multilib guest RootFS"
 +  if ! FEXRootFSFetcher check "$ROOTFS_NAME" >/dev/null 2>&1; then
-+    echo "Provisioning $ROOTFS_NAME x86_64 + multilib guest RootFS..."
 +    FEXRootFSFetcher build "$ROOTFS_NAME" --manifest=vk -y
++  elif [[ ! -d "$OVERLAY_DIR" || ! -x "$OVERLAY_DIR/usr/bin/pacman" ]]; then
++    FEXRootFSFetcher overlay "$ROOTFS_NAME" --force -y
++  else
++    printf '  \033[32m✓\033[0m %s is ready\n' "$ROOTFS_NAME"
 +  fi
 +
 +  if [[ ! -f "$OVERLAY_DIR/etc/pacman.d/gnupg/trustdb.gpg" ]]; then
-+    echo "Initializing guest pacman keyring in $OVERLAY_DIR..."
-+    FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX /usr/bin/pacman-key --init
-+    FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX /usr/bin/pacman-key --populate archlinux
-+    FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX /usr/bin/gpgconf --kill gpg-agent 2>/dev/null || true
++    echo "  • Initializing guest pacman keyring..."
++    XDG_RUNTIME_DIR="$PACMAN_RUNTIME_DIR" FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" \
++      FEX_APP_CONFIG="$NO_THUNKS_JSON" FEX_SILENTLOG=1 \
++      unshare -r FEX /usr/bin/pacman-key --init
++    XDG_RUNTIME_DIR="$PACMAN_RUNTIME_DIR" FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" \
++      FEX_APP_CONFIG="$NO_THUNKS_JSON" FEX_SILENTLOG=1 \
++      unshare -r FEX /usr/bin/pacman-key --populate archlinux
 +  fi
 +
-+  echo "Installing Steam and multilib runtime dependencies into $OVERLAY_DIR..."
-+  FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX \
-+    /usr/bin/pacman -Sy --needed --noconfirm \
++  step_header "[3/4] Installing Steam and 32/64-bit Mesa/RADV in guest overlay"
++  XDG_RUNTIME_DIR="$PACMAN_RUNTIME_DIR" FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" \
++    FEX_APP_CONFIG="$NO_THUNKS_JSON" FEX_SILENTLOG=1 \
++    unshare -r FEX /usr/bin/pacman -Sy --needed --noconfirm \
 +    steam ttf-liberation lib32-vulkan-radeon vulkan-radeon lib32-mesa mesa
 +
++  step_header "[4/4] Registering launcher and desktop entry via Sleeve"
 +  sleeve --backend fastppcx86 add steam --yes
 +  sleeve --backend fastppcx86 wrap steam --yes
 +  update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
 +  omarchy-lifecycle-dispatch post-install steam
 +
++  cleanup_pacman_runtime
++  trap - EXIT
++
 +  echo ""
-+  echo "Steam is installed under FastPPCx86 ($ROOTFS_NAME) and will start now..."
++  SUMMARY_LINES=(
++    "Steam (x86_64) is installed and starting now (first client update takes ~1–2 min)."
++    ""
++    "• App Launcher : Super + Space → Steam (x86_64)"
++    "• Terminal     : steam"
++    "• Emulated Apps: Super + Alt + Space → Setup → Emulated Apps"
++    "                 (or run: sleeve --backend fastppcx86)"
++  )
++  if command -v gum >/dev/null 2>&1; then
++    gum style --border rounded --padding "0 2" --border-foreground 2 "${SUMMARY_LINES[@]}"
++  else
++    printf '%s\n' "${SUMMARY_LINES[@]}"
++  fi
++
++  if command -v omarchy-notification-send >/dev/null 2>&1; then
++    omarchy-notification-send -g "" "Steam installed" "Starting Steam (x86_64) — also available in Super + Space" -t 10000 2>/dev/null || true
++  fi
++
 +  if [[ -x "$HOME/.local/bin/steam" ]]; then
 +    setsid uwsm-app -- "$HOME/.local/bin/steam" >/dev/null 2>&1 &
 +  else
@@ -416,10 +468,10 @@ index 18d35d448..4a2528b01 100755
  declare -A installed_exact=()
  declare -A selected=()
 diff --git a/bin/omarchy-remove-gaming-steam b/bin/omarchy-remove-gaming-steam
-index 16a2570a8..cdc5c1c62 100755
+index 16a2570a8..0114153bc 100755
 --- a/bin/omarchy-remove-gaming-steam
 +++ b/bin/omarchy-remove-gaming-steam
-@@ -5,8 +5,36 @@
+@@ -5,8 +5,41 @@
  
  set -e
  
@@ -443,8 +495,13 @@ index 16a2570a8..cdc5c1c62 100755
 +  ROOTFS_NAME="ArchLinux-x86_64-vk"
 +  ROOTFS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fex-emu/RootFS/$ROOTFS_NAME"
 +  if [[ -d "${ROOTFS_DIR}-overlay" ]] && command -v FEX >/dev/null 2>&1; then
-+    FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX \
-+      /usr/bin/pacman -Rns --noconfirm steam || true
++    PACMAN_RUNTIME_DIR="$(mktemp -d /tmp/omarchy-steam-rm.XXXXXX)"
++    NO_THUNKS_JSON="$PACMAN_RUNTIME_DIR/no-thunks.json"
++    printf '{"ThunksDB":{"Vulkan":0,"GL":0,"EGL":0,"WaylandClient":0,"drm":0,"xshmfence":0,"asound":0}}\n' >"$NO_THUNKS_JSON"
++    XDG_RUNTIME_DIR="$PACMAN_RUNTIME_DIR" FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" \
++      FEX_APP_CONFIG="$NO_THUNKS_JSON" FEX_SILENTLOG=1 \
++      unshare -r FEX /usr/bin/pacman -Rns --noconfirm steam || true
++    rm -rf "$PACMAN_RUNTIME_DIR"
 +  fi
 +  if command -v sleeve >/dev/null 2>&1; then
 +    sleeve --backend fastppcx86 remove steam --yes 2>/dev/null || true
