@@ -4,14 +4,17 @@
 
 pkgname=gn
 # ppc64le: Arch POWER's gn is too old for current Chromium, so we package the
-# gn Chromium pins. 0035961837fb is chromium 157's DEPS gn_version
-# (2026-10-08). It has check_includes_strict and
-# allow_circular_includes_from_allowlist, so Arch's 610-line
-# chromium-157-revert-gn-check-includes patch is not needed here. Electron
-# takes pool gn too and inherits this on its next rebuild. Was 27a549cc
-# (chromium 150-153, electron43).
-pkgver=0.2595.00359618
-_commit=0035961837fbcfe875d855744b3eda4fd2eefb43
+# gn Chromium pins. 938087829fcb is chromium 158's DEPS gn_version
+# (2026-10-22). Keep it at the pin of the chromium we build, not in between:
+# since 526295467b gn turns check_includes_strict on by default, and since
+# 9fe99e2621 a strict target no longer makes its dependents wait for its
+# private header generators. 158 lists its exceptions in
+# check_includes_strict_exceptions, which needs f90c3d9d and 3ef636ac. With
+# 157's pin (00359618) 158 passed `gn gen` and then failed on generated headers
+# that did not exist yet. Electron takes pool gn too and inherits this on its
+# next rebuild.
+pkgver=0.2603.93808782
+_commit=938087829fcbcc8fd87835ee301dd522c7637685
 pkgrel=1
 pkgdesc="Meta-build system that generates build files for Ninja"
 arch=('x86_64' 'powerpc64le')
