@@ -102,7 +102,7 @@ pkgname=powerarm
 # #tag=$pkgver, so bumping this one value moves the package to the next
 # release; there is deliberately no pkgver() to recompute it at build time.
 # The older m1/m2 tags were milestones, not versions, and are obsolete.
-pkgver=0.20.1
+pkgver=0.21.0
 pkgrel=1
 pkgdesc='AArch64 emulation for 64-bit POWER'
 arch=('powerpc64le')
@@ -269,6 +269,28 @@ _powerarm_assert() {
   else
     echo "==> note: check-isa30-guards.py absent; skipping the guard lint" >&2
   fi
+
+  local _lint31="$srcdir/$pkgname/Scripts/powerarm/check-isa31-guards.py"
+  if [[ -f $_lint31 ]]; then
+    if ! python3 -I "$_lint31"; then
+      echo "==> ISA 3.1 guard lint failed: the JIT can emit an ISA 3.1" >&2
+      echo "==> instruction without checking SupportsISA31." >&2
+      return 1
+    fi
+  fi
+
+  local _native_isa="$srcdir/$pkgname/Scripts/powerarm/check-native-isa.py"
+  if [[ -f $_native_isa ]]; then
+    # It takes the build directory and finds Bin/ itself.  Only the baseline
+    # lane must be free of ISA 3.0: the POWER9 lane is built with -mcpu=power9
+    # and carries thousands by design (8530 in 0.20.1's POWERarm).
+    local _expect=any
+    [[ " ${CXXFLAGS:-} " == *" -mcpu=power8 "* ]] && _expect=power8
+    if ! python3 -I "$_native_isa" "$srcdir/build" --expect=$_expect; then
+      echo "==> Native text ISA check failed (--expect=$_expect)." >&2
+      return 1
+    fi
+  fi
 }
 
 build() {
@@ -276,6 +298,9 @@ build() {
   _hash="$(git -C "$srcdir/$pkgname" rev-parse HEAD)"
 
   local _guest_thunks=OFF
+  if [[ -z $_guest_rootfs && -f /usr/aarch64-linux-gnu/include/stdint.h ]]; then
+    _guest_rootfs=/usr/aarch64-linux-gnu
+  fi
   if [[ -n $_guest_rootfs ]]; then
     _guest_thunks=ON
   fi
@@ -437,7 +462,8 @@ package() {
   install -Dm644 /dev/stdin "$pkgdir/usr/share/powerarm/Config.json" <<'EOF'
 {
   "Config": {
-    "RootFS": "ArchLinuxARM-vk"
+    "RootFS": "ArchLinuxARM-vk",
+    "VSXClasses": "1"
   }
 }
 EOF

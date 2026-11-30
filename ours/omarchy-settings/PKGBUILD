@@ -42,7 +42,7 @@ pkgname=omarchy-settings
 pkgver=4.5.0
 # pkgrel above upstream's marks this as locally modified: upstream's own build
 # is 4.5.0-3 (_upstream_rel below).
-pkgrel=5
+pkgrel=6
 pkgdesc='Omarchy user defaults, /etc/skel content, fonts, plymouth theme, and support helpers (ppc64le: no destructive /etc overrides, no mkinitcpio drop-in)'
 arch=(any)
 url='https://github.com/basecamp/omarchy'
@@ -133,7 +133,7 @@ noextract=("${_srcpkg}")
 sha256sums=('14a4f0cae0717df80fe2c08e7a3b0ba37b3935f09b31904d94c25b6baa141a87'
             'SKIP'
             '28e54413689d3b2e3752ec09caf9f6d45b6ec4373a0b07cef11b00771e6ed88b'
-            '7a8a2dacc40bff8fc0e0d3fd71996738df0b8173471059cced1614747d6e967b')
+            'cc86cdad01112e74cf377ed1d8c9c675dd13fa653ccd051bf32d90774639f5b1')
 
 _unpack() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "$1" \
@@ -220,6 +220,10 @@ package() {
   # omarchy's migration 1794867648 waits for the fragment before reshimming.
   grep -qF 'file:///usr/share/omarchy/default/mise/aqua-powerpc64.yaml' "${pkgdir}/etc/mise/conf.d/platform-ppc64le.toml" ||
     { echo "omarchy-settings: POWER's mise fragment is missing or no longer names the overlay" >&2; return 1; }
+  grep -qF '"bun"' "${pkgdir}/etc/mise/conf.d/platform-ppc64le.toml" ||
+    { echo "omarchy-settings: POWER's mise fragment does not disable mise's bun in favour of /usr/bin/bun" >&2; return 1; }
+  grep -qF 'POWERARM_HOSTSHELL = "1"' "${pkgdir}/etc/mise/conf.d/platform-ppc64le.toml" ||
+    { echo "omarchy-settings: POWER's mise fragment does not enable POWERARM_HOSTSHELL for agent CLIs" >&2; return 1; }
   [ -s "${pkgdir}/usr/share/omarchy/default/mise/aqua-powerpc64.yaml" ] ||
     { echo "omarchy-settings: the aqua overlay for POWER is missing" >&2; return 1; }
   grep -qF 'platforms_linux_powerpc64_' "${pkgdir}/etc/mise/conf.d/omarchy-tools.toml" ||

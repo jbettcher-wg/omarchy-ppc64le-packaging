@@ -24,8 +24,8 @@ _repourl=https://github.com/jbettcher-wg/sleeve.git
 # tested rather than whatever main is at the time. To update, set this to the
 # new tip; pkgver() follows it. FTXUI comes in at the commit sleeve's own
 # gitlink records (prepare() checks the submodule out from that).
-_commit=b32e4206397c2ea6e2abd9b1b19bd82742de3b38
-pkgver=r13.b32e42063
+_commit=ecb458925e0981ccb6213383b2412d4d5aab76d5
+pkgver=r14.ecb458925
 pkgrel=1
 pkgdesc="Manager and launcher generator for emulated applications"
 arch=('powerpc64le')
@@ -84,6 +84,12 @@ build() {
     -DCMAKE_INSTALL_PREFIX=/usr \
     -Wno-dev
   cmake --build build
+  # bq builds with --nocheck, so run the Catch2 unit suite inside build().
+  ctest --test-dir build --output-on-failure --no-tests=error
+}
+
+check() {
+  ctest --test-dir "$srcdir/$pkgname/build" --output-on-failure
 }
 
 package() {

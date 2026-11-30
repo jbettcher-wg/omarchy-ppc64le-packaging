@@ -23,7 +23,18 @@ installed', not 'no build'") with:
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr", which lands them on the installed layout.
-
+diff --git a/bin/omarchy-agent-account-exec b/bin/omarchy-agent-account-exec
+index e5d1a8087..baadbfa42 100755
+--- a/bin/omarchy-agent-account-exec
++++ b/bin/omarchy-agent-account-exec
+@@ -53,4 +53,7 @@ if [[ :$PATH: != *":$mise_data_dir/shims:"* ]]; then
+   PATH="$PATH:$mise_data_dir/shims"
+ fi
+ export PATH
++if omarchy-hw-ppc64le 2>/dev/null; then
++  export POWERARM_HOSTSHELL="${POWERARM_HOSTSHELL:-1}"
++fi
+ exec "$agent_binary" "$@"
 diff --git a/bin/omarchy-hw-platform b/bin/omarchy-hw-platform
 index d912986b1..f8a02cfff 100755
 --- a/bin/omarchy-hw-platform
@@ -128,10 +139,10 @@ index d912986b1..f8a02cfff 100755
  esac
 diff --git a/bin/omarchy-hw-powerarm-guest b/bin/omarchy-hw-powerarm-guest
 new file mode 100755
-index 000000000..69e4b6097
+index 000000000..156d2f9d4
 --- /dev/null
 +++ b/bin/omarchy-hw-powerarm-guest
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +#!/bin/bash
 +
 +# omarchy:summary=Detect whether this shell runs as an AArch64 guest under POWERarm on a POWER machine.
@@ -145,6 +156,7 @@ index 000000000..69e4b6097
 +# reads "(deleted)". OMARCHY_PROC_ROOT points the check at a fixture proc tree.
 +
 +maps="${OMARCHY_PROC_ROOT:-/proc}/self/maps"
++[[ -r $maps ]] || exit 1
 +status=1
 +
 +while read -r _ _ _ _ _ path; do
@@ -189,10 +201,10 @@ index 000000000..eb9dd2ea0
 +platform=$("$dir/omarchy-hw-platform") || exit 1
 +[[ $platform == "ppc64le-power9" ]]
 diff --git a/bin/omarchy-migrate b/bin/omarchy-migrate
-index e64aae32d..9741c0148 100755
+index e64aae32d..748a29c14 100755
 --- a/bin/omarchy-migrate
 +++ b/bin/omarchy-migrate
-@@ -65,6 +65,16 @@ if [[ $mode == "pending" ]]; then
+@@ -65,6 +65,23 @@ if [[ $mode == "pending" ]]; then
    fi
  fi
  
@@ -201,6 +213,13 @@ index e64aae32d..9741c0148 100755
 +# so every migration there would check the guest instead of this system and stop
 +# at the first package the guest lacks.
 +if omarchy-hw-powerarm-guest; then
++  if [[ -z ${OMARCHY_HOST_REEXEC:-} && -z ${OMARCHY_PROC_ROOT:-} ]]; then
++    for _host_exec in "$(command -v powerarm-host-exec 2>/dev/null || true)" /usr/bin/powerarm-host-exec "$HOME/.local/opt/powerarm-stable/Bin/powerarm-host-exec"; do
++      if [[ -n $_host_exec && -x $_host_exec ]]; then
++        exec env OMARCHY_HOST_REEXEC=1 "$_host_exec" "$0" "$@"
++      fi
++    done
++  fi
 +  echo "This shell runs under POWERarm, as an AArch64 guest with its own pacman database." >&2
 +  echo "Run omarchy-migrate from a native terminal instead." >&2
 +  exit 1
@@ -210,13 +229,26 @@ index e64aae32d..9741c0148 100755
    local lock_file=/var/lib/pacman/db.lck
  
 diff --git a/bin/omarchy-pkg-add b/bin/omarchy-pkg-add
-index 1f5e40913..805bae111 100755
+index 1f5e40913..3243577a3 100755
 --- a/bin/omarchy-pkg-add
 +++ b/bin/omarchy-pkg-add
-@@ -5,6 +5,28 @@
+@@ -5,6 +5,41 @@
  # omarchy:examples=omarchy pkg add jq ripgrep
  # omarchy:requires-sudo=true
  
++if "$(dirname -- "$0")/omarchy-hw-powerarm-guest" 2>/dev/null; then
++  if [[ -z ${OMARCHY_HOST_REEXEC:-} && -z ${OMARCHY_PROC_ROOT:-} ]]; then
++    for _host_exec in "$(command -v powerarm-host-exec 2>/dev/null || true)" /usr/bin/powerarm-host-exec "$HOME/.local/opt/powerarm-stable/Bin/powerarm-host-exec"; do
++      if [[ -n $_host_exec && -x $_host_exec ]]; then
++        exec env OMARCHY_HOST_REEXEC=1 "$_host_exec" "$0" "$@"
++      fi
++    done
++  fi
++  echo "This shell runs under POWERarm, as an AArch64 guest with its own pacman database." >&2
++  echo "Run omarchy-pkg-add from a native terminal instead." >&2
++  exit 1
++fi
++
 +# A platform names the packages it does not install (no build for it, or one
 +# that would break it) in its unavailable list, the one omarchy-pkg-defaults
 +# leaves out of the platform's set. Asking for one there is not an install
@@ -290,3 +322,51 @@ index 8fa54a25f..afac1be14 100755
      BEGIN { while ((getline name < skips) > 0) skip[name] = 1 }
      !skip[$0] && !seen[$0]++'
  fi
+diff --git a/bin/omarchy-pkg-drop b/bin/omarchy-pkg-drop
+index 18d35d448..4a2528b01 100755
+--- a/bin/omarchy-pkg-drop
++++ b/bin/omarchy-pkg-drop
+@@ -4,6 +4,19 @@
+ # omarchy:args=<packages...>
+ # omarchy:requires-sudo=true
+ 
++if "$(dirname -- "$0")/omarchy-hw-powerarm-guest" 2>/dev/null; then
++  if [[ -z ${OMARCHY_HOST_REEXEC:-} && -z ${OMARCHY_PROC_ROOT:-} ]]; then
++    for _host_exec in "$(command -v powerarm-host-exec 2>/dev/null || true)" /usr/bin/powerarm-host-exec "$HOME/.local/opt/powerarm-stable/Bin/powerarm-host-exec"; do
++      if [[ -n $_host_exec && -x $_host_exec ]]; then
++        exec env OMARCHY_HOST_REEXEC=1 "$_host_exec" "$0" "$@"
++      fi
++    done
++  fi
++  echo "This shell runs under POWERarm, as an AArch64 guest with its own pacman database." >&2
++  echo "Run omarchy-pkg-drop from a native terminal instead." >&2
++  exit 1
++fi
++
+ installed=()
+ declare -A installed_exact=()
+ declare -A selected=()
+diff --git a/bin/omarchy-update b/bin/omarchy-update
+index 8fdef4d65..5fafeb0c2 100755
+--- a/bin/omarchy-update
++++ b/bin/omarchy-update
+@@ -8,6 +8,19 @@
+ 
+ set -e
+ 
++if "$(dirname -- "$0")/omarchy-hw-powerarm-guest" 2>/dev/null; then
++  if [[ -z ${OMARCHY_HOST_REEXEC:-} && -z ${OMARCHY_PROC_ROOT:-} ]]; then
++    for _host_exec in "$(command -v powerarm-host-exec 2>/dev/null || true)" /usr/bin/powerarm-host-exec "$HOME/.local/opt/powerarm-stable/Bin/powerarm-host-exec"; do
++      if [[ -n $_host_exec && -x $_host_exec ]]; then
++        exec env OMARCHY_HOST_REEXEC=1 "$_host_exec" "$0" "$@"
++      fi
++    done
++  fi
++  echo "This shell runs under POWERarm, as an AArch64 guest with its own pacman database." >&2
++  echo "Run omarchy-update from a native terminal instead." >&2
++  exit 1
++fi
++
+ update_stay_awake_stopped=0
+ sudo_keepalive_pid=""
+ 

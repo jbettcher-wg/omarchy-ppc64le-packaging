@@ -19,7 +19,6 @@ builds") with:
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir", which lands them on the installed layout.
-
 diff --git a/etc/mise/conf.d/omarchy-tools.toml b/etc/mise/conf.d/omarchy-tools.toml
 index b784d7198..460947309 100644
 --- a/etc/mise/conf.d/omarchy-tools.toml
@@ -69,10 +68,10 @@ index b784d7198..460947309 100644
  pi = { version = "latest", lazy = true, auto_update = "4h", minimum_release_age = "0s" }
 diff --git a/etc/mise/conf.d/platform-ppc64le.toml b/etc/mise/conf.d/platform-ppc64le.toml
 new file mode 100644
-index 000000000..a9dd52f96
+index 000000000..72f64ef1c
 --- /dev/null
 +++ b/etc/mise/conf.d/platform-ppc64le.toml
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,48 @@
 +# Omarchy on POWER (ppc64le and ppc64le-power9). Ship this file only on POWER:
 +# its tool aliases change backends, which would be wrong on x86 or arm.
 +#
@@ -84,10 +83,11 @@ index 000000000..a9dd52f96
 +[settings]
 +# The distribution packages these natively. Keep mise's copies, and their lazy
 +# shims, out of PATH so the /usr/bin builds win (`mise reshim --system` after a
-+# change, or old shims stay). Their aqua recipes have no ppc64le asset.
++# change, or old shims stay). Their aqua/core recipes either have no ppc64le
++# asset (gh, crush) or would replace our verified ppc64le JSC/Wasm build (bun).
 +# npm:@kilocode/cli and npm:freebuff are npm launchers for x64/arm64-only
 +# binaries, replaced by the arm64 entries under [tools] below.
-+disable_tools = ["gh", "crush", "npm:@kilocode/cli", "npm:freebuff"]
++disable_tools = ["gh", "crush", "bun", "npm:@kilocode/cli", "npm:freebuff"]
 +
 +# aqua recipes for claude, codex, copilot, antigravity-cli, ori, pi, hunk and
 +# opencode with powerpc64 mapped to their linux/arm64 asset; POWERarm runs those
@@ -96,6 +96,17 @@ index 000000000..a9dd52f96
 +# overridden; every other aqua tool keeps mise's bundled recipe. (node needs no
 +# entry: the distribution's mise maps POWER to nodejs.org's linux-ppc64le.)
 +aqua.registries = ["file:///usr/share/omarchy/default/mise/aqua-powerpc64.yaml"]
++
++[env]
++# Agent CLIs running under POWERarm spawn /bin/bash and /bin/sh for tool calls.
++# HostShell routes those shell execs directly to the native ppc64le host shell
++# instead of an emulated AArch64 guest shell, eliminating SSH-to-localhost
++# workarounds and giving agents native uname, pacman, makepkg/fakeroot, and bun.
++POWERARM_HOSTSHELL = "1"
++# Point Playwright at the distribution's native ppc64le Chromium build rather
++# than downloading an x86_64/arm64 browser bundle into ~/.cache/ms-playwright.
++PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD = "1"
++PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH = "/usr/bin/chromium"
 +
 +# npm tools that only launch a prebuilt x64/arm64 binary cannot run natively.
 +# Their linux/arm64 builds come from upstream's own release channels instead.

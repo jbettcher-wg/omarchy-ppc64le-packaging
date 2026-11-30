@@ -20,7 +20,6 @@ b936c463e "Keep qemu-user-static-binfmt off POWER") with:
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr/share/omarchy", which lands them on the installed layout.
-
 diff --git a/install/helpers/image-target.sh b/install/helpers/image-target.sh
 index 50c4440c6..0cb3ea65a 100644
 --- a/install/helpers/image-target.sh
@@ -111,10 +110,10 @@ index 000000000..0511c8407
 +qemu-user-static-binfmt
 diff --git a/install/omarchy-ppc64le.packages b/install/omarchy-ppc64le.packages
 new file mode 100644
-index 000000000..58ec0c6fc
+index 000000000..5b4a84b5b
 --- /dev/null
 +++ b/install/omarchy-ppc64le.packages
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,57 @@
 +# Additions for every POWER (ppc64le) platform, composed after
 +# omarchy-base.packages (omarchy-pkg-defaults). ppc64le-power9 composes this
 +# list too, then its own.
@@ -144,8 +143,11 @@ index 000000000..58ec0c6fc
 +# Built from source in place of base's mise-bin, which packages x86_64 and
 +# aarch64 binaries only (omarchy-ppc64le-unavailable.packages). Base's
 +# disktree-bin needs no stand-in: on POWER that name is a transitional package
-+# that installs disktree built from source.
++# that installs disktree built from source. bun is installed from the pool
++# alongside mise because platform-ppc64le.toml disables mise's bun (upstream
++# oven-sh/bun publishes no ppc64le asset).
 +mise
++bun
 +
 +# The mason registry publishes x86_64 and aarch64 assets only, so on POWER the
 +# language servers and formatters LazyVim reaches for come from these packages,
@@ -182,7 +184,7 @@ index 7d773629f..dfde55d85 100644
 +# ppc64le belongs in omarchy-ppc64le-unavailable.packages instead.
 diff --git a/migrations/1794867648.sh b/migrations/1794867648.sh
 new file mode 100644
-index 000000000..0c3400264
+index 000000000..7a38990a1
 --- /dev/null
 +++ b/migrations/1794867648.sh
 @@ -0,0 +1,28 @@
@@ -212,5 +214,33 @@ index 000000000..0c3400264
 +# /usr/bin. Say so rather than edit the user's config.
 +if [[ $(mise settings get disable_tools 2>/dev/null) != *crush* ]]; then
 +  echo "Your mise config sets its own disable_tools, which replaces POWER's list." >&2
-+  echo "Add gh, crush, npm:@kilocode/cli and npm:freebuff to it, or remove it." >&2
++  echo "Add gh, crush, bun, npm:@kilocode/cli and npm:freebuff to it, or remove it." >&2
++fi
+diff --git a/migrations/1796025600.sh b/migrations/1796025600.sh
+new file mode 100644
+index 000000000..ff30b9d51
+--- /dev/null
++++ b/migrations/1796025600.sh
+@@ -0,0 +1,22 @@
++echo "Install native bun and refresh POWER's mise agent environment"
++
++# Only POWER ships etc/mise/conf.d/platform-ppc64le.toml.
++omarchy-hw-ppc64le || exit 0
++
++# Wait until omarchy-settings ships the updated POWER mise fragment with
++# POWERARM_HOSTSHELL and native bun in disable_tools.
++fragment="${MISE_SYSTEM_DIR:-/etc/mise}/conf.d/platform-ppc64le.toml"
++if [[ ! -f $fragment ]] || ! grep -qF 'POWERARM_HOSTSHELL' "$fragment"; then
++  echo "Waiting for the omarchy-settings package that updates POWER's mise settings" >&2
++  exit 1
++fi
++
++# Ensure native /usr/bin/bun is present now that platform-ppc64le.toml disables
++# mise's bun shim.
++omarchy-pkg-add bun
++
++# Rebuild system shims so any stale bun shim is dropped and agent wrappers pick
++# up the updated fragment.
++if omarchy-mise-default-tools declares claude; then
++  mise reshim --system
 +fi
