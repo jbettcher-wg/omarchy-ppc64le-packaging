@@ -98,12 +98,21 @@
 pkgname=powerarm
 # Upstream releases are tagged bare -- 0.10.0, no `v` -- so the tag, `git
 # describe`, this pkgver and the version string the binary reports
-# (OVERRIDE_VERSION in build()) are byte-identical.  The source line checks out
-# #tag=$pkgver, so bumping this one value moves the package to the next
-# release; there is deliberately no pkgver() to recompute it at build time.
-# The older m1/m2 tags were milestones, not versions, and are obsolete.
+# (OVERRIDE_VERSION in build()) are byte-identical.  There is deliberately no
+# pkgver() to recompute it at build time.  The older m1/m2 tags were
+# milestones, not versions, and are obsolete.
+#
+# The source line checks out _commit.  On a release, set pkgver and point
+# _commit at the commit the tag names.  Between releases, move _commit and bump
+# pkgrel; --version still prints pkgver alone.  The commit is compiled in as 20
+# raw bytes (OVERRIDE_HASH), so `strings` will not find it: search the binary
+# for the bytes.  It is part of the code cache key, which keeps a new build from
+# loading blocks an older build cached.  0.21.0-2 is two commits after the
+# 0.21.0 tag (220d9d8cc): in-JIT MemRedirect, and the Stage 1 GPU thunks, which
+# this package does not build (BUILD_THUNKS=OFF).
 pkgver=0.21.0
-pkgrel=1
+pkgrel=2
+_commit=f70aa86e6cb55f734307f98deb8b7c29b190f973
 pkgdesc='AArch64 emulation for 64-bit POWER'
 arch=('powerpc64le')
 url='https://github.com/jbettcher-wg/POWERarm'
@@ -158,11 +167,10 @@ options=('!lto')
 install="$pkgname.install"
 
 _repourl="${POWERARM_GIT_URL:-https://github.com/jbettcher-wg/POWERarm.git}"
-# The source is the release tag named by pkgver, so neither a change to the
-# repository's default branch nor new commits on it can change what is
-# packaged.  Point the URL at a local checkout to package work in progress; the
-# checkout must carry the tag, so tag the commit you want (and bump pkgver if
-# it is not the release):
+# The source is pinned to _commit, so neither a change to the repository's
+# default branch nor new commits on it can change what is packaged.  Point the
+# URL at a local checkout to package work in progress, and set _commit to the
+# commit you want:
 #   POWERARM_GIT_URL='file:///home/jbettcher/Development/POWERarm' makepkg -s
 
 # Optional: build the AArch64 guest libraries (libVDSO-a64-guest.so).  OFF by
@@ -178,7 +186,7 @@ _guest_rootfs="${_guest_rootfs:-}"
 # ones .gitmodules pins -- note jemalloc_glibc is daedalao's fork, not
 # FEX-Emu's, and the pinned commit exists only there.
 source=(
-  "$pkgname::git+$_repourl#tag=$pkgver"
+  "$pkgname::git+$_repourl#commit=$_commit"
   'fmt::git+https://github.com/fmtlib/fmt.git'
   'xxhash::git+https://github.com/Cyan4973/xxHash.git'
   'range-v3::git+https://github.com/ericniebler/range-v3.git'
