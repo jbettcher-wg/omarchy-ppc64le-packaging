@@ -1,0 +1,65 @@
+# fastppcx86.install -- binfmt_misc re-registration and getting-started notes.
+#
+# /usr/lib/binfmt.d/FEX-x86_64.conf and FEX-x86.conf register with POCF. The F
+# ("fix binary") flag pins /usr/bin/FEX's inode at registration time, so every
+# install, upgrade, and removal MUST restart systemd-binfmt.service (`restart`,
+# never `start`) to drop the old pinned inode and bind the new binary.
+
+_fastppcx86_rebind() {
+  systemctl restart systemd-binfmt.service 2>/dev/null || {
+    cat <<'EOF'
+fastppcx86: could not restart systemd-binfmt.service.
+
+  Re-register the x86 and x86-64 binfmt_misc handlers manually with:
+
+    sudo systemctl restart systemd-binfmt.service
+
+EOF
+  }
+}
+
+post_install() {
+  _fastppcx86_rebind
+  cat <<'EOF'
+
+FastPPCx86 installed (with 64-bit and 32-bit host/guest GPU & Wayland thunks).
+
+  Build the pinned Arch Linux x86_64 + multilib guest RootFS + writable overlay
+  (no root or x86 host required; ~560 MB download, PGP + sha256 verified):
+
+    FEXRootFSFetcher build ArchLinux-x86_64-vk --manifest=vk -y
+
+  Verify the RootFS and binfmt_misc registration:
+
+    FEXRootFSFetcher check ArchLinux-x86_64-vk
+    FEX /usr/bin/uname -m
+    bash /usr/share/fex-emu/check-binfmt-inode.sh
+
+  Install x86/multilib packages (such as Steam) into the writable overlay or
+  manage desktop wrappers with sleeve:
+
+    sleeve --backend fastppcx86
+
+EOF
+}
+
+post_upgrade() {
+  _fastppcx86_rebind
+  cat <<'EOF'
+
+FastPPCx86 upgraded and its x86 / x86-64 binfmt_misc handlers re-registered.
+Restart any running x86 processes (such as Steam or FEXServer) to use the new
+emulator binary.
+
+EOF
+}
+
+post_remove() {
+  _fastppcx86_rebind
+  cat <<'EOF'
+
+FastPPCx86 removed and its binfmt_misc handlers unregistered. Guest root
+filesystems under ~/.local/share/fex-emu/ are left untouched.
+
+EOF
+}

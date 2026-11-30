@@ -1,0 +1,342 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+#
+# fastppcx86 -- x86 and x86-64 emulation for 64-bit POWER (ppc64le).
+#
+# Pairs with powerarm and sleeve: powerarm runs AArch64 workloads natively
+# close to POWER's weak memory model, while fastppcx86 runs 32-bit and 64-bit
+# x86 Linux titles, Steam, Wine/Proton, and DXVK on 4K and 64K POWER8/POWER9+
+# kernels (defaulting to hardware TSO via PROT_SAO when the host hash MMU
+# supports it, and falling back cleanly to software barriers otherwise).
+#
+# Both 64-bit (GuestThunks) and 32-bit (GuestThunks_32) guest stub libraries
+# are compiled from source with host Clang + LLD against a deterministic,
+# sha256-verified Arch Linux Archive x86_64 + multilib sysroot unpacked in
+# prepare(). No x86_64-pc-linux-gnu-gcc cross package and no builder $HOME
+# RootFS are required, so bq's offline sandbox produces identical 32/64-bit
+# thunked packages on every build machine.
+
+pkgname=fastppcx86
+# Pinned to the 'omarchy' branch of github.com/daedalao/fastppcx86.
+_commit=a58eb3f56261b85179fa14898d59b10727899b25
+pkgver=r15296.a58eb3f56
+pkgrel=1
+pkgdesc='Fast 32-bit and 64-bit x86 emulation for 64-bit POWER'
+arch=('powerpc64le')
+url='https://github.com/daedalao/fastppcx86'
+license=('MIT')
+
+depends=(
+  'gcc-libs'
+  'glibc'
+  'fmt'
+  'xxhash'
+  'qt6-base'
+  'qt6-declarative'
+  'ncurses'
+  # FEXRootFSFetcher (x86_sysroot.py: sha256 + OpenPGP verification + zstd unpack):
+  'python'
+  'gnupg'
+  'zstd'
+  'curl'
+  # Host libraries dlopen()'d by enabled HostThunks / HostThunks_32:
+  'libglvnd'
+  'vulkan-icd-loader'
+  'libdrm'
+  'libxshmfence'
+  'wayland'
+  'libx11'
+  'libxcb'
+)
+makedepends=(
+  'clang'
+  'cmake'
+  'gdb'
+  'git'
+  'libarchive'
+  'lld'
+  'llvm'
+  'ninja'
+  'python'
+  'range-v3'
+  # Host thunk headers & link targets:
+  'alsa-lib'
+  'libdrm'
+  'libglvnd'
+  'libx11'
+  'libxcb'
+  'libxshmfence'
+  'wayland'
+)
+optdepends=(
+  'sleeve: manage and generate desktop launchers for x86 applications and Steam'
+  'vulkan-driver: host Vulkan ICD (e.g. vulkan-radeon) for 32/64-bit Vulkan thunks'
+  'pipewire-pulse: audio server for guest PulseAudio/ALSA clients'
+  'squashfuse: mount legacy squashfs RootFS images'
+  'erofs-utils: mount legacy EROFS RootFS images'
+)
+options=('!lto')
+install="$pkgname.install"
+
+_repourl="${FASTPPCX86_GIT_URL:-https://github.com/daedalao/fastppcx86.git}"
+_x86_archive='https://archive.archlinux.org/repos/2026/11/30'
+
+# Minimal x86_64 + multilib C/C++/GL/EGL/Vulkan/Wayland/X11/DRM/ALSA sysroot
+# closure from the pinned 2026-11-30 Arch Linux Archive snapshot used to compile
+# 64-bit and 32-bit Clang guest thunks offline inside prepare()/build().
+_x86_dev_pkgs=(
+  'core|filesystem-2025.10.12-1-any.pkg.tar.zst|6b6c3fee7432204840d3b6afc9bc1a68c28f591a47fb220071715c40cca956df'
+  'core|linux-api-headers-7.3-1-x86_64.pkg.tar.zst|a5a6f5fc8922ef454c54e65e321906183e6606acaadaf416896dcbc44f2194ed'
+  'core|glibc-2.44+r78+gfcfb867c58ab-1-x86_64.pkg.tar.zst|b6db2293b5c5dde6e0fe2c7e1f916b01a2dd3775f089640d8f8aa7c891057ae0'
+  'core|lib32-glibc-2.44+r78+gfcfb867c58ab-1-x86_64.pkg.tar.zst|a58a36181362579f3d2cedeb7d923821f8a5e119c2e0e562ffd4c86f539f0fb3'
+  'core|libgcc-16.2.1+r23+gd564253eb6c8-1-x86_64.pkg.tar.zst|7367dad49fc3229bde804816d412ab77306d433b1f92e4126b8b3ba3502c67d6'
+  'core|gcc-libs-16.2.1+r23+gd564253eb6c8-1-x86_64.pkg.tar.zst|dbeca7c4844e3112de98ba95f7c2b2618f4dd2b9c693c34076b7ba51ddf4611e'
+  'core|lib32-gcc-libs-16.2.1+r23+gd564253eb6c8-1-x86_64.pkg.tar.zst|21fde8d5c5fda174b0277515fb6e49a450763a9c8a05f1956f719779e459465a'
+  'core|libstdc++-16.2.1+r23+gd564253eb6c8-1-x86_64.pkg.tar.zst|15dc6bd2f3a2ee17fcd79a14325e9e0037722a592b2bdc55e1665d92112eaa51'
+  'core|gcc-16.2.1+r23+gd564253eb6c8-1-x86_64.pkg.tar.zst|1d79371ccf3138e3c172dd83b51560687b65ab824c1ad7e9cb41b7857ed9c55f'
+  'extra|libdrm-2.4.134-1-x86_64.pkg.tar.zst|29d101f13d219d01ee4aae25e8f84026e0740d747d56c37ea5573c4618e7df04'
+  'multilib|lib32-libdrm-2.4.134-1-x86_64.pkg.tar.zst|02ac6a37bc9806ef90551401bd0b00214ded0339e9046e27d972d3df13ea7887'
+  'extra|libglvnd-1.7.0-3-x86_64.pkg.tar.zst|633c2e95d7798d0ce7ee1b7fe970a22325f7f6d35b9f923bb61b223a80934437'
+  'multilib|lib32-libglvnd-1.7.0-1-x86_64.pkg.tar.zst|37d25893487a797acd711c8f401a946f055a482a5666ccf4fb29230277cd184d'
+  'extra|xorgproto-2026.1-1-any.pkg.tar.zst|1fca2c5a52c8cacf9825fc76531a4286de441099d8d6eb912725b136be70eae7'
+  'extra|xcb-proto-1.17.0-4-any.pkg.tar.zst|98f661ef7c7e05eb7a687e859cf123a92806ceed8f55c0d70ddbac799988239a'
+  'extra|libx11-1.8.14-1-x86_64.pkg.tar.zst|47fff5bbeadabe30b5fb1ad3f3609c20e6064ef002ba0377dfd8564ec813da7b'
+  'multilib|lib32-libx11-1.8.14-1-x86_64.pkg.tar.zst|eb2f9f0e1620cd4268f10be0d84e0c075217c058ecfd2d48b47e4e6ee24427fd'
+  'extra|libxcb-1.17.0-1-x86_64.pkg.tar.zst|2b2e7ac64b1d56c08a227c10bcab179605f2773f31db0a8c89f49f4e5b2f1292'
+  'multilib|lib32-libxcb-1.17.0-1-x86_64.pkg.tar.zst|8f9cef88f33bac2f383ec96da50c3461f8bc5b58e79686a4334d76e2e0aa5b6e'
+  'extra|libxau-1.0.12-1-x86_64.pkg.tar.zst|605c8b059c36792f4e0cc235acadf39d0762df6c7878825a1be01a00ae7ea21e'
+  'multilib|lib32-libxau-1.0.12-1-x86_64.pkg.tar.zst|00b53639b5a586863df8eadaf5801150ab07c80264be9b1ccb320f710e9b4c05'
+  'extra|libxdmcp-1.1.5-2-x86_64.pkg.tar.zst|623c957c2fd4b427a0f5a531da44931f9f66521391ee0bd0e635479947036b65'
+  'multilib|lib32-libxdmcp-1.1.5-1-x86_64.pkg.tar.zst|047b50d4ba112eef01b3e2eecc6d934093c2202d8981067c01dac811f8862285'
+  'extra|libxext-1.3.7-1-x86_64.pkg.tar.zst|ac56905dc51bb652eca5f706fd7e7bb7ea81d4e057a236139fc769ce5ea10cf1'
+  'multilib|lib32-libxext-1.3.7-1-x86_64.pkg.tar.zst|732b539ee274f429a8fee699b136617c22cc7603d5997d002fa8161a79489483'
+  'extra|libxfixes-6.0.2-1-x86_64.pkg.tar.zst|d58ab2dbf326e36cf84792fe0dc12c34239ea04ac34159006a566103203db272'
+  'multilib|lib32-libxfixes-6.0.2-1-x86_64.pkg.tar.zst|e3e29d1fadb0fe59f00cace8a5ba4df95e06033f9094841c0e56bc7fdb3e21ff'
+  'extra|libxrandr-1.5.5-1-x86_64.pkg.tar.zst|49d3a3596311477f8ad2e1735dae612013118802822f21ce22886f65103dd899'
+  'multilib|lib32-libxrandr-1.5.5-1-x86_64.pkg.tar.zst|2de4e0f41eccb1dfc58ae696ecd3364f208559ce5802ac4aa44cea296ab1624d'
+  'extra|libxrender-0.9.13-1-x86_64.pkg.tar.zst|893571a9e101faf7a8d3fbdb13a76513236e6ceffd7c2229721bcc53e957b9a4'
+  'multilib|lib32-libxrender-0.9.12-1-x86_64.pkg.tar.zst|db8706a60b15e2ec72fbb78ca5680f23e37cf22d0a398e72e42b741c5798718a'
+  'extra|libxshmfence-1.3.3-1-x86_64.pkg.tar.zst|39d0f128e4efc393fcd3b42f20046ec0e854341b601f14b457d67add86036d13'
+  'multilib|lib32-libxshmfence-1.3.3-1-x86_64.pkg.tar.zst|988dc4d5fdf31b1feb3c21eb9d92b73fb20d683b8a4af583f52d3cc4b294a033'
+  'extra|wayland-1.26.0-1-x86_64.pkg.tar.zst|0bf83ec9dd5b9e4037e7fd7d5ded70838bb50f82aa43e8280c8c0025c92804a9'
+  'multilib|lib32-wayland-1.26.0-1-x86_64.pkg.tar.zst|edffef2d66b7365425e055b72af4e73857e1e67ccbd718166f72127ab80c9393'
+  'extra|alsa-lib-1.2.16.1-1-x86_64.pkg.tar.zst|2d2f2b3966cebd6ec75abbbdb4709a1093849207ada6624cdfe36f38d0f5c811'
+  'extra|vulkan-headers-1:1.4.363.0-1-any.pkg.tar.zst|574e320444b0eac2479f2c3441c6d030176db572bca8a783bf2a67b808a11ebd'
+  'extra|vulkan-icd-loader-1.4.363.0-1-x86_64.pkg.tar.zst|c84e1c9752eeebcc7d9aa5e755c8fd5291c12e8d4e3a17ab83435ee51715dcdc'
+  'multilib|lib32-vulkan-icd-loader-1.4.363.0-1-x86_64.pkg.tar.zst|5f614547d9052ad414f0d3d352bcba6f55222d73207264ac348f9fb42fb5e4bf'
+)
+
+source=(
+  "$pkgname::git+$_repourl#commit=$_commit"
+  'drm-headers::git+https://github.com/FEX-Emu/drm-headers.git'
+  'fmt::git+https://github.com/fmtlib/fmt.git'
+  'xxhash::git+https://github.com/Cyan4973/xxHash.git'
+  'range-v3::git+https://github.com/ericniebler/range-v3.git'
+  'unordered_dense::git+https://github.com/martinus/unordered_dense.git'
+  'jemalloc_glibc::git+https://github.com/daedalao/jemalloc.git'
+  'rpmalloc::git+https://github.com/FEX-Emu/rpmalloc.git'
+  'cpp-optparse::git+https://github.com/Sonicadvance1/cpp-optparse.git'
+  'vulkan-headers::git+https://github.com/KhronosGroup/Vulkan-Headers.git'
+)
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+noextract=()
+
+for _item in "${_x86_dev_pkgs[@]}"; do
+  IFS='|' read -r _repo _fname _sha <<<"$_item"
+  # Strip epoch ':' from local source filename so makepkg's source=() parser does not split it.
+  _local="x86sysroot-${_fname//:/_}"
+  source+=("$_local::$_x86_archive/$_repo/os/x86_64/$_fname")
+  sha256sums+=("$_sha")
+  noextract+=("$_local")
+done
+unset _item _repo _fname _sha _local
+
+_submodules=(
+  'External/drm-headers:drm-headers:External/drm-headers'
+  'External/fmt:fmt:External/fmt'
+  'External/xxhash:xxhash:External/xxhash'
+  'External/range-v3:range-v3:External/range-v3'
+  'External/unordered_dense:unordered_dense:External/unordered_dense'
+  'External/jemalloc_glibc:jemalloc_glibc:External/jemalloc_glibc'
+  'External/rpmalloc:rpmalloc:External/rpmalloc'
+  'External/cpp-optparse:cpp-optparse:Source/Common/cpp-optparse'
+  'External/Vulkan-Headers:vulkan-headers:External/Vulkan-Headers'
+)
+
+pkgver() {
+  cd "$srcdir/$pkgname"
+  printf 'r%s.%s' "$(git rev-list --count HEAD)" "$(git rev-parse --short=9 HEAD)"
+}
+
+prepare() {
+  cd "$srcdir/$pkgname"
+
+  local _entry _name _src _path _paths=()
+  for _entry in "${_submodules[@]}"; do
+    IFS=: read -r _name _src _path <<<"$_entry"
+    git submodule init -- "$_path"
+    git config "submodule.$_name.url" "$srcdir/$_src"
+    _paths+=("$_path")
+  done
+  git -c protocol.file.allow=always submodule update -- "${_paths[@]}"
+
+  if [[ -z ${FASTPPCX86_X86_ROOTFS:-} ]]; then
+    rm -rf "$srcdir/x86-dev-rootfs"
+    mkdir -p "$srcdir/x86-dev-rootfs"
+    local _item _repo _fname _sha _local
+    for _item in "${_x86_dev_pkgs[@]}"; do
+      IFS='|' read -r _repo _fname _sha <<<"$_item"
+      _local="x86sysroot-${_fname//:/_}"
+      bsdtar -xf "$srcdir/$_local" -C "$srcdir/x86-dev-rootfs" \
+        --no-same-owner --no-same-permissions \
+        --exclude='.BUILDINFO' --exclude='.MTREE' --exclude='.PKGINFO' --exclude='.INSTALL'
+    done
+  fi
+}
+
+_fastppcx86_assert() {
+  local _conf _interp _flags
+  for _conf in "$srcdir/build/Data/binfmts/FEX-x86_64.conf" "$srcdir/build/Data/binfmts/FEX-x86.conf"; do
+    _interp=$(cut -d: -f7 "$_conf")
+    if [[ $_interp != /usr/bin/FEX ]]; then
+      echo "==> binfmt interpreter in ${_conf##*/} is '$_interp', expected /usr/bin/FEX" >&2
+      return 1
+    fi
+    _flags=$(cut -d: -f8 "$_conf")
+    if [[ $_flags != *F* ]]; then
+      echo "==> binfmt flags '$_flags' in ${_conf##*/} lack F" >&2
+      return 1
+    fi
+  done
+
+  python3 -I "$srcdir/$pkgname/Scripts/fastppcx86/check-isa30-guards.py"
+  python3 -I "$srcdir/$pkgname/Scripts/fastppcx86/check-isa31-guards.py"
+
+  local _expect=any
+  [[ " ${CXXFLAGS:-} " == *" -mcpu=power8 "* ]] && _expect=power8
+  python3 -I "$srcdir/$pkgname/Scripts/fastppcx86/check-native-isa.py" "$srcdir/build" --expect="$_expect"
+
+  local _leaked64 _leaked32
+  _leaked64=$(llvm-nm -D --defined-only "$srcdir/build/Guest/libGL-guest.so" | grep -c 'fexfn_pack_' || true)
+  _leaked32=$(llvm-nm -D --defined-only "$srcdir/build/Guest_32/libGL-guest.so" | grep -c 'fexfn_pack_' || true)
+  if [[ $_leaked64 != 0 || $_leaked32 != 0 ]]; then
+    echo "==> Clang guest thunk symbol leak detected (64-bit=$_leaked64, 32-bit=$_leaked32)" >&2
+    return 1
+  fi
+}
+
+build() {
+  local _hash _x86rootfs
+  _hash="$(git -C "$srcdir/$pkgname" rev-parse HEAD)"
+  _x86rootfs="${FASTPPCX86_X86_ROOTFS:-$srcdir/x86-dev-rootfs}"
+
+  cmake -S "$srcdir/$pkgname" -B build -G Ninja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_INSTALL_PREFIX=/usr \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_C_COMPILER=clang \
+    -DCMAKE_CXX_COMPILER=clang++ \
+    -DBUILD_TESTING=OFF \
+    -DBUILD_FEX_LINUX_TESTS=OFF \
+    -DBUILD_THUNKS=ON \
+    -DENABLE_CLANG_THUNKS=ON \
+    -DBUILD_GUEST_THUNKS=ON \
+    -DBUILD_GUEST_THUNKS_32=ON \
+    -DX86_DEV_ROOTFS="$_x86rootfs" \
+    -DX86_DEV_ROOTFS_32="$_x86rootfs" \
+    -DBUILD_FEXCONFIG=ON \
+    -DBUILD_LAUNCHER=ON \
+    -DBUILD_LAUNCHER_TUI=ON \
+    -DENABLE_LTO=OFF \
+    -DENABLE_CCACHE=OFF \
+    -DENABLE_ASSERTIONS=OFF \
+    -DENABLE_FEX_ALLOCATOR=ON \
+    -DENABLE_JEMALLOC_GLIBC_ALLOC=ON \
+    -DENABLE_GDB_SYMBOLS=ON \
+    -DENABLE_OFFLINE_TELEMETRY=ON \
+    -DENABLE_ZYDIS=OFF \
+    -DUSE_LEGACY_BINFMTMISC=OFF \
+    -DTUNE_CPU=none \
+    -DTUNE_ARCH=generic \
+    -DOVERRIDE_VERSION="FEX-$pkgver" \
+    -DOVERRIDE_HASH="$_hash" \
+    -Wno-dev
+
+  cmake --build build
+  _fastppcx86_assert
+}
+
+check() {
+  _fastppcx86_assert
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+
+  cd "$srcdir/$pkgname"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  install -dm755 "$pkgdir/usr/share/fex-emu/GuestThunks"
+  install -m755 "$srcdir"/build/Guest/*.so "$pkgdir/usr/share/fex-emu/GuestThunks/"
+  install -dm755 "$pkgdir/usr/share/fex-emu/GuestThunks_32"
+  install -m755 "$srcdir"/build/Guest_32/*.so "$pkgdir/usr/share/fex-emu/GuestThunks_32/"
+
+  if [[ -f $pkgdir/usr/bin/FEXInterpreter && -f $pkgdir/usr/bin/FEX ]]; then
+    ln -sf FEX "$pkgdir/usr/bin/FEXInterpreter"
+  fi
+
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/fex-emu/Config.json" <<'EOF'
+{
+  "Config": {
+    "RootFS": "ArchLinux-x86_64-vk"
+  },
+  "ThunksDB": {
+    "Vulkan": 1,
+    "GL": 1,
+    "EGL": 1,
+    "WaylandClient": 1,
+    "drm": 1,
+    "xshmfence": 1,
+    "asound": 0
+  }
+}
+EOF
+
+  install -Dm755 /dev/stdin "$pkgdir/usr/share/fex-emu/check-binfmt-inode.sh" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+for entry in FEX-x86_64 FEX-x86; do
+  proc="/proc/sys/fs/binfmt_misc/$entry"
+  if [[ ! -f $proc ]]; then
+    echo "$entry: NOT registered in /proc/sys/fs/binfmt_misc"
+    continue
+  fi
+  interp=$(awk '$1 == "interpreter" { print $2 }' "$proc")
+  flags=$(awk '$1 == "flags:" { print $2 }' "$proc")
+  echo "$entry: registered interpreter=$interp flags=${flags:-none}"
+done
+EOF
+
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/systemd/user/fastppcx86-rootfs.service" <<'EOF'
+[Unit]
+Description=Build FastPPCx86's Arch x86_64 + multilib guest rootfs for this user
+StartLimitIntervalSec=0
+
+[Service]
+Type=oneshot
+ExecCondition=/bin/sh -c '! /usr/bin/FEXRootFSFetcher check ArchLinux-x86_64-vk >/dev/null 2>&1'
+ExecStart=/usr/bin/FEXRootFSFetcher build ArchLinux-x86_64-vk --manifest=vk -y
+Restart=on-failure
+RestartSec=15min
+Nice=10
+
+[Install]
+WantedBy=default.target
+EOF
+
+  local _doc
+  for _doc in README.md docs/GAMING.md docs/CPUID.md; do
+    if [[ -f $_doc ]]; then
+      install -Dm644 "$_doc" "$pkgdir/usr/share/doc/$pkgname/${_doc##*/}"
+    fi
+  done
+}

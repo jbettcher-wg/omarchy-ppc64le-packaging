@@ -200,6 +200,75 @@ index 000000000..eb9dd2ea0
 +[[ $dir != "${BASH_SOURCE[0]}" ]] || dir=.
 +platform=$("$dir/omarchy-hw-platform") || exit 1
 +[[ $platform == "ppc64le-power9" ]]
+diff --git a/bin/omarchy-install-gaming-steam b/bin/omarchy-install-gaming-steam
+index 6837878b9..31ced7c0d 100755
+--- a/bin/omarchy-install-gaming-steam
++++ b/bin/omarchy-install-gaming-steam
+@@ -5,8 +5,64 @@
+ 
+ set -e
+ 
++if "$(dirname -- "$0")/omarchy-hw-powerarm-guest" 2>/dev/null; then
++  if [[ -z ${OMARCHY_HOST_REEXEC:-} && -z ${OMARCHY_PROC_ROOT:-} ]]; then
++    for _host_exec in "$(command -v powerarm-host-exec 2>/dev/null || true)" /usr/bin/powerarm-host-exec "$HOME/.local/opt/powerarm-stable/Bin/powerarm-host-exec"; do
++      if [[ -n $_host_exec && -x $_host_exec ]]; then
++        exec env OMARCHY_HOST_REEXEC=1 "$_host_exec" "$0" "$@"
++      fi
++    done
++  fi
++  echo "This shell runs under POWERarm, as an AArch64 guest with its own pacman database." >&2
++  echo "Run omarchy-install-gaming-steam from a native terminal instead." >&2
++  exit 1
++fi
++
+ echo "Installing Steam..."
+ 
++if omarchy-hw-ppc64le; then
++  HOST_PKGS=(fastppcx86 sleeve)
++  if lspci | grep -iE "(VGA|Display).*AMD" >/dev/null; then
++    HOST_PKGS+=(vulkan-radeon)
++  fi
++  omarchy-pkg-add "${HOST_PKGS[@]}"
++
++  ROOTFS_NAME="ArchLinux-x86_64-vk"
++  ROOTFS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fex-emu/RootFS/$ROOTFS_NAME"
++  OVERLAY_DIR="${ROOTFS_DIR}-overlay"
++
++  if ! FEXRootFSFetcher check "$ROOTFS_NAME" >/dev/null 2>&1; then
++    echo "Provisioning $ROOTFS_NAME x86_64 + multilib guest RootFS..."
++    FEXRootFSFetcher build "$ROOTFS_NAME" --manifest=vk -y
++  fi
++
++  if [[ ! -f "$OVERLAY_DIR/etc/pacman.d/gnupg/trustdb.gpg" ]]; then
++    echo "Initializing guest pacman keyring in $OVERLAY_DIR..."
++    FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX /usr/bin/pacman-key --init
++    FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX /usr/bin/pacman-key --populate archlinux
++    FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX /usr/bin/gpgconf --kill gpg-agent 2>/dev/null || true
++  fi
++
++  echo "Installing Steam and multilib runtime dependencies into $OVERLAY_DIR..."
++  FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX \
++    /usr/bin/pacman -Sy --needed --noconfirm \
++    steam ttf-liberation lib32-vulkan-radeon vulkan-radeon lib32-mesa mesa
++
++  sleeve --backend fastppcx86 add steam --yes
++  sleeve --backend fastppcx86 wrap steam --yes
++  update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
++  omarchy-lifecycle-dispatch post-install steam
++
++  echo ""
++  echo "Steam is installed under FastPPCx86 ($ROOTFS_NAME) and will start now..."
++  if [[ -x "$HOME/.local/bin/steam" ]]; then
++    setsid uwsm-app -- "$HOME/.local/bin/steam" >/dev/null 2>&1 &
++  else
++    setsid uwsm-app -- gtk-launch steam-x86_64 >/dev/null 2>&1 &
++  fi
++  exit 0
++fi
++
+ # Install the lib32 drivers first. Steam depends on the virtual package
+ # lib32-vulkan-driver, and omarchy-pkg-add runs pacman with --noconfirm, which
+ # resolves an unsatisfied virtual dependency to the first provider without
 diff --git a/bin/omarchy-migrate b/bin/omarchy-migrate
 index e64aae32d..748a29c14 100755
 --- a/bin/omarchy-migrate
@@ -346,6 +415,48 @@ index 18d35d448..4a2528b01 100755
  installed=()
  declare -A installed_exact=()
  declare -A selected=()
+diff --git a/bin/omarchy-remove-gaming-steam b/bin/omarchy-remove-gaming-steam
+index 16a2570a8..cdc5c1c62 100755
+--- a/bin/omarchy-remove-gaming-steam
++++ b/bin/omarchy-remove-gaming-steam
+@@ -5,8 +5,36 @@
+ 
+ set -e
+ 
++if "$(dirname -- "$0")/omarchy-hw-powerarm-guest" 2>/dev/null; then
++  if [[ -z ${OMARCHY_HOST_REEXEC:-} && -z ${OMARCHY_PROC_ROOT:-} ]]; then
++    for _host_exec in "$(command -v powerarm-host-exec 2>/dev/null || true)" /usr/bin/powerarm-host-exec "$HOME/.local/opt/powerarm-stable/Bin/powerarm-host-exec"; do
++      if [[ -n $_host_exec && -x $_host_exec ]]; then
++        exec env OMARCHY_HOST_REEXEC=1 "$_host_exec" "$0" "$@"
++      fi
++    done
++  fi
++  echo "This shell runs under POWERarm, as an AArch64 guest with its own pacman database." >&2
++  echo "Run omarchy-remove-gaming-steam from a native terminal instead." >&2
++  exit 1
++fi
++
+ omarchy-lifecycle-dispatch pre-remove steam
+-omarchy-pkg-drop steam
++
++if omarchy-hw-ppc64le; then
++  ROOTFS_NAME="ArchLinux-x86_64-vk"
++  ROOTFS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fex-emu/RootFS/$ROOTFS_NAME"
++  if [[ -d "${ROOTFS_DIR}-overlay" ]] && command -v FEX >/dev/null 2>&1; then
++    FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" unshare -r FEX \
++      /usr/bin/pacman -Rns --noconfirm steam || true
++  fi
++  if command -v sleeve >/dev/null 2>&1; then
++    sleeve --backend fastppcx86 remove steam --yes 2>/dev/null || true
++  fi
++  rm -f "$HOME/.local/bin/steam" "$HOME/.local/share/applications/steam-x86_64.desktop"
++  update-desktop-database "$HOME/.local/share/applications" 2>/dev/null || true
++else
++  omarchy-pkg-drop steam
++fi
+ 
+ rm -rf \
+   "$HOME/.steam" \
 diff --git a/bin/omarchy-update b/bin/omarchy-update
 index 8fdef4d65..5fafeb0c2 100755
 --- a/bin/omarchy-update

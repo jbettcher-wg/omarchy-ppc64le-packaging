@@ -110,10 +110,10 @@ index 000000000..0511c8407
 +qemu-user-static-binfmt
 diff --git a/install/omarchy-ppc64le.packages b/install/omarchy-ppc64le.packages
 new file mode 100644
-index 000000000..5b4a84b5b
+index 000000000..8062e145a
 --- /dev/null
 +++ b/install/omarchy-ppc64le.packages
-@@ -0,0 +1,57 @@
+@@ -0,0 +1,59 @@
 +# Additions for every POWER (ppc64le) platform, composed after
 +# omarchy-base.packages (omarchy-pkg-defaults). ppc64le-power9 composes this
 +# list too, then its own.
@@ -128,9 +128,11 @@ index 000000000..5b4a84b5b
 +# AArch64 binaries run here through POWERarm's binfmt_misc handler, and its
 +# user unit builds each user's guest rootfs at login. Agent CLIs that publish
 +# no ppc64le build come through mise as their arm64 builds and run on it, as do
-+# arm64 desktop apps. sleeve manages those apps: it scans for them and writes
-+# their launchers, desktop entries and per-app POWERarm configuration.
++# arm64 desktop apps. fastppcx86 covers 32-bit and 64-bit x86 titles and Steam
++# side by side. sleeve manages both backends: it scans for apps and writes
++# their launchers, desktop entries and per-app emulator configuration.
 +powerarm
++fastppcx86
 +sleeve
 +
 +# omarchy-settings configures swap on zram, and the x86_64 installer provides
