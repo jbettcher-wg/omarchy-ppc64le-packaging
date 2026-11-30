@@ -116,11 +116,12 @@ makedepends=(
   # build failure into a plan-time one. Not a runtime dep -- chromium does not
   # need tsc to run, only to build.
   'typescript>=6.0.0'
-  # Our gn is 157's DEPS pin (0035961837fb). 158 pins 938087829fcb and its .gn
-  # sets no_check_generated_targets, so Arch's 28-line
-  # chromium-158-revert-gn-check-includes patch is applied. Both settings it
-  # removes only affect include checking. Drop it once our gn reaches the pin.
-  'gn>=0.2595'
+  # Likewise: 158's DEPS pins gn 938087829fcb. Its check_includes_strict
+  # exceptions need that gn. The 157 pin passes `gn gen`, but the build then
+  # fails on generated headers that do not exist yet. Arch instead uses a gn
+  # older than the strict default, plus its revert-gn-check-includes patch,
+  # which is not needed here.
+  'gn>=0.2603'
 )
 optdepends=('pipewire: WebRTC desktop sharing under Wayland'
             'kdialog: support for native dialogs in Plasma'
@@ -143,7 +144,6 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         chromium-155-use-system-esbuild.patch
         chromium-158-isolatedDeclarations.patch
         chromium-157-typescript.patch
-        chromium-158-revert-gn-check-includes.patch
         compiler-rt-adjust-paths.patch
         increase-fortify-level.patch
         enable-widevine-arm64.patch
@@ -187,7 +187,6 @@ sha256sums=('76f5aa94996e31a59b9aa01944c5bdc181043ff58553aff572f9d5750acd326d'
             'ded2abcb912ac4b6ad139e56384eea8f3b470cf57ecb0baa2c2d042df7575a23'
             '1aa9498c8056d4c40e0e5adb690b0712b263d9a29ac44953aba60af417f4199e'
             '655a43eaff824ba27f359790c31c43abd9fc4234026b0d039b8f2633dcb057cb'
-            'a41079e62008c016c179643f085107a55b095c8e2d64867b701ff0047951b0b6'
             'ec8e49b7114e2fa2d359155c9ef722ff1ba5fe2c518fa48e30863d71d3b82863'
             'd634d2ce1fc63da7ac41f432b1e84c59b7cceabf19d510848a7cff40c8025342'
             '5ee4bb69379ac0cea7946c9f8f4ca9e20e0a9e4ee2ee9121eb0ebbb94dd7e928'
@@ -341,8 +340,6 @@ prepare() {
   # WebUI and point devtools at the system tsc binary
   # https://github.com/ungoogled-software/ungoogled-chromium/pull/3966
   patch -Np1 -i ../chromium-157-typescript.patch
-
-  patch -Np1 -i ../chromium-158-revert-gn-check-includes.patch
 
   # The unbundled brotli doesn't provide brotli:headers
   sed -i '/brotli:headers/ d' third_party/pdfium/core/fxcodec/BUILD.gn
@@ -593,7 +590,7 @@ prepare() {
     # _find_gn) takes buildtools/linux64/gn first, and its `gn desc` died there
     # at [17654/56429] with FEX refusing the 64K host page. Point gn and the
     # other two tools a script could find this way at the system ones (gn is
-    # the same 157 DEPS pin). The other bundled x86-64 ELFs are tests,
+    # the same 158 DEPS pin). The other bundled x86-64 ELFs are tests,
     # fixtures and tools our targets never run.
     local _tool
     for _tool in buildtools/linux64/gn:/usr/bin/gn \
