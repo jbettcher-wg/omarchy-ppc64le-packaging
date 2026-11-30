@@ -47,6 +47,15 @@ production builds.
 
 ## Patch provenance: use the tag, not master
 
+**158 uses r6, which is r5 with one hunk rebased:** the
+`!defined(ARCH_CPU_PPC64_FAMILY)` exclusion in crashpad's
+`capture_context_test.cc` (a test we do not build), because upstream added an
+arm64 condition to the same `#if`. Debian has no 157 or 158 set to take instead:
+on 2026-11-29 master was on 156 and had reverted its 157 refresh (f5225f33).
+Every entry applies to 158.0.8127.88 on both lanes with no rejects. Built with
+the `tar` line below and `--mtime='2026-11-29 00:00:00Z'`, `gzip -n9`
+(sha256 `d785aef8…a5f31dbc`).
+
 **157 (r5) is the exception.** `chromium-ppc64le-patches-r5.tar.gz` is
 `debian/patches/ppc64le` at salsa **commit
 `2da61670e210461810681997ab3f26e59c2d5193`** (master, 2026-11-05, Debian's

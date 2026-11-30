@@ -2,25 +2,7 @@ diff --git a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/v8/src/maglev/ppc/ma
 index 130910c4de..43c6c0973d 100644
 --- a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
 +++ b/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
-@@ -738,7 +738,16 @@ inline void MaglevAssembler::LoadFloat32(DoubleRegister dst, MemOperand src) {
-   MacroAssembler::LoadF32(dst, src);
- }
- inline void MaglevAssembler::StoreFloat32(MemOperand dst, DoubleRegister src) {
--  MacroAssembler::StoreF32(src, dst);
-+  // `stfs` does not round. Per Power ISA, the single-precision store
-+  // conversion copies the high-order 23 bits of the source significand and
-+  // discards the low-order 29 bits, so a Float64 that is not already exactly
-+  // representable in single precision has to be rounded with `frsp` first.
-+  // Every other Maglev backend does the equivalent conversion here (x64
-+  // Cvtsd2ss, arm64 Fcvt, arm vcvt_f32_f64, s390 ledbr, riscv fcvt_s_d).
-+  MaglevAssembler::TemporaryRegisterScope temps(this);
-+  DoubleRegister double_scratch = temps.AcquireScratchDouble();
-+  frsp(double_scratch, src);
-+  MacroAssembler::StoreF32(double_scratch, dst);
- }
- inline void MaglevAssembler::LoadFloat64(DoubleRegister dst, MemOperand src) {
-   MacroAssembler::LoadF64(dst, src);
-@@ -789,9 +798,17 @@ inline void MaglevAssembler::ToUint8Clamped(Register result,
+@@ -793,9 +793,17 @@ inline void MaglevAssembler::ToUint8Clamped(Register result,
                                              Label* max, Label* done) {
    TemporaryRegisterScope temps(this);
    DoubleRegister scratch = temps.AcquireScratchDouble();
