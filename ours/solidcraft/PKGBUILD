@@ -11,10 +11,13 @@
 # its .desktop carries X-Flatpak-RenamedFrom for launchers' pinned entries.
 # The repository moved from bherbruck/solidcraft to tangency-labs/solidcraft.
 #
-# BRAND: LICENSE-BRAND (new in this range) covers the UI kit, look, theme, name
-# and icon. It allows distributing them "as part of SolidCraft", but a *fork or
-# modified build* under the SolidCraft name needs the maintainers' written
-# permission. So this recipe must stay patch-free: build upstream's tag as is.
+# BRAND: since 0.51 LICENSE-BRAND covers only the name, logo, app icon, brand
+# kit and the interface icon artwork (the SVGs in crates/look/icons/design/svg
+# that ATTRIBUTION.md lists under that license); the UI kit, themes and design
+# tokens are MIT OR Apache-2.0 again. Distributing a *fork or
+# modified build* under the SolidCraft name still needs the maintainers'
+# written permission (section 3c), so this recipe must stay patch-free: build
+# upstream's tag as is.
 #
 # The workspace is crates/*, apps/* and xtask. We build two packages:
 #   solidcraft       the GUI application (apps/solidcraft)
@@ -54,9 +57,9 @@
 # the substitution took.
 
 pkgname=solidcraft
-pkgver=0.48.1
+pkgver=0.52.0
 pkgrel=1
-_commit=e5bc9288aab2f6f1d8661afc6d9702d75a6e171e   # refs/tags/v0.48.1
+_commit=4ae1032cb75d15c45d07621107834ada04294aa7   # refs/tags/v0.52.0
 _appid=io.tangencylabs.solidcraft
 pkgdesc='Parametric 3D CAD: sketch, constrain, extrude, and change a parameter to rebuild'
 arch=('powerpc64le')
@@ -148,6 +151,11 @@ package() {
   local _p=assets/platforms/linux
   install -Dm644 "$_p/$_appid.desktop"  "$pkgdir/usr/share/applications/$_appid.desktop"
   install -Dm644 "$_p/$_appid.mime.xml" "$pkgdir/usr/share/mime/packages/$_appid.xml"
+  # New in 0.51: the solidcraft:// handler for a Workshop page's "Open in
+  # SolidCraft" button, hidden from menus. The app looks the link up in the
+  # signed Workshop index and asks before opening or installing anything.
+  install -Dm644 "$_p/$_appid.workshop-links.desktop" \
+    "$pkgdir/usr/share/applications/$_appid.workshop-links.desktop"
   install -d "$pkgdir/usr/share/metainfo"
   sed -e "s/@VERSION@/$pkgver/g" \
       -e "s/@DATE@/$(date -u -d "@${SOURCE_DATE_EPOCH:-$(date +%s)}" +%Y-%m-%d)/g" \
