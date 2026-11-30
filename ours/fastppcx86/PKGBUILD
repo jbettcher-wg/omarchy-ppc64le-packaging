@@ -19,7 +19,7 @@ pkgname=fastppcx86
 # Pinned to the 'omarchy' branch of github.com/daedalao/fastppcx86.
 _commit=a58eb3f56261b85179fa14898d59b10727899b25
 pkgver=r15296.a58eb3f56
-pkgrel=1
+pkgrel=2
 pkgdesc='Fast 32-bit and 64-bit x86 emulation for 64-bit POWER'
 arch=('powerpc64le')
 url='https://github.com/daedalao/fastppcx86'
@@ -272,13 +272,33 @@ check() {
 package() {
   DESTDIR="$pkgdir" cmake --install build
 
+  # Namespace FEXCore development headers so fastppcx86 and powerarm coexist
+  # cleanly side by side (powerarm still installs /usr/include/FEXCore/).
+  if [[ -d $pkgdir/usr/include/FEXCore ]]; then
+    install -dm755 "$pkgdir/usr/include/fastppcx86"
+    mv "$pkgdir/usr/include/FEXCore" "$pkgdir/usr/include/fastppcx86/FEXCore"
+  fi
+
   cd "$srcdir/$pkgname"
   install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
 
-  install -dm755 "$pkgdir/usr/share/fex-emu/GuestThunks"
-  install -m755 "$srcdir"/build/Guest/*.so "$pkgdir/usr/share/fex-emu/GuestThunks/"
-  install -dm755 "$pkgdir/usr/share/fex-emu/GuestThunks_32"
-  install -m755 "$srcdir"/build/Guest_32/*.so "$pkgdir/usr/share/fex-emu/GuestThunks_32/"
+  # cmake --install has already put the guest thunks in place and removed their
+  # build-tree RUNPATH, and it stops the build if that step fails.  Do not copy
+  # build/Guest*/*.so over them: the copies bring back a RUNPATH under /var/tmp,
+  # where another user could plant a library (elf-pathguard rejects it), and
+  # libPlaceholderX11.so, a link-time stand-in whose SONAME is libX11.so.6.  The
+  # GL thunk needs the rootfs's real libX11.
+  local _dir _lib _thunks="$pkgdir/usr/share/fex-emu"
+  for _dir in GuestThunks GuestThunks_32; do
+    for _lib in EGL GL VDSO drm vulkan wayland-client xshmfence; do
+      [[ -f $_thunks/$_dir/lib$_lib-guest.so ]] ||
+        { echo "==> missing $_dir/lib$_lib-guest.so" >&2; return 1; }
+    done
+    [[ ! -e $_thunks/$_dir/libPlaceholderX11.so ]] ||
+      { echo "==> $_dir/libPlaceholderX11.so must not be packaged" >&2; return 1; }
+  done
+  [[ -f $_thunks/GuestThunks/libasound-guest.so ]] ||
+    { echo "==> missing GuestThunks/libasound-guest.so" >&2; return 1; }
 
   if [[ -f $pkgdir/usr/bin/FEXInterpreter && -f $pkgdir/usr/bin/FEX ]]; then
     ln -sf FEX "$pkgdir/usr/bin/FEXInterpreter"
