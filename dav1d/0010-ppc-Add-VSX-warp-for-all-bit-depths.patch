@@ -1,0 +1,216 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 05:12:03 -0600
+Subject: [PATCH 10/12] ppc: Add VSX warp for all bit depths
+
+warp_affine_8x8 and 8x8t, ISA 2.07. Every pixel has its own filter in
+both directions.
+
+Horizontally, a vmsummbm at 8 bpc covers two pixels that are two apart,
+so that adding up the partial sums with vmrgew and vmrgow also puts the
+pixels in order. 10 and 12 bpc use one vmsumshm per pixel. Vertically,
+rows are interleaved in pairs once, and the filters of each output row
+are transposed into matching pairs of taps.
+
+checkasm on POWER9, compared to C: 3.2x at 8 bpc, 2.4x at 10 and 12 bpc.
+---
+ src/ppc/mc.h          |   4 +
+ src/ppc/mc_vsx_tmpl.c | 168 ++++++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 172 insertions(+)
+
+diff --git a/src/ppc/mc.h b/src/ppc/mc.h
+index c62793e2..21cf62ce 100644
+--- a/src/ppc/mc.h
++++ b/src/ppc/mc.h
+@@ -40,6 +40,8 @@ decl_w_mask_fn(BF(dav1d_w_mask_420, vsx));
+ decl_blend_fn(BF(dav1d_blend, vsx));
+ decl_blend_dir_fn(BF(dav1d_blend_h, vsx));
+ decl_blend_dir_fn(BF(dav1d_blend_v, vsx));
++decl_warp8x8_fn(BF(dav1d_warp_affine_8x8, vsx));
++decl_warp8x8t_fn(BF(dav1d_warp_affine_8x8t, vsx));
+ 
+ static ALWAYS_INLINE void mc_dsp_init_ppc(Dav1dMCDSPContext *const c) {
+ #define init_mc_fn(type, name, suffix) \
+@@ -63,4 +65,6 @@ static ALWAYS_INLINE void mc_dsp_init_ppc(Dav1dMCDSPContext *const c) {
+   c->blend = BF(dav1d_blend, vsx);
+   c->blend_h = BF(dav1d_blend_h, vsx);
+   c->blend_v = BF(dav1d_blend_v, vsx);
++  c->warp8x8 = BF(dav1d_warp_affine_8x8, vsx);
++  c->warp8x8t = BF(dav1d_warp_affine_8x8t, vsx);
+ }
+diff --git a/src/ppc/mc_vsx_tmpl.c b/src/ppc/mc_vsx_tmpl.c
+index d4ae98bc..14236f95 100644
+--- a/src/ppc/mc_vsx_tmpl.c
++++ b/src/ppc/mc_vsx_tmpl.c
+@@ -1880,3 +1880,171 @@ void BF(dav1d_blend_h, vsx)(pixel *dst, ptrdiff_t dst_stride,
+     }
+ #undef BLEND_H
+ }
++
++/* ---------------------------------------------------------------------- */
++/* warp: every pixel has its own filter in both directions                 */
++
++static ALWAYS_INLINE uint64_t warp_filter(const int pos) {
++    return rd64(dav1d_mc_warp_filter[64 + ((pos + 512) >> 10)]);
++}
++
++/* the filters for positions pos, pos + step, ..., as int16 */
++static ALWAYS_INLINE void load_filters(i16x8 *const f, const int pos,
++                                       const int step)
++{
++    for (int x = 0; x < 8; x += 2) {
++        const u64x2 v = { warp_filter(pos + x * step),
++                          warp_filter(pos + (x + 1) * step) };
++        f[x + 0] = vec_unpackh((i8x16) v);
++        f[x + 1] = vec_unpackl((i8x16) v);
++    }
++}
++
++#if BITDEPTH == 8
++
++/* A row of horizontal output. One vmsummbm takes the 8 taps of two pixels
++ * and leaves two partial sums for each. Taking the pixels two apart lets
++ * the merges that add the partial sums put the pixels in order. */
++static ALWAYS_INLINE i16x8 warp_h(const pixel *const src, const int pos,
++                                  const int step, const int sh_)
++{
++    static const u8x16 perm[4] = {
++        { 0, 1,  2,  3,  4,  5,  6,  7, 2, 3,  4,  5,  6,  7,  8,  9 },
++        { 1, 2,  3,  4,  5,  6,  7,  8, 3, 4,  5,  6,  7,  8,  9, 10 },
++        { 4, 5,  6,  7,  8,  9, 10, 11, 6, 7,  8,  9, 10, 11, 12, 13 },
++        { 5, 6,  7,  8,  9, 10, 11, 12, 7, 8,  9, 10, 11, 12, 13, 14 },
++    };
++    static const int8_t first[4] = { 0, 1, 4, 5 };
++    const int rnd1 = (1 << sh_) >> 1;
++    const i32x4 rnd = { rnd1, 0, rnd1, 0 };
++    const u32x4 sh = splat_u32(sh_);
++    const u8x16 s = vec_xl(0, src - 3);
++    i32x4 v[4];
++
++    for (int i = 0; i < 4; i++) {
++        const u64x2 f = { warp_filter(pos + first[i] * step),
++                          warp_filter(pos + (first[i] + 2) * step) };
++        v[i] = vec_msum((i8x16) f, vec_perm(s, s, perm[i]), rnd);
++    }
++    const i32x4 lo = vec_add(vec_mergee(v[0], v[1]), vec_mergeo(v[0], v[1]));
++    const i32x4 hi = vec_add(vec_mergee(v[2], v[3]), vec_mergeo(v[2], v[3]));
++    return vec_packs(vec_sra(lo, sh), vec_sra(hi, sh));
++}
++
++#else
++
++/* a row of horizontal output: one vmsumshm per pixel, which leaves four
++ * partial sums */
++static ALWAYS_INLINE i16x8 warp_h(const pixel *const src, const int pos,
++                                  const int step, const int sh_)
++{
++    const i32x4 rnd = { (1 << sh_) >> 1, 0, 0, 0 };
++    const u32x4 sh = splat_u32(sh_);
++    i16x8 f[8];
++    i32x4 r[2];
++
++    load_filters(f, pos, step);
++    for (int i = 0; i < 2; i++) {
++        const pixel *const s = src - 3 + 4 * i;
++        const i32x4 a = vec_msum(load_px(s + 0, 8), f[4 * i + 0], rnd);
++        const i32x4 b = vec_msum(load_px(s + 1, 8), f[4 * i + 1], rnd);
++        const i32x4 c = vec_msum(load_px(s + 2, 8), f[4 * i + 2], rnd);
++        const i32x4 d = vec_msum(load_px(s + 3, 8), f[4 * i + 3], rnd);
++        const i32x4 ac = vec_add(vec_mergeh(a, c), vec_mergel(a, c));
++        const i32x4 bd = vec_add(vec_mergeh(b, d), vec_mergel(b, d));
++        r[i] = vec_sra(vec_add(vec_mergeh(ac, bd), vec_mergel(ac, bd)), sh);
++    }
++    return vec_packs(r[0], r[1]);
++}
++
++#endif
++
++/* The sums over 8 rows for pixels 0 to 3 or 4 to 7: q[2 * n] has those
++ * pixels of rows n and n + 1, interleaved, and f has their filters. */
++static ALWAYS_INLINE i32x4 warp_v(const i16x8 *const q, const i16x8 *const f,
++                                  const i32x4 rnd)
++{
++    const i32x4 t0 = vec_mergeh((i32x4) f[0], (i32x4) f[2]);
++    const i32x4 t1 = vec_mergel((i32x4) f[0], (i32x4) f[2]);
++    const i32x4 t2 = vec_mergeh((i32x4) f[1], (i32x4) f[3]);
++    const i32x4 t3 = vec_mergel((i32x4) f[1], (i32x4) f[3]);
++    const i32x4 a = vec_msum(q[ 0], (i16x8) vec_mergeh(t0, t2), rnd);
++    const i32x4 b = vec_msum(q[ 4], (i16x8) vec_mergel(t0, t2),
++                             vec_splat_s32(0));
++    return vec_add(vec_msum(q[ 8], (i16x8) vec_mergeh(t1, t3), a),
++                   vec_msum(q[12], (i16x8) vec_mergel(t1, t3), b));
++}
++
++static ALWAYS_INLINE void
++warp_affine_8x8_vsx(pixel *dst, const ptrdiff_t dst_stride,
++                    int16_t *tmp, const ptrdiff_t tmp_stride,
++                    const pixel *src, const ptrdiff_t src_stride,
++                    const int16_t *const abcd, int mx, int my,
++                    const int is_tmp HIGHBD_DECL_SUFFIX)
++{
++#if BITDEPTH == 8
++    const int ib = 4, bias = 0;
++#else
++    const int ib = INTERMEDIATE_BITS(bitdepth_max), bias = PREP_BIAS;
++    const u16x8 max = splat_u16(bitdepth_max);
++#endif
++    const int sh2 = is_tmp ? 7 : 7 + ib;
++    const i32x4 rnd = splat_i32(((1 << sh2) >> 1) - (is_tmp ? bias << sh2 : 0));
++    const u32x4 sh = splat_u32(sh2);
++    i16x8 q[2 * 14]; /* low and high halves of rows n and n + 1 */
++
++    src -= 3 * src_stride;
++    i16x8 prev = warp_h(src, mx, abcd[0], 7 - ib);
++    for (int y = 0; y < 14; y++) {
++        src += src_stride;
++        mx += abcd[1];
++        const i16x8 row = warp_h(src, mx, abcd[0], 7 - ib);
++        q[2 * y + 0] = vec_mergeh(prev, row);
++        q[2 * y + 1] = vec_mergel(prev, row);
++        prev = row;
++    }
++
++    for (int y = 0; y < 8; y++, my += abcd[3]) {
++        i16x8 f[8];
++        load_filters(f, my, abcd[2]);
++        const i32x4 lo = vec_sra(warp_v(q + 2 * y + 0, f + 0, rnd), sh);
++        const i32x4 hi = vec_sra(warp_v(q + 2 * y + 1, f + 4, rnd), sh);
++        if (is_tmp) {
++            vec_xst(vec_packs(lo, hi), 0, tmp);
++            tmp += tmp_stride;
++        } else {
++#if BITDEPTH == 8
++            out_px(dst, vec_packs(lo, hi), 8);
++#else
++            store_px(dst, vec_min(vec_packsu(lo, hi), max), 8);
++#endif
++            dst += dst_stride;
++        }
++    }
++}
++
++void BF(dav1d_warp_affine_8x8, vsx)(pixel *const dst,
++                                    const ptrdiff_t dst_stride,
++                                    const pixel *const src,
++                                    const ptrdiff_t src_stride,
++                                    const int16_t *const abcd,
++                                    const int mx, const int my
++                                    HIGHBD_DECL_SUFFIX)
++{
++    warp_affine_8x8_vsx(dst, PXSTRIDE(dst_stride), NULL, 0,
++                        src, PXSTRIDE(src_stride), abcd, mx, my, 0
++                        HIGHBD_TAIL_SUFFIX);
++}
++
++void BF(dav1d_warp_affine_8x8t, vsx)(int16_t *const tmp,
++                                     const ptrdiff_t tmp_stride,
++                                     const pixel *const src,
++                                     const ptrdiff_t src_stride,
++                                     const int16_t *const abcd,
++                                     const int mx, const int my
++                                     HIGHBD_DECL_SUFFIX)
++{
++    warp_affine_8x8_vsx(NULL, 0, tmp, tmp_stride,
++                        src, PXSTRIDE(src_stride), abcd, mx, my, 1
++                        HIGHBD_TAIL_SUFFIX);
++}

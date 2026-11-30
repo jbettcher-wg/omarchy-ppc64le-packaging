@@ -1,0 +1,636 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 04:45:39 -0600
+Subject: [PATCH 07/12] ppc: Add VSX film grain for all bit depths
+
+fgy_32x32xn and fguv_32x32xn for 420, 422 and 444, ISA 2.07.
+
+src + round2(scaling * grain, scaling_shift) is a single vmhraddshs when
+the scaling is shifted left by 15 - scaling_shift first, at every bit
+depth. At 8 bpc the 256-entry scaling table is kept in 16 registers and
+looked up with 8 permutes and 7 selects per 16 pixels. Above 8 bpc the
+table is too large for that: the lookups of a whole block are done first
+with scalar code, which keeps vector loads away from the byte stores they
+depend on, and only for visible pixels, as the ones past the right edge
+may be uninitialized.
+
+Generating the grain blocks is still C, it takes less than 1% of the time.
+
+checkasm on POWER9, compared to C:
+ - fgy: 8 bpc 3.8x, 16 bpc 3.1x
+ - fguv: 8 bpc 4.2-6.5x, 16 bpc 2.7-4.4x
+Single-threaded decoding of crowd_run 1080p 8 bpc with grain takes 4.53 s
+instead of 5.46 s, and the two functions 7% of that instead of 22%.
+---
+ src/filmgrain_tmpl.c     |   4 +
+ src/meson.build          |   1 +
+ src/ppc/filmgrain.h      |  52 ++++
+ src/ppc/filmgrain_tmpl.c | 506 +++++++++++++++++++++++++++++++++++++++
+ 4 files changed, 563 insertions(+)
+ create mode 100644 src/ppc/filmgrain.h
+ create mode 100644 src/ppc/filmgrain_tmpl.c
+
+diff --git a/src/filmgrain_tmpl.c b/src/filmgrain_tmpl.c
+index f7cb1984..b8bdad28 100644
+--- a/src/filmgrain_tmpl.c
++++ b/src/filmgrain_tmpl.c
+@@ -421,6 +421,8 @@ fguv_ss_fn(444, 0, 0);
+ #if HAVE_ASM
+ #if ARCH_AARCH64 || ARCH_ARM
+ #include "src/arm/filmgrain.h"
++#elif ARCH_PPC64LE
++#include "src/ppc/filmgrain.h"
+ #elif ARCH_X86
+ #include "src/x86/filmgrain.h"
+ #elif ARCH_RISCV
+@@ -442,6 +444,8 @@ COLD void bitfn(dav1d_film_grain_dsp_init)(Dav1dFilmGrainDSPContext *const c) {
+ #if HAVE_ASM
+ #if ARCH_AARCH64 || ARCH_ARM
+     film_grain_dsp_init_arm(c);
++#elif ARCH_PPC64LE
++    film_grain_dsp_init_ppc(c);
+ #elif ARCH_X86
+     film_grain_dsp_init_x86(c);
+ #elif ARCH_RISCV
+diff --git a/src/meson.build b/src/meson.build
+index 4de4a05c..b740a865 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -270,6 +270,7 @@ if is_asm_enabled
+         )
+         libdav1d_arch_tmpl_sources += {'vsx': files(
+             'ppc/cdef_tmpl.c',
++            'ppc/filmgrain_tmpl.c',
+             'ppc/itx_tmpl.c',
+             'ppc/itx_vsx_tmpl.c',
+             'ppc/looprestoration_tmpl.c',
+diff --git a/src/ppc/filmgrain.h b/src/ppc/filmgrain.h
+new file mode 100644
+index 00000000..387b68de
+--- /dev/null
++++ b/src/ppc/filmgrain.h
+@@ -0,0 +1,52 @@
++/*
++ * Copyright © 2026, VideoLAN and dav1d authors
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright notice, this
++ *    list of conditions and the following disclaimer.
++ *
++ * 2. Redistributions in binary form must reproduce the above copyright notice,
++ *    this list of conditions and the following disclaimer in the documentation
++ *    and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
++ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
++ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
++ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
++ * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
++ * ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
++ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++
++#ifndef DAV1D_SRC_PPC_FILMGRAIN_H
++#define DAV1D_SRC_PPC_FILMGRAIN_H
++
++#include "src/cpu.h"
++#include "src/filmgrain.h"
++
++decl_fgy_32x32xn_fn(BF(dav1d_fgy_32x32xn, vsx));
++decl_fguv_32x32xn_fn(BF(dav1d_fguv_32x32xn_420, vsx));
++decl_fguv_32x32xn_fn(BF(dav1d_fguv_32x32xn_422, vsx));
++decl_fguv_32x32xn_fn(BF(dav1d_fguv_32x32xn_444, vsx));
++
++static ALWAYS_INLINE void
++film_grain_dsp_init_ppc(Dav1dFilmGrainDSPContext *const c)
++{
++    const unsigned flags = dav1d_get_cpu_flags();
++
++    if (!(flags & DAV1D_PPC_CPU_FLAG_VSX)) return;
++
++    c->fgy_32x32xn = BF(dav1d_fgy_32x32xn, vsx);
++    c->fguv_32x32xn[DAV1D_PIXEL_LAYOUT_I420 - 1] = BF(dav1d_fguv_32x32xn_420, vsx);
++    c->fguv_32x32xn[DAV1D_PIXEL_LAYOUT_I422 - 1] = BF(dav1d_fguv_32x32xn_422, vsx);
++    c->fguv_32x32xn[DAV1D_PIXEL_LAYOUT_I444 - 1] = BF(dav1d_fguv_32x32xn_444, vsx);
++}
++
++#endif /* DAV1D_SRC_PPC_FILMGRAIN_H */
+diff --git a/src/ppc/filmgrain_tmpl.c b/src/ppc/filmgrain_tmpl.c
+new file mode 100644
+index 00000000..5728807a
+--- /dev/null
++++ b/src/ppc/filmgrain_tmpl.c
+@@ -0,0 +1,506 @@
++/*
++ * Copyright © 2026, VideoLAN and dav1d authors
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright notice, this
++ *    list of conditions and the following disclaimer.
++ *
++ * 2. Redistributions in binary form must reproduce the above copyright notice,
++ *    this list of conditions and the following disclaimer in the documentation
++ *    and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
++ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
++ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
++ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
++ * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
++ * ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
++ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++
++/*
++ * Film grain, VSX (ISA 2.07, POWER8 and later).
++ *
++ * Grain and pixels are handled as int16 for every bit depth. Adding the noise
++ *   src + round2(scaling * grain, scaling_shift)
++ * is one vmhraddshs, which computes ((a * b + 0x4000) >> 15) + c, with
++ * a = scaling << (15 - scaling_shift): scaling_shift is at least 8, so that
++ * is at most 255 << 7 and fits in int16.
++ *
++ * Blocks are always processed at their full width, the same as on other
++ * architectures: the pixels past the right edge are padding. They may be
++ * uninitialized, so above 8 bpc they must not be used to index the table.
++ */
++
++#include "config.h"
++
++#include "common/attributes.h"
++#include "common/intops.h"
++#include "src/ppc/dav1d_types.h"
++#include "src/ppc/filmgrain.h"
++
++static inline int get_random_number(const int bits, unsigned *const state) {
++    const int r = *state;
++    unsigned bit = ((r >> 0) ^ (r >> 1) ^ (r >> 3) ^ (r >> 12)) & 1;
++    *state = (r >> 1) | (bit << 15);
++
++    return (*state >> (16 - bits)) & ((1 << bits) - 1);
++}
++
++/* GCC 16 ICEs (gimplify_expr) on vec_splats(c ? a : b): splat scalars */
++static ALWAYS_INLINE i16x8 splat_i16(const int v) {
++    return vec_splats((int16_t) v);
++}
++
++/* ---------------------------------------------------------------------- */
++/* grain of one row of a block, n (2 or 4) vectors of 8                    */
++
++/* the grain of a block and, when it overlaps them, that of its neighbours */
++typedef struct GrainBlock {
++    const entry *cur, *left, *top, *topleft;
++    int overlap_x;
++} GrainBlock;
++
++static ALWAYS_INLINE void load_grain(i16x8 *const g, const entry *const p,
++                                     const int n)
++{
++#if BITDEPTH == 8
++    for (int i = 0; i < n; i += 2) {
++        const i8x16 v = vec_xl(8 * i, p);
++        g[i + 0] = vec_unpackh(v);
++        g[i + 1] = vec_unpackl(v);
++    }
++#else
++    for (int i = 0; i < n; i++)
++        g[i] = vec_xl(16 * i, p);
++#endif
++}
++
++/* (old * wold + cur * wcur + 16) >> 5 in the low or high four lanes; w holds
++ * int16 pairs of (wold, wcur) */
++static ALWAYS_INLINE i32x4 mix_lo(const i16x8 old, const i16x8 cur,
++                                  const i16x8 w)
++{
++    return vec_sra(vec_msum(vec_mergeh(old, cur), w, vec_splats(16)),
++                   vec_splat_u32(5));
++}
++
++static ALWAYS_INLINE i32x4 mix_hi(const i16x8 old, const i16x8 cur,
++                                  const i16x8 w)
++{
++    return vec_sra(vec_msum(vec_mergel(old, cur), w, vec_splats(16)),
++                   vec_splat_u32(5));
++}
++
++/* replace the first 2 >> sx lanes of cur by their mix with old */
++static ALWAYS_INLINE i16x8 overlap_x(const i16x8 old, const i16x8 cur,
++                                     const int sx,
++                                     const i16x8 gmin, const i16x8 gmax)
++{
++    static const i16x8 weights[2] = { { 27, 17, 17, 27, 0, 32, 0, 32 },
++                                      { 23, 22,  0, 32, 0, 32, 0, 32 } };
++    static const u16x8 mask[2] = { { 0xffff, 0xffff }, { 0xffff } };
++    const i32x4 v = mix_lo(old, cur, weights[sx]);
++    const i16x8 m = vec_min(vec_max(vec_packs(v, v), gmin), gmax);
++    return vec_sel(cur, m, mask[sx]);
++}
++
++static ALWAYS_INLINE void
++grain_row(i16x8 *const g, const GrainBlock *const b, const int y, const int n,
++          const int ystart, const int sx, const int sy,
++          const i16x8 gmin, const i16x8 gmax)
++{
++    static const i16x8 weights[2][2] = {
++        { { 27, 17, 27, 17, 27, 17, 27, 17 },
++          { 17, 27, 17, 27, 17, 27, 17, 27 } },
++        { { 23, 22, 23, 22, 23, 22, 23, 22 } },
++    };
++    const ptrdiff_t off = (ptrdiff_t) y * GRAIN_WIDTH;
++
++    load_grain(g, b->cur + off, n);
++    if (b->overlap_x) {
++        i16x8 l[2];
++        load_grain(l, b->left + off, 2);
++        g[0] = overlap_x(l[0], g[0], sx, gmin, gmax);
++    }
++    if (y < ystart) {
++        i16x8 t[4];
++        load_grain(t, b->top + off, n);
++        if (b->overlap_x) {
++            i16x8 l[2];
++            load_grain(l, b->topleft + off, 2);
++            t[0] = overlap_x(l[0], t[0], sx, gmin, gmax);
++        }
++        const i16x8 w = weights[sy][y];
++        for (int i = 0; i < n; i++) {
++            const i16x8 v = vec_packs(mix_lo(t[i], g[i], w),
++                                      mix_hi(t[i], g[i], w));
++            g[i] = vec_min(vec_max(v, gmin), gmax);
++        }
++    }
++}
++
++/* ---------------------------------------------------------------------- */
++
++#if BITDEPTH == 8
++
++/* The whole scaling table is kept in registers. Permutes look up the low 5
++ * bits of an index in pairs of 16 entries, the other 3 select a result. */
++static ALWAYS_INLINE u8x16 lookup(const u8x16 *const t, const u8x16 idx) {
++    const u8x16 seven = vec_splat_u8(7);
++    const b8x16 m5 = (b8x16) vec_sra((i8x16) vec_sl(idx, vec_splat_u8(2)), seven);
++    const b8x16 m6 = (b8x16) vec_sra((i8x16) vec_sl(idx, vec_splat_u8(1)), seven);
++    const b8x16 m7 = (b8x16) vec_sra((i8x16) idx, seven);
++#define T(k) vec_perm(t[2 * (k)], t[2 * (k) + 1], idx)
++    const u8x16 a = vec_sel(vec_sel(T(0), T(1), m5), vec_sel(T(2), T(3), m5), m6);
++    const u8x16 b = vec_sel(vec_sel(T(4), T(5), m5), vec_sel(T(6), T(7), m5), m6);
++#undef T
++    return vec_sel(a, b, m7);
++}
++
++/* add noise to 16 pixels */
++static ALWAYS_INLINE u8x16 add_noise(const u8x16 src, const u8x16 scale,
++                                     const i16x8 *const g, const u16x8 sh,
++                                     const u8x16 min, const u8x16 max)
++{
++    const i16x8 sh_ = vec_sl(u8h_to_i16(scale), sh);
++    const i16x8 sl_ = vec_sl(u8l_to_i16(scale), sh);
++    const i16x8 h = vec_mradds(sh_, g[0], u8h_to_i16(src));
++    const i16x8 l = vec_mradds(sl_, g[1], u8l_to_i16(src));
++    return vec_min(vec_max(vec_packsu(h, l), min), max);
++}
++
++#else
++
++/* look up the scaling of w pixels in each row of a block; the rest of scale
++ * is not used for visible pixels */
++static ALWAYS_INLINE void lookup_rows(uint8_t *scale, const pixel *idx,
++                                      const ptrdiff_t stride,
++                                      const uint8_t *const scaling,
++                                      const int w, int h)
++{
++    do {
++        int x = 0;
++#define L(n) scale[x + n] = scaling[idx[x + n]]
++        for (; x + 8 <= w; x += 8) {
++            L(0); L(1); L(2); L(3); L(4); L(5); L(6); L(7);
++        }
++        for (; x < w; x++)
++            L(0);
++#undef L
++        scale += FG_BLOCK_SIZE;
++        idx += stride;
++    } while (--h);
++}
++
++/* add noise to a row of n * 8 pixels */
++static ALWAYS_INLINE void
++add_noise(pixel *const dst, const pixel *const src, const uint8_t *const scale,
++          const i16x8 *const g, const int n, const u16x8 sh,
++          const i16x8 min, const i16x8 max)
++{
++    for (int i = 0; i < n; i += 2) {
++        const u8x16 s = vec_xl(8 * i, scale);
++        const i16x8 h = vec_mradds(vec_sl(u8h_to_i16(s), sh), g[i + 0],
++                                   (i16x8) vec_xl(16 * i, src));
++        const i16x8 l = vec_mradds(vec_sl(u8l_to_i16(s), sh), g[i + 1],
++                                   (i16x8) vec_xl(16 * i + 16, src));
++        vec_xst((u16x8) vec_min(vec_max(h, min), max), 16 * i, dst);
++        vec_xst((u16x8) vec_min(vec_max(l, min), max), 16 * i + 16, dst);
++    }
++}
++
++#endif
++
++/* ---------------------------------------------------------------------- */
++
++/* seed[0] is for the current row, seed[1] for the previous one */
++static ALWAYS_INLINE void init_seeds(unsigned seed[2], const int rows,
++                                     const unsigned data_seed,
++                                     const int row_num)
++{
++    for (int i = 0; i < rows; i++) {
++        seed[i] = data_seed;
++        seed[i] ^= (((row_num - i) * 37  + 178) & 0xFF) << 8;
++        seed[i] ^= (((row_num - i) * 173 + 105) & 0xFF);
++    }
++}
++
++/* the start of a block's grain, from its random value */
++static ALWAYS_INLINE const entry *
++grain_ptr(const entry grain_lut[][GRAIN_WIDTH], const int randval,
++          const int sx, const int sy, const int bx, const int by)
++{
++    const int offx = 3 + (2 >> sx) * (3 + (randval >> 4));
++    const int offy = 3 + (2 >> sy) * (3 + (randval & 0xF));
++    return &grain_lut[offy + (FG_BLOCK_SIZE >> sy) * by]
++                     [offx + (FG_BLOCK_SIZE >> sx) * bx];
++}
++
++/* draw this block's random values and find its grain and its neighbours' */
++static ALWAYS_INLINE void
++next_block(GrainBlock *const b, int offsets[2][2], unsigned seed[2],
++           const int rows, const entry grain_lut[][GRAIN_WIDTH],
++           const int overlap, const int sx, const int sy)
++{
++    for (int i = 0; i < rows; i++) {
++        offsets[1][i] = offsets[0][i];
++        offsets[0][i] = get_random_number(8, &seed[i]);
++    }
++    b->overlap_x = overlap;
++    b->cur = grain_ptr(grain_lut, offsets[0][0], sx, sy, 0, 0);
++    if (overlap)
++        b->left = grain_ptr(grain_lut, offsets[1][0], sx, sy, 1, 0);
++    if (rows > 1) {
++        b->top = grain_ptr(grain_lut, offsets[0][1], sx, sy, 0, 1);
++        if (overlap)
++            b->topleft = grain_ptr(grain_lut, offsets[1][1], sx, sy, 1, 1);
++    }
++}
++
++void BF(dav1d_fgy_32x32xn, vsx)(pixel *const dst_row, const pixel *const src_row,
++                                const ptrdiff_t stride,
++                                const Dav1dFilmGrainData *const data,
++                                const size_t pw,
++                                const uint8_t scaling[SCALING_SIZE],
++                                const entry grain_lut[][GRAIN_WIDTH],
++                                const int bh, const int row_num
++                                HIGHBD_DECL_SUFFIX)
++{
++    const int rows = 1 + (data->overlap_flag && row_num > 0);
++    const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
++    const int grain_ctr = 128 << bitdepth_min_8;
++    const i16x8 gmin = splat_i16(-grain_ctr), gmax = splat_i16(grain_ctr - 1);
++    const int restricted = data->clip_to_restricted_range;
++    const int min_value = restricted ? 16 << bitdepth_min_8 : 0;
++    const int max_value = restricted ? 235 << bitdepth_min_8 : BITDEPTH_MAX;
++    const u16x8 sh = vec_splats((uint16_t) (15 - data->scaling_shift));
++    const ptrdiff_t pxstride = PXSTRIDE(stride);
++    const int ystart = rows > 1 ? imin(2, bh) : 0;
++    int offsets[2][2] = { { 0 } };
++    unsigned seed[2];
++    GrainBlock b = { 0 };
++
++#if BITDEPTH == 8
++    const u8x16 min = vec_splats((uint8_t) min_value);
++    const u8x16 max = vec_splats((uint8_t) max_value);
++    u8x16 table[16];
++    for (int i = 0; i < 16; i++)
++        table[i] = vec_xl(16 * i, scaling);
++#else
++    const i16x8 min = splat_i16(min_value), max = splat_i16(max_value);
++    ALIGN_STK_16(uint8_t, scale, FG_BLOCK_SIZE * FG_BLOCK_SIZE,);
++#endif
++
++    init_seeds(seed, rows, data->seed, row_num);
++    for (unsigned bx = 0; bx < pw; bx += FG_BLOCK_SIZE) {
++        const pixel *src = src_row + bx;
++        pixel *dst = dst_row + bx;
++
++        next_block(&b, offsets, seed, rows, grain_lut,
++                   data->overlap_flag && bx, 0, 0);
++#if BITDEPTH != 8
++        lookup_rows(scale, src, pxstride, scaling,
++                    imin(FG_BLOCK_SIZE, (int) (pw - bx)), bh);
++#endif
++        for (int y = 0; y < bh; y++) {
++            i16x8 g[4];
++            grain_row(g, &b, y, 4, ystart, 0, 0, gmin, gmax);
++#if BITDEPTH == 8
++            for (int i = 0; i < 2; i++) {
++                const u8x16 s = vec_xl(16 * i, src);
++                vec_xst(add_noise(s, lookup(table, s), &g[2 * i], sh,
++                                  min, max), 16 * i, dst);
++            }
++#else
++            add_noise(dst, src, scale + y * FG_BLOCK_SIZE, g, 4, sh, min, max);
++#endif
++            src += pxstride;
++            dst += pxstride;
++        }
++    }
++}
++
++/* ---------------------------------------------------------------------- */
++/* chroma                                                                  */
++
++/* the index into the scaling table is the luma at that position or, unless
++ * chroma is scaled from luma, a combination of luma and chroma */
++#if BITDEPTH == 8
++
++/* 16 indices. Both products fit in int16 and saturating their sum is exact:
++ * it stays at least 511 or at most -512 after the shift, and adding the
++ * offset, which is in [-256, 255], cannot bring that back into range. */
++static ALWAYS_INLINE u8x16 combine(const u8x16 luma, const u8x16 src,
++                                   const i16x8 lmult, const i16x8 mult,
++                                   const i16x8 off)
++{
++    const i16x8 zero = vec_splat_s16(0);
++    const u16x8 six = vec_splat_u16(6);
++    const i16x8 h = vec_adds(vec_mladd(u8h_to_i16(luma), lmult, zero),
++                             vec_mladd(u8h_to_i16(src), mult, zero));
++    const i16x8 l = vec_adds(vec_mladd(u8l_to_i16(luma), lmult, zero),
++                             vec_mladd(u8l_to_i16(src), mult, zero));
++    return vec_packsu(vec_add(vec_sra(h, six), off),
++                      vec_add(vec_sra(l, six), off));
++}
++
++static ALWAYS_INLINE u8x16 load_luma(const pixel *const luma, const int sx) {
++    static const u8x16 odd = { 1,  3,  5,  7,  9, 11, 13, 15,
++                              17, 19, 21, 23, 25, 27, 29, 31 };
++    const u8x16 a = vec_xl(0, luma);
++    if (!sx) return a;
++    const u8x16 b = vec_xl(16, luma);
++    return vec_avg((u8x16) vec_pack((u16x8) a, (u16x8) b),
++                   vec_perm(a, b, odd));
++}
++
++#else
++
++/* 8 indices; off includes the shift by 6 */
++static ALWAYS_INLINE u16x8 combine(const u16x8 luma, const u16x8 src,
++                                   const i16x8 mult, const i32x4 off,
++                                   const u16x8 max)
++{
++    const u32x4 six = vec_splat_u32(6);
++    const i32x4 h = vec_msum((i16x8) vec_mergeh(luma, src), mult, off);
++    const i32x4 l = vec_msum((i16x8) vec_mergel(luma, src), mult, off);
++    return vec_min(vec_packsu(vec_sra(h, six), vec_sra(l, six)), max);
++}
++
++static ALWAYS_INLINE u16x8 load_luma(const pixel *const luma, const int sx) {
++    static const u8x16 odd = { 2,  3,  6,  7, 10, 11, 14, 15,
++                              18, 19, 22, 23, 26, 27, 30, 31 };
++    const u16x8 a = vec_xl(0, luma);
++    if (!sx) return a;
++    const u16x8 b = vec_xl(16, luma);
++    return vec_avg((u16x8) vec_pack((u32x4) a, (u32x4) b),
++                   vec_perm(a, b, odd));
++}
++
++#endif
++
++static ALWAYS_INLINE void
++fguv_32x32xn_vsx(pixel *const dst_row, const pixel *const src_row,
++                 const ptrdiff_t stride, const Dav1dFilmGrainData *const data,
++                 const size_t pw, const uint8_t scaling[SCALING_SIZE],
++                 const entry grain_lut[][GRAIN_WIDTH], const int bh,
++                 const int row_num, const pixel *const luma_row,
++                 const ptrdiff_t luma_stride, const int uv, const int is_id,
++                 const int sx, const int sy, const int csfl HIGHBD_DECL_SUFFIX)
++{
++    const int rows = 1 + (data->overlap_flag && row_num > 0);
++    const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
++    const int grain_ctr = 128 << bitdepth_min_8;
++    const i16x8 gmin = splat_i16(-grain_ctr), gmax = splat_i16(grain_ctr - 1);
++    const int restricted = data->clip_to_restricted_range;
++    const int min_value = restricted ? 16 << bitdepth_min_8 : 0;
++    const int max_value = !restricted ? BITDEPTH_MAX :
++                          (is_id ? 235 : 240) << bitdepth_min_8;
++    const u16x8 sh = vec_splats((uint16_t) (15 - data->scaling_shift));
++    const ptrdiff_t pxstride = PXSTRIDE(stride);
++    const ptrdiff_t luma_pxstride = PXSTRIDE(luma_stride) << sy;
++    const int ystart = rows > 1 ? imin(2 >> sy, bh) : 0;
++    const int w = FG_BLOCK_SIZE >> sx, n = w / 8;
++    int offsets[2][2] = { { 0 } };
++    unsigned seed[2];
++    GrainBlock b = { 0 };
++
++#if BITDEPTH == 8
++    const i16x8 lmult = vec_splats((int16_t) data->uv_luma_mult[uv]);
++    const i16x8 mult = vec_splats((int16_t) data->uv_mult[uv]);
++    const i16x8 off = vec_splats((int16_t) data->uv_offset[uv]);
++    const u8x16 min = vec_splats((uint8_t) min_value);
++    const u8x16 max = vec_splats((uint8_t) max_value);
++    u8x16 table[16];
++    for (int i = 0; i < 16; i++)
++        table[i] = vec_xl(16 * i, scaling);
++#else
++    const uint32_t mults = (uint16_t) data->uv_luma_mult[uv] |
++                           ((uint32_t) (uint16_t) data->uv_mult[uv] << 16);
++    const i16x8 mult = (i16x8) vec_splats(mults);
++    const i32x4 off = vec_splats(data->uv_offset[uv] *
++                                 (1 << (bitdepth_min_8 + 6)));
++    const u16x8 bd_max = (u16x8) splat_i16(bitdepth_max);
++    const i16x8 min = splat_i16(min_value), max = splat_i16(max_value);
++    ALIGN_STK_16(uint8_t, scale, FG_BLOCK_SIZE * FG_BLOCK_SIZE,);
++    ALIGN_STK_16(pixel, idx, FG_BLOCK_SIZE * FG_BLOCK_SIZE,);
++#endif
++
++    init_seeds(seed, rows, data->seed, row_num);
++    for (unsigned bx = 0; bx < pw; bx += w) {
++        const pixel *src = src_row + bx;
++        const pixel *luma = luma_row + (bx << sx);
++        pixel *dst = dst_row + bx;
++
++        next_block(&b, offsets, seed, rows, grain_lut,
++                   data->overlap_flag && bx, sx, sy);
++#if BITDEPTH != 8
++        for (int y = 0; y < bh; y++) {
++            for (int x = 0; x < w; x += 8) {
++                u16x8 v = load_luma(luma + y * luma_pxstride + (x << sx), sx);
++                if (!csfl)
++                    v = combine(v, vec_xl(0, src + y * pxstride + x),
++                                mult, off, bd_max);
++                vec_xst(v, 0, idx + y * FG_BLOCK_SIZE + x);
++            }
++        }
++        lookup_rows(scale, idx, FG_BLOCK_SIZE, scaling,
++                    imin(w, (int) (pw - bx)), bh);
++#endif
++        for (int y = 0; y < bh; y++) {
++            i16x8 g[4];
++            grain_row(g, &b, y, n, ystart, sx, sy, gmin, gmax);
++#if BITDEPTH == 8
++            for (int x = 0; x < w; x += 16) {
++                const u8x16 s = vec_xl(x, src);
++                u8x16 v = load_luma(luma + (x << sx), sx);
++                if (!csfl)
++                    v = combine(v, s, lmult, mult, off);
++                vec_xst(add_noise(s, lookup(table, v), &g[x / 8], sh,
++                                  min, max), x, dst);
++            }
++#else
++            add_noise(dst, src, scale + y * FG_BLOCK_SIZE, g, n, sh, min, max);
++#endif
++            src += pxstride;
++            dst += pxstride;
++            luma += luma_pxstride;
++        }
++    }
++}
++
++#define fguv_ss_fn(nm, sx, sy) \
++void BF(dav1d_fguv_32x32xn_##nm, vsx)(pixel *const dst_row, \
++                                      const pixel *const src_row, \
++                                      const ptrdiff_t stride, \
++                                      const Dav1dFilmGrainData *const data, \
++                                      const size_t pw, \
++                                      const uint8_t scaling[SCALING_SIZE], \
++                                      const entry grain_lut[][GRAIN_WIDTH], \
++                                      const int bh, const int row_num, \
++                                      const pixel *const luma_row, \
++                                      const ptrdiff_t luma_stride, \
++                                      const int uv_pl, const int is_id \
++                                      HIGHBD_DECL_SUFFIX) \
++{ \
++    if (data->chroma_scaling_from_luma) \
++        fguv_32x32xn_vsx(dst_row, src_row, stride, data, pw, scaling, \
++                         grain_lut, bh, row_num, luma_row, luma_stride, \
++                         uv_pl, is_id, sx, sy, 1 HIGHBD_TAIL_SUFFIX); \
++    else \
++        fguv_32x32xn_vsx(dst_row, src_row, stride, data, pw, scaling, \
++                         grain_lut, bh, row_num, luma_row, luma_stride, \
++                         uv_pl, is_id, sx, sy, 0 HIGHBD_TAIL_SUFFIX); \
++}
++
++fguv_ss_fn(420, 1, 1)
++fguv_ss_fn(422, 1, 0)
++fguv_ss_fn(444, 0, 0)

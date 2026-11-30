@@ -1,0 +1,1008 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 04:31:31 -0600
+Subject: [PATCH 04/12] ppc: Add VSX motion compensation for 10 and 12 bpc
+
+put and prep for the 8-tap and bilinear filters, avg, w_avg and mask, all
+ISA 2.07, so POWER8 gets them as well.
+
+Pixels times taps do not fit in 16 bits above 8 bpc, so the filters sum
+int16 pairs with vmsumshm. A 16-byte load already holds four pairs of
+neighbouring pixels: the even outputs of a horizontal filter come from
+loads at even offsets and the odd ones from loads at odd offsets, which
+needs no permute on the input and reads exactly what the C code reads.
+Vertical filters interleave consecutive rows, and the bias of the prep
+output is part of the rounding term.
+
+Regular and smooth filters have only 6 non-zero taps and get their own
+loops. The 2D filters write the horizontal output of one 8 pixel wide
+strip to a small buffer, as both passes together need more registers than
+there are; this is 25-30% faster than a single loop.
+
+avg stays in 16 bits: saturating the sum at 32767 is exact, because
+32767 >> shift is bitdepth_max, which anything larger is clipped to.
+
+checkasm on POWER9, compared to C:
+ - mc 8-tap regular: w8 6.5-9.2x, w16 3.8-5.1x, w64 3.2-4.5x
+ - mct 8-tap regular: w8 7.3-10.3x, w16 3.9-5.5x, w64 3.3-4.3x
+ - bilinear: 1.6-7.6x
+ - avg: 2.6-5.3x
+Single-threaded decoding of crowd_run 1080p 10 bpc takes 5.33 s instead
+of 7.07 s.
+---
+ src/ppc/mc.h          |   2 -
+ src/ppc/mc_vsx_tmpl.c | 888 +++++++++++++++++++++++++++++++++++++-----
+ 2 files changed, 782 insertions(+), 108 deletions(-)
+
+diff --git a/src/ppc/mc.h b/src/ppc/mc.h
+index 18d25824..aa33ee32 100644
+--- a/src/ppc/mc.h
++++ b/src/ppc/mc.h
+@@ -48,7 +48,6 @@ static ALWAYS_INLINE void mc_dsp_init_ppc(Dav1dMCDSPContext *const c) {
+ 
+   if (!(flags & DAV1D_PPC_CPU_FLAG_VSX)) return;
+ 
+-#if BITDEPTH == 8
+   init_8tap_fns(vsx);
+   init_mc_fn (FILTER_2D_BILINEAR, bilin, vsx);
+   init_mct_fn(FILTER_2D_BILINEAR, bilin, vsx);
+@@ -56,7 +55,6 @@ static ALWAYS_INLINE void mc_dsp_init_ppc(Dav1dMCDSPContext *const c) {
+   c->avg = BF(dav1d_avg, vsx);
+   c->w_avg = BF(dav1d_w_avg, vsx);
+   c->mask = BF(dav1d_mask, vsx);
+-#endif
+ 
+   if (!(flags & DAV1D_PPC_CPU_FLAG_PWR9)) return;
+ 
+diff --git a/src/ppc/mc_vsx_tmpl.c b/src/ppc/mc_vsx_tmpl.c
+index 2b471708..ade89d07 100644
+--- a/src/ppc/mc_vsx_tmpl.c
++++ b/src/ppc/mc_vsx_tmpl.c
+@@ -25,7 +25,8 @@
+  */
+ 
+ /*
+- * Motion compensation for 8 bpc, VSX (ISA 2.07, POWER8 and later).
++ * Motion compensation, VSX (ISA 2.07, POWER8 and later). What follows is for
++ * 8 bpc, the notes for 10 and 12 bpc are with their code.
+  *
+  * dav1d_mc_subpel_filters are the AV1 filters halved (taps sum to 64), so for
+  * 8-bit input a full 8-tap sum lies in [-7140, 23460] and fits in int16:
+@@ -48,8 +49,6 @@
+ #include "src/ppc/mc.h"
+ #include "src/tables.h"
+ 
+-#if BITDEPTH == 8
+-
+ static ALWAYS_INLINE uint16_t rd16(const void *const p) {
+     uint16_t v; memcpy(&v, p, sizeof(v)); return v;
+ }
+@@ -69,22 +68,6 @@ static ALWAYS_INLINE void wr64(void *const p, const uint64_t v) {
+     memcpy(p, &v, sizeof(v));
+ }
+ 
+-/* w (2, 4 or 8) pixels into the low lanes; the other lanes are don't-care */
+-static ALWAYS_INLINE u8x16 load_px(const uint8_t *const p, const int w) {
+-    if (w == 2) return (u8x16) vec_splats(rd16(p));
+-    if (w == 4) return (u8x16) vec_splats(rd32(p));
+-    return (u8x16) vec_splats((unsigned long long) rd64(p));
+-}
+-
+-static ALWAYS_INLINE void store_px(uint8_t *const p, const u8x16 v,
+-                                   const int w)
+-{
+-    if (w == 2)      wr16(p, vec_extract((u16x8) v, 0));
+-    else if (w == 4) wr32(p, vec_extract((u32x4) v, 0));
+-    else if (w == 8) wr64(p, vec_extract((u64x2) v, 0));
+-    else             vec_xst(v, 0, p);
+-}
+-
+ static ALWAYS_INLINE void store_tmp(int16_t *const p, const i16x8 v,
+                                     const int w)
+ {
+@@ -102,6 +85,80 @@ static ALWAYS_INLINE u16x8 splat_u16(const unsigned v) {
+     return vec_splats((uint16_t) v);
+ }
+ 
++/* taps k and k + 1 as an int16 pair, repeated in every 32-bit lane */
++static ALWAYS_INLINE i16x8 taps2(const int8_t *const f, const int k) {
++    const uint32_t v = (uint16_t) f[k] | ((uint32_t) (uint16_t) f[k + 1] << 16);
++    return (i16x8) vec_splats(v);
++}
++
++#define GET_H_FILTER(mx) \
++    const int8_t *const fh = !(mx) ? NULL : w > 4 ? \
++        dav1d_mc_subpel_filters[filter_type & 3][(mx) - 1] : \
++        dav1d_mc_subpel_filters[3 + (filter_type & 1)][(mx) - 1]
++
++#define GET_V_FILTER(my) \
++    const int8_t *const fv = !(my) ? NULL : h > 4 ? \
++        dav1d_mc_subpel_filters[filter_type >> 2][(my) - 1] : \
++        dav1d_mc_subpel_filters[3 + ((filter_type >> 2) & 1)][(my) - 1]
++
++/* full-pel copy of rows of bw (2 to 256) bytes */
++static void put_copy(uint8_t *dst, const ptrdiff_t dst_stride,
++                     const uint8_t *src, const ptrdiff_t src_stride,
++                     const int bw, int h)
++{
++    switch (bw) {
++    case 2:
++        do { wr16(dst, rd16(src)); dst += dst_stride; src += src_stride; } while (--h);
++        return;
++    case 4:
++        do { wr32(dst, rd32(src)); dst += dst_stride; src += src_stride; } while (--h);
++        return;
++    case 8:
++        do { wr64(dst, rd64(src)); dst += dst_stride; src += src_stride; } while (--h);
++        return;
++    case 16:
++        do {
++            vec_xst(vec_xl(0, src), 0, dst);
++            dst += dst_stride; src += src_stride;
++        } while (--h);
++        return;
++    case 32:
++        do {
++            vec_xst(vec_xl( 0, src),  0, dst);
++            vec_xst(vec_xl(16, src), 16, dst);
++            dst += dst_stride; src += src_stride;
++        } while (--h);
++        return;
++    default:
++        do {
++            for (int x = 0; x < bw; x += 32) {
++                const u8x16 a = vec_xl(x, src), b = vec_xl(x + 16, src);
++                vec_xst(a, x, dst);
++                vec_xst(b, x + 16, dst);
++            }
++            dst += dst_stride; src += src_stride;
++        } while (--h);
++    }
++}
++
++#if BITDEPTH == 8
++
++/* w (2, 4 or 8) pixels into the low lanes; the other lanes are don't-care */
++static ALWAYS_INLINE u8x16 load_px(const uint8_t *const p, const int w) {
++    if (w == 2) return (u8x16) vec_splats(rd16(p));
++    if (w == 4) return (u8x16) vec_splats(rd32(p));
++    return (u8x16) vec_splats((unsigned long long) rd64(p));
++}
++
++static ALWAYS_INLINE void store_px(uint8_t *const p, const u8x16 v,
++                                   const int w)
++{
++    if (w == 2)      wr16(p, vec_extract((u16x8) v, 0));
++    else if (w == 4) wr32(p, vec_extract((u32x4) v, 0));
++    else if (w == 8) wr64(p, vec_extract((u64x2) v, 0));
++    else             vec_xst(v, 0, p);
++}
++
+ static ALWAYS_INLINE i16x8 widen(const u8x16 v) {
+     return (i16x8) vec_mergeh(v, vec_splat_u8(0));
+ }
+@@ -111,12 +168,6 @@ static ALWAYS_INLINE i8x16 taps4(const int8_t *const f) {
+     return (i8x16) vec_splats(rd32(f));
+ }
+ 
+-/* taps k and k + 1 as an int16 pair, repeated in every 32-bit lane */
+-static ALWAYS_INLINE i16x8 taps2(const int8_t *const f, const int k) {
+-    const uint32_t v = (uint16_t) f[k] | ((uint32_t) (uint16_t) f[k + 1] << 16);
+-    return (i16x8) vec_splats(v);
+-}
+-
+ static const u8x16 perm_h0 = {  0,  1,  2,  3,  1,  2,  3,  4,
+                                 2,  3,  4,  5,  3,  4,  5,  6 };
+ static const u8x16 perm_h1 = {  4,  5,  6,  7,  5,  6,  7,  8,
+@@ -452,45 +503,6 @@ filter_hv(uint8_t *const dst, const ptrdiff_t dst_stride,
+ /* ---------------------------------------------------------------------- */
+ /* full-pel                                                                */
+ 
+-static void put_copy(uint8_t *dst, const ptrdiff_t dst_stride,
+-                     const uint8_t *src, const ptrdiff_t src_stride,
+-                     const int w, int h)
+-{
+-    switch (w) {
+-    case 2:
+-        do { wr16(dst, rd16(src)); dst += dst_stride; src += src_stride; } while (--h);
+-        return;
+-    case 4:
+-        do { wr32(dst, rd32(src)); dst += dst_stride; src += src_stride; } while (--h);
+-        return;
+-    case 8:
+-        do { wr64(dst, rd64(src)); dst += dst_stride; src += src_stride; } while (--h);
+-        return;
+-    case 16:
+-        do {
+-            vec_xst(vec_xl(0, src), 0, dst);
+-            dst += dst_stride; src += src_stride;
+-        } while (--h);
+-        return;
+-    case 32:
+-        do {
+-            vec_xst(vec_xl( 0, src),  0, dst);
+-            vec_xst(vec_xl(16, src), 16, dst);
+-            dst += dst_stride; src += src_stride;
+-        } while (--h);
+-        return;
+-    default:
+-        do {
+-            for (int x = 0; x < w; x += 32) {
+-                const u8x16 a = vec_xl(x, src), b = vec_xl(x + 16, src);
+-                vec_xst(a, x, dst);
+-                vec_xst(b, x + 16, dst);
+-            }
+-            dst += dst_stride; src += src_stride;
+-        } while (--h);
+-    }
+-}
+-
+ static void prep_copy(int16_t *tmp, const uint8_t *src,
+                       const ptrdiff_t src_stride, const int w, int h)
+ {
+@@ -525,16 +537,6 @@ static void prep_copy(int16_t *tmp, const uint8_t *src,
+ 
+ /* ---------------------------------------------------------------------- */
+ 
+-#define GET_H_FILTER(mx) \
+-    const int8_t *const fh = !(mx) ? NULL : w > 4 ? \
+-        dav1d_mc_subpel_filters[filter_type & 3][(mx) - 1] : \
+-        dav1d_mc_subpel_filters[3 + (filter_type & 1)][(mx) - 1]
+-
+-#define GET_V_FILTER(my) \
+-    const int8_t *const fv = !(my) ? NULL : h > 4 ? \
+-        dav1d_mc_subpel_filters[filter_type >> 2][(my) - 1] : \
+-        dav1d_mc_subpel_filters[3 + ((filter_type >> 2) & 1)][(my) - 1]
+-
+ static NOINLINE void
+ put_8tap_vsx(uint8_t *const dst, const ptrdiff_t dst_stride,
+              const uint8_t *const src, const ptrdiff_t src_stride,
+@@ -576,37 +578,6 @@ prep_8tap_vsx(int16_t *const tmp, const uint8_t *const src,
+     }
+ }
+ 
+-#define filter_fns(type, type_h, type_v) \
+-void BF(dav1d_put_8tap_##type, vsx)(pixel *const dst, \
+-                                    const ptrdiff_t dst_stride, \
+-                                    const pixel *const src, \
+-                                    const ptrdiff_t src_stride, \
+-                                    const int w, const int h, \
+-                                    const int mx, const int my) \
+-{ \
+-    put_8tap_vsx(dst, dst_stride, src, src_stride, w, h, mx, my, \
+-                 type_h | (type_v << 2)); \
+-} \
+-void BF(dav1d_prep_8tap_##type, vsx)(int16_t *const tmp, \
+-                                     const pixel *const src, \
+-                                     const ptrdiff_t src_stride, \
+-                                     const int w, const int h, \
+-                                     const int mx, const int my) \
+-{ \
+-    prep_8tap_vsx(tmp, src, src_stride, w, h, mx, my, \
+-                  type_h | (type_v << 2)); \
+-}
+-
+-filter_fns(regular,        DAV1D_FILTER_8TAP_REGULAR, DAV1D_FILTER_8TAP_REGULAR)
+-filter_fns(regular_sharp,  DAV1D_FILTER_8TAP_REGULAR, DAV1D_FILTER_8TAP_SHARP)
+-filter_fns(regular_smooth, DAV1D_FILTER_8TAP_REGULAR, DAV1D_FILTER_8TAP_SMOOTH)
+-filter_fns(smooth,         DAV1D_FILTER_8TAP_SMOOTH,  DAV1D_FILTER_8TAP_SMOOTH)
+-filter_fns(smooth_regular, DAV1D_FILTER_8TAP_SMOOTH,  DAV1D_FILTER_8TAP_REGULAR)
+-filter_fns(smooth_sharp,   DAV1D_FILTER_8TAP_SMOOTH,  DAV1D_FILTER_8TAP_SHARP)
+-filter_fns(sharp,          DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_SHARP)
+-filter_fns(sharp_regular,  DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_REGULAR)
+-filter_fns(sharp_smooth,   DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_SMOOTH)
+-
+ /* ---------------------------------------------------------------------- */
+ /* bilinear: all intermediates are non-negative and below 65536            */
+ 
+@@ -841,4 +812,709 @@ void BF(dav1d_mask, vsx)(pixel *dst, const ptrdiff_t dst_stride,
+ #undef MASK8
+ }
+ 
+-#endif /* BITDEPTH == 8 */
++#else /* BITDEPTH == 16 */
++
++/*
++ * 10 and 12 bpc. Pixels times taps no longer fit in 16 bits, so every filter
++ * sums int16 pairs into 32-bit lanes with vmsumshm:
++ *  - a 16-byte load holds four (p[2i], p[2i + 1]) pairs, so a horizontal
++ *    filter takes its even outputs from loads at even offsets and its odd
++ *    outputs from loads at odd offsets, without permuting the input;
++ *  - vertical filters interleave consecutive rows, whether those rows are
++ *    pixels or the output of the horizontal pass.
++ * prep output carries a bias of -PREP_BIAS, which is folded into the rounding
++ * term of the last shift.
++ */
++
++/* as in mc_tmpl.c: prep output lies in [-28794, 28791] */
++#define PREP_BIAS 8192
++#define INTERMEDIATE_BITS(bitdepth_max) (14 - (32 - clz(bitdepth_max)))
++
++/* w (2, 4 or 8) pixels into the low lanes; the other lanes are don't-care */
++static ALWAYS_INLINE i16x8 load_px(const pixel *const p, const int w) {
++    if (w == 2) return (i16x8) vec_splats(rd32(p));
++    if (w == 4) return (i16x8) vec_splats((unsigned long long) rd64(p));
++    return (i16x8) vec_xl(0, p);
++}
++
++static ALWAYS_INLINE void store_px(pixel *const p, const u16x8 v, const int w)
++{
++    if (w == 2)      wr32(p, vec_extract((u32x4) v, 0));
++    else if (w == 4) wr64(p, vec_extract((u64x2) v, 0));
++    else             vec_xst(v, 0, p);
++}
++
++/* the low halves of e and o, interleaved */
++static const u8x16 perm_eo = {  0,  1, 16, 17,  4,  5, 20, 21,
++                                8,  9, 24, 25, 12, 13, 28, 29 };
++static const u8x16 perm_p0 = {  0,  1,  2,  3,  2,  3,  4,  5,
++                                4,  5,  6,  7,  6,  7,  8,  9 };
++static const u8x16 perm_p2 = {  4,  5,  6,  7,  6,  7,  8,  9,
++                                8,  9, 10, 11, 10, 11, 12, 13 };
++
++/* An n-tap filter uses the middle n of the 8 taps, as n / 2 pairs that start
++ * at tap 4 - n / 2, and its first input is n / 2 - 1 samples before the
++ * output. Regular and smooth filters have 6 taps, sharp ones 8, and the ones
++ * for blocks of up to 4 samples 4. */
++#define TAP_PAIR(f, taps, k) taps2(f, 4 - (taps) / 2 + 2 * (k))
++
++/* 8 outputs of a 6- or 8-tap horizontal filter */
++static ALWAYS_INLINE i16x8 h8(const pixel *const src, const int taps,
++                              const i16x8 f0, const i16x8 f1,
++                              const i16x8 f2, const i16x8 f3,
++                              const i32x4 rnd, const u32x4 sh)
++{
++    const pixel *const p = src - (taps / 2 - 1);
++    i32x4 e = vec_msum(load_px(p + 0, 8), f0, rnd);
++    i32x4 o = vec_msum(load_px(p + 1, 8), f0, rnd);
++    e = vec_msum(load_px(p + 2, 8), f1, e);
++    o = vec_msum(load_px(p + 3, 8), f1, o);
++    e = vec_msum(load_px(p + 4, 8), f2, e);
++    o = vec_msum(load_px(p + 5, 8), f2, o);
++    if (taps == 8) {
++        e = vec_msum(load_px(p + 6, 8), f3, e);
++        o = vec_msum(load_px(p + 7, 8), f3, o);
++    }
++    e = vec_sra(e, sh);
++    o = vec_sra(o, sh);
++    return (i16x8) vec_perm((u8x16) e, (u8x16) o, perm_eo);
++}
++
++/* 4 outputs of a 4-tap horizontal filter */
++static ALWAYS_INLINE i16x8 h4(const pixel *const src,
++                              const i16x8 f0, const i16x8 f1,
++                              const i32x4 rnd, const u32x4 sh)
++{
++    const i16x8 s = load_px(src - 1, 8);
++    const i32x4 v = vec_msum(vec_perm(s, s, perm_p0), f0, rnd);
++    const i32x4 r = vec_sra(vec_msum(vec_perm(s, s, perm_p2), f1, v), sh);
++    return vec_packs(r, r);
++}
++
++/* ---------------------------------------------------------------------- */
++/* horizontal only                                                         */
++
++static ALWAYS_INLINE void
++filter_h(pixel *dst, const ptrdiff_t dst_stride,
++         int16_t *tmp, const pixel *src, const ptrdiff_t src_stride,
++         const int w, int h, const int8_t *const fh, const int taps,
++         const int is_prep, const int bitdepth_max)
++{
++    const int sh1 = 6 - INTERMEDIATE_BITS(bitdepth_max);
++    /* put: round to the intermediate precision, then to pixels */
++    const i32x4 rnd = splat_i32(((1 << sh1) >> 1) +
++                                (is_prep ? -(PREP_BIAS << sh1) : 32));
++    const u32x4 sh = splat_u32(is_prep ? sh1 : 6);
++    const i16x8 max = splat_i16(bitdepth_max);
++    const i16x8 zero = vec_splat_s16(0);
++    const i16x8 f0 = TAP_PAIR(fh, taps, 0), f1 = TAP_PAIR(fh, taps, 1);
++
++#define H_OUT(v, x, w) do { \
++    const i16x8 v_ = v; \
++    if (is_prep) store_tmp(tmp + (x), v_, w); \
++    else store_px(dst + (x), (u16x8) vec_min(vec_max(v_, zero), max), w); \
++} while (0)
++
++    if (taps == 4) {
++        do {
++            const i16x8 v = h4(src, f0, f1, rnd, sh);
++            if (w == 2) H_OUT(v, 0, 2);
++            else        H_OUT(v, 0, 4);
++            if (is_prep) tmp += w;
++            else dst += dst_stride;
++            src += src_stride;
++        } while (--h);
++        return;
++    }
++
++    const i16x8 f2 = TAP_PAIR(fh, taps, 2);
++    const i16x8 f3 = taps == 8 ? TAP_PAIR(fh, 8, 3) : zero;
++    do {
++        for (int x = 0; x < w; x += 8)
++            H_OUT(h8(src + x, taps, f0, f1, f2, f3, rnd, sh), x, 8);
++        if (is_prep) tmp += w;
++        else dst += dst_stride;
++        src += src_stride;
++    } while (--h);
++#undef H_OUT
++}
++
++/* ---------------------------------------------------------------------- */
++/* vertical, on pixels or on the output of the horizontal pass             */
++
++/* Q(k) = rows k and k + 1 interleaved, lanes (row k[x], row k+1[x]); the
++ * high half exists only for strips of 8 pixels. Output y of an n-tap filter
++ * reads n / 2 of them, Q(y - n / 2 + 1), Q(y - n / 2 + 3), ..., and creates
++ * the last one, so n - 1 slots are enough and the code repeats every n - 1
++ * rows. */
++#define V_ROW(q) do { \
++    const i16x8 m_ = load_px(sp, sw); \
++    sp += src_stride; \
++    q##l = vec_mergeh(mp, m_); \
++    if (sw == 8) q##h = vec_mergel(mp, m_); \
++    mp = m_; \
++} while (0)
++
++#define V_OUT(lo, hi) do { \
++    const i32x4 lo_ = vec_sra(lo, sh), hi_ = vec_sra(hi, sh); \
++    if (is_prep) { \
++        store_tmp(tmp, vec_packs(lo_, hi_), sw); \
++        tmp += tmp_stride; \
++    } else { \
++        store_px(dst, vec_min(vec_packsu(lo_, hi_), max), sw); \
++        dst += dst_stride; \
++    } \
++    if (!--h) return; \
++} while (0)
++
++#define V_STEP(SUM, last, ...) do { \
++    V_ROW(last); \
++    const i32x4 l_ = SUM(l, __VA_ARGS__, last); \
++    if (sw == 8) V_OUT(l_, SUM(h, __VA_ARGS__, last)); \
++    else         V_OUT(l_, l_); \
++} while (0)
++
++#define V4_SUM(n, a, b) \
++    vec_msum(b##n, p1, vec_msum(a##n, p0, rnd))
++#define V6_SUM(n, a, b, c) \
++    vec_msum(c##n, p2, V4_SUM(n, a, b))
++#define V8_SUM(n, a, b, c, d) \
++    vec_add(vec_msum(c##n, p2, vec_msum(a##n, p0, rnd)), \
++            vec_msum(d##n, p3, vec_msum(b##n, p1, vec_splat_s32(0))))
++
++/* one column strip of sw (2, 4 or 8) samples */
++static ALWAYS_INLINE void
++filter_v_strip(pixel *dst, const ptrdiff_t dst_stride,
++               int16_t *tmp, const ptrdiff_t tmp_stride,
++               const pixel *src, const ptrdiff_t src_stride,
++               const int sw, int h, const int8_t *const fv, const int taps,
++               const int sh_, const int is_prep, const int bitdepth_max)
++{
++    const i32x4 rnd = splat_i32(((1 << sh_) >> 1) -
++                                (is_prep ? PREP_BIAS << sh_ : 0));
++    const u32x4 sh = splat_u32(sh_);
++    const u16x8 max = splat_u16(bitdepth_max);
++    const i16x8 zero = vec_splat_s16(0);
++    const i16x8 p0 = TAP_PAIR(fv, taps, 0), p1 = TAP_PAIR(fv, taps, 1);
++    const pixel *sp = src - (taps / 2 - 1) * src_stride;
++    i16x8 q0l = zero, q1l = zero, q2l = zero, q3l = zero;
++    i16x8 q0h = zero, q1h = zero, q2h = zero, q3h = zero;
++    i16x8 mp = load_px(sp, sw);
++    sp += src_stride;
++
++    V_ROW(q0); V_ROW(q1);
++    if (taps == 4) {
++        V_STEP(V4_SUM, q2, q0);
++        V_STEP(V4_SUM, q0, q1);
++        V_STEP(V4_SUM, q1, q2);
++        V_STEP(V4_SUM, q2, q0);
++        return; /* not reached, h <= 4 */
++    }
++
++    const i16x8 p2 = TAP_PAIR(fv, taps, 2);
++    i16x8 q4l = zero, q4h = zero;
++    V_ROW(q2); V_ROW(q3);
++    if (taps == 6)
++        for (;;) {
++            V_STEP(V6_SUM, q4, q0, q2);
++            V_STEP(V6_SUM, q0, q1, q3);
++            V_STEP(V6_SUM, q1, q2, q4);
++            V_STEP(V6_SUM, q2, q3, q0);
++            V_STEP(V6_SUM, q3, q4, q1);
++        }
++
++    const i16x8 p3 = TAP_PAIR(fv, 8, 3);
++    i16x8 q5l = zero, q5h = zero, q6l = zero, q6h = zero;
++    V_ROW(q4); V_ROW(q5);
++    for (;;) {
++        V_STEP(V8_SUM, q6, q0, q2, q4);
++        V_STEP(V8_SUM, q0, q1, q3, q5);
++        V_STEP(V8_SUM, q1, q2, q4, q6);
++        V_STEP(V8_SUM, q2, q3, q5, q0);
++        V_STEP(V8_SUM, q3, q4, q6, q1);
++        V_STEP(V8_SUM, q4, q5, q0, q2);
++        V_STEP(V8_SUM, q5, q6, q1, q3);
++    }
++}
++
++#define V_STRIPS(sw) do { \
++    if (taps == 4) \
++        filter_v_strip(dst, dst_stride, tmp, tmp_stride, src, src_stride, \
++                       sw, h, fv, 4, sh, is_prep, bitdepth_max); \
++    else if (taps == 6) \
++        filter_v_strip(dst, dst_stride, tmp, tmp_stride, src, src_stride, \
++                       sw, h, fv, 6, sh, is_prep, bitdepth_max); \
++    else \
++        filter_v_strip(dst, dst_stride, tmp, tmp_stride, src, src_stride, \
++                       sw, h, fv, 8, sh, is_prep, bitdepth_max); \
++} while (0)
++
++static NOINLINE void
++put_v(pixel *const dst, const ptrdiff_t dst_stride,
++      const pixel *const src, const ptrdiff_t src_stride,
++      const int w, const int h, const int8_t *const fv, const int taps,
++      const int sh, const int bitdepth_max)
++{
++    int16_t *const tmp = NULL;
++    const int tmp_stride = 0, is_prep = 0;
++    if (w == 2)      V_STRIPS(2);
++    else if (w == 4) V_STRIPS(4);
++    else             V_STRIPS(8);
++}
++
++static NOINLINE void
++prep_v(int16_t *const tmp, const ptrdiff_t tmp_stride,
++       const pixel *const src, const ptrdiff_t src_stride,
++       const int w, const int h, const int8_t *const fv, const int taps,
++       const int sh, const int bitdepth_max)
++{
++    pixel *const dst = NULL;
++    const int dst_stride = 0, is_prep = 1;
++    if (w == 4) V_STRIPS(4);
++    else        V_STRIPS(8);
++}
++
++static ALWAYS_INLINE void
++filter_v(pixel *const dst, const ptrdiff_t dst_stride,
++         int16_t *const tmp, const pixel *const src,
++         const ptrdiff_t src_stride, const int w, const int h,
++         const int8_t *const fv, const int taps,
++         const int is_prep, const int bitdepth_max)
++{
++    for (int x = 0; x < w; x += 8) {
++        if (is_prep)
++            prep_v(tmp + x, w, src + x, src_stride, w, h, fv, taps,
++                   6 - INTERMEDIATE_BITS(bitdepth_max), bitdepth_max);
++        else
++            put_v(dst + x, dst_stride, src + x, src_stride, w, h, fv, taps,
++                  6, bitdepth_max);
++    }
++}
++
++/* ---------------------------------------------------------------------- */
++/* 2D: strip by strip through a buffer, because a horizontal and a vertical
++ * filter together do not fit in the registers                             */
++
++/* a strip of 4 or 8 unclipped outputs per row */
++static ALWAYS_INLINE void
++filter_h_strip(int16_t *mid, const pixel *src, const ptrdiff_t src_stride,
++               int h, const int8_t *const fh, const int taps,
++               const int bitdepth_max)
++{
++    const int sh1 = 6 - INTERMEDIATE_BITS(bitdepth_max);
++    const i32x4 rnd = splat_i32((1 << sh1) >> 1);
++    const u32x4 sh = splat_u32(sh1);
++    const i16x8 f0 = TAP_PAIR(fh, taps, 0), f1 = TAP_PAIR(fh, taps, 1);
++    if (taps == 4) {
++        do {
++            vec_xst(h4(src, f0, f1, rnd, sh), 0, mid);
++            mid += 8; src += src_stride;
++        } while (--h);
++        return;
++    }
++    const i16x8 f2 = TAP_PAIR(fh, taps, 2);
++    const i16x8 f3 = taps == 8 ? TAP_PAIR(fh, 8, 3) : vec_splat_s16(0);
++    do {
++        vec_xst(h8(src, taps, f0, f1, f2, f3, rnd, sh), 0, mid);
++        mid += 8; src += src_stride;
++    } while (--h);
++}
++
++static ALWAYS_INLINE void
++filter_hv(pixel *const dst, const ptrdiff_t dst_stride,
++          int16_t *const tmp, const pixel *src,
++          const ptrdiff_t src_stride, const int w, const int h,
++          const int8_t *const fh, const int8_t *const fv,
++          const int htaps, const int vtaps,
++          const int is_prep, const int bitdepth_max)
++{
++    ALIGN_STK_16(int16_t, mid, 8 * (128 + 7),);
++    const int above = vtaps / 2 - 1;
++    const int rows = h + vtaps - 1;
++
++    src -= above * src_stride;
++    for (int x = 0; x < w; x += 8) {
++        if (htaps == 4)
++            filter_h_strip(mid, src + x, src_stride, rows, fh, 4, bitdepth_max);
++        else if (htaps == 6)
++            filter_h_strip(mid, src + x, src_stride, rows, fh, 6, bitdepth_max);
++        else
++            filter_h_strip(mid, src + x, src_stride, rows, fh, 8, bitdepth_max);
++        const pixel *const m = (const pixel *) mid + above * 8;
++        if (is_prep)
++            prep_v(tmp + x, w, m, 8, w, h, fv, vtaps, 6, bitdepth_max);
++        else
++            put_v(dst + x, dst_stride, m, 8, w, h, fv, vtaps,
++                  6 + INTERMEDIATE_BITS(bitdepth_max), bitdepth_max);
++    }
++}
++
++/* ---------------------------------------------------------------------- */
++
++static void prep_copy(int16_t *tmp, const pixel *src,
++                      const ptrdiff_t src_stride, const int w, int h,
++                      const int bitdepth_max)
++{
++    const u16x8 sh = splat_u16(INTERMEDIATE_BITS(bitdepth_max));
++    const i16x8 bias = vec_splats((int16_t) PREP_BIAS);
++    if (w == 4) {
++        do {
++            const i16x8 v = (i16x8) vec_mergeh((u64x2) load_px(src, 4),
++                                               (u64x2) load_px(src + src_stride, 4));
++            vec_xst(vec_sub(vec_sl(v, sh), bias), 0, tmp);
++            tmp += 8; src += 2 * src_stride;
++        } while (h -= 2);
++        return;
++    }
++    do {
++        for (int x = 0; x < w; x += 8)
++            vec_xst(vec_sub(vec_sl(load_px(src + x, 8), sh), bias), 0, tmp + x);
++        tmp += w; src += src_stride;
++    } while (--h);
++}
++
++#define GET_TAPS() \
++    const int htaps = w <= 4 ? 4 : \
++        (filter_type & 3) == DAV1D_FILTER_8TAP_SHARP ? 8 : 6; \
++    const int vtaps = h <= 4 ? 4 : \
++        (filter_type >> 2) == DAV1D_FILTER_8TAP_SHARP ? 8 : 6
++
++/* htaps as a constant, so the filters are specialized for it */
++#define FILTER_H(...) do { \
++    if (htaps == 4)      filter_h(__VA_ARGS__, w, h, fh, 4, is_prep, bitdepth_max); \
++    else if (htaps == 6) filter_h(__VA_ARGS__, w, h, fh, 6, is_prep, bitdepth_max); \
++    else                 filter_h(__VA_ARGS__, w, h, fh, 8, is_prep, bitdepth_max); \
++} while (0)
++
++static NOINLINE void
++put_8tap_vsx(pixel *const dst, ptrdiff_t dst_stride,
++             const pixel *const src, ptrdiff_t src_stride,
++             const int w, const int h, const int mx, const int my,
++             const int filter_type, const int bitdepth_max)
++{
++    GET_H_FILTER(mx);
++    GET_V_FILTER(my);
++    GET_TAPS();
++    const int is_prep = 0;
++
++    if (!fh && !fv) {
++        put_copy((uint8_t *) dst, dst_stride, (const uint8_t *) src,
++                 src_stride, w * 2, h);
++        return;
++    }
++    dst_stride = PXSTRIDE(dst_stride);
++    src_stride = PXSTRIDE(src_stride);
++    if (!fv)
++        FILTER_H(dst, dst_stride, NULL, src, src_stride);
++    else if (fh)
++        filter_hv(dst, dst_stride, NULL, src, src_stride, w, h, fh, fv,
++                  htaps, vtaps, 0, bitdepth_max);
++    else
++        filter_v(dst, dst_stride, NULL, src, src_stride, w, h, fv, vtaps,
++                 0, bitdepth_max);
++}
++
++static NOINLINE void
++prep_8tap_vsx(int16_t *const tmp, const pixel *const src,
++              ptrdiff_t src_stride, const int w, const int h,
++              const int mx, const int my, const int filter_type,
++              const int bitdepth_max)
++{
++    GET_H_FILTER(mx);
++    GET_V_FILTER(my);
++    GET_TAPS();
++    const int is_prep = 1;
++
++    src_stride = PXSTRIDE(src_stride);
++    if (!fh && !fv)
++        prep_copy(tmp, src, src_stride, w, h, bitdepth_max);
++    else if (!fv)
++        FILTER_H(NULL, 0, tmp, src, src_stride);
++    else if (fh)
++        filter_hv(NULL, 0, tmp, src, src_stride, w, h, fh, fv,
++                  htaps, vtaps, 1, bitdepth_max);
++    else
++        filter_v(NULL, 0, tmp, src, src_stride, w, h, fv, vtaps,
++                 1, bitdepth_max);
++}
++
++/* ---------------------------------------------------------------------- */
++/* bilinear: (16 - m) * a + m * b + 8 is at most 65528, so one pass fits in
++ * uint16, and the horizontal pass leaves at most 16380. Results never leave
++ * the pixel range, so put needs no clipping.                              */
++
++static ALWAYS_INLINE void
++bilin_strip(pixel *dst, const ptrdiff_t dst_stride,
++            int16_t *tmp, const ptrdiff_t tmp_stride,
++            const pixel *src, const ptrdiff_t src_stride,
++            const int sw, int h, const int mx, const int my,
++            const int is_prep, const int bitdepth_max)
++{
++    const int ib = INTERMEDIATE_BITS(bitdepth_max);
++    const int sh1 = 4 - ib;
++    const u16x8 cx0 = vec_splats((uint16_t) (16 - mx));
++    const u16x8 cx1 = vec_splats((uint16_t) mx);
++    const u16x8 hrnd = splat_u16((1 << sh1) >> 1);
++    const u16x8 hsh = splat_u16(sh1);
++    const i16x8 bias = vec_splats((int16_t) PREP_BIAS);
++    /* a + (((b - a) * my + 8) >> 4) is one vmhraddshs */
++    const i16x8 my11 = splat_i16(my << 11);
++
++#define BILIN_H(p) (i16x8) \
++    vec_sr(vec_mladd((u16x8) load_px(p, sw), cx0, \
++                     vec_mladd((u16x8) load_px((p) + 1, sw), cx1, hrnd)), hsh)
++#define B_OUT(v) do { \
++    if (is_prep) { store_tmp(tmp, v, sw); tmp += tmp_stride; } \
++    else { store_px(dst, (u16x8) (v), sw); dst += dst_stride; } \
++} while (0)
++
++    if (mx && my && !is_prep) {
++        const uint32_t c = (16 - my) | ((uint32_t) my << 16);
++        const i16x8 cy = (i16x8) vec_splats(c);
++        const i32x4 rnd = splat_i32(8 << ib);
++        const u32x4 sh = splat_u32(4 + ib);
++        i16x8 m0 = BILIN_H(src);
++        do {
++            src += src_stride;
++            const i16x8 m1 = BILIN_H(src);
++            const i32x4 lo = vec_msum((i16x8) vec_mergeh(m0, m1), cy, rnd);
++            const i32x4 hi = vec_msum((i16x8) vec_mergel(m0, m1), cy, rnd);
++            B_OUT(vec_packs(vec_sra(lo, sh), vec_sra(hi, sh)));
++            m0 = m1;
++        } while (--h);
++    } else if (mx && my) {
++        i16x8 m0 = BILIN_H(src);
++        do {
++            src += src_stride;
++            const i16x8 m1 = BILIN_H(src);
++            B_OUT(vec_sub(vec_mradds(vec_sub(m1, m0), my11, m0), bias));
++            m0 = m1;
++        } while (--h);
++    } else if (mx) {
++        const i16x8 rnd2 = splat_i16((1 << ib) >> 1);
++        const u16x8 sh2 = splat_u16(ib);
++        do {
++            const i16x8 v = BILIN_H(src);
++            if (is_prep) B_OUT(vec_sub(v, bias));
++            else         B_OUT(vec_sra(vec_add(v, rnd2), sh2));
++            src += src_stride;
++        } while (--h);
++    } else {
++        const u16x8 cy0 = vec_splats((uint16_t) (16 - my));
++        const u16x8 cy1 = vec_splats((uint16_t) my);
++        i16x8 r0 = load_px(src, sw);
++        do {
++            src += src_stride;
++            const i16x8 r1 = load_px(src, sw);
++            if (is_prep) {
++                const u16x8 v = vec_mladd((u16x8) r0, cy0,
++                                          vec_mladd((u16x8) r1, cy1, hrnd));
++                B_OUT(vec_sub((i16x8) vec_sr(v, hsh), bias));
++            } else {
++                B_OUT(vec_mradds(vec_sub(r1, r0), my11, r0));
++            }
++            r0 = r1;
++        } while (--h);
++    }
++#undef B_OUT
++#undef BILIN_H
++}
++
++void BF(dav1d_put_bilin, vsx)(pixel *const dst, ptrdiff_t dst_stride,
++                              const pixel *const src, ptrdiff_t src_stride,
++                              const int w, const int h,
++                              const int mx, const int my HIGHBD_DECL_SUFFIX)
++{
++    if (!mx && !my) {
++        put_copy((uint8_t *) dst, dst_stride, (const uint8_t *) src,
++                 src_stride, w * 2, h);
++        return;
++    }
++    dst_stride = PXSTRIDE(dst_stride);
++    src_stride = PXSTRIDE(src_stride);
++    if (w == 2)
++        bilin_strip(dst, dst_stride, NULL, 0, src, src_stride,
++                    2, h, mx, my, 0, bitdepth_max);
++    else if (w == 4)
++        bilin_strip(dst, dst_stride, NULL, 0, src, src_stride,
++                    4, h, mx, my, 0, bitdepth_max);
++    else
++        for (int x = 0; x < w; x += 8)
++            bilin_strip(dst + x, dst_stride, NULL, 0, src + x, src_stride,
++                        8, h, mx, my, 0, bitdepth_max);
++}
++
++void BF(dav1d_prep_bilin, vsx)(int16_t *const tmp,
++                               const pixel *const src, ptrdiff_t src_stride,
++                               const int w, const int h,
++                               const int mx, const int my HIGHBD_DECL_SUFFIX)
++{
++    src_stride = PXSTRIDE(src_stride);
++    if (!mx && !my)
++        prep_copy(tmp, src, src_stride, w, h, bitdepth_max);
++    else if (w == 4)
++        bilin_strip(NULL, 0, tmp, w, src, src_stride,
++                    4, h, mx, my, 1, bitdepth_max);
++    else
++        for (int x = 0; x < w; x += 8)
++            bilin_strip(NULL, 0, tmp + x, w, src + x, src_stride,
++                        8, h, mx, my, 1, bitdepth_max);
++}
++
++/* ---------------------------------------------------------------------- */
++/* compound averaging                                                      */
++
++/* store a vector of results: one row of 8 pixels or two rows of 4 */
++#define STORE_4X2(dst, v) do { \
++    const u64x2 v_ = (u64x2) (v); \
++    wr64(dst, vec_extract(v_, 0)); \
++    wr64((dst) + dst_stride, vec_extract(v_, 1)); \
++} while (0)
++
++void BF(dav1d_avg, vsx)(pixel *dst, ptrdiff_t dst_stride,
++                        const int16_t *tmp1, const int16_t *tmp2,
++                        const int w, int h HIGHBD_DECL_SUFFIX)
++{
++    /* (t1 + t2 + rnd) >> sh. Saturating both additions at 32767 is exact:
++     * 32767 >> sh is bitdepth_max, what anything larger is clipped to, and
++     * a sum saturated at -32768 stays negative once rnd is added. */
++    const int ib = INTERMEDIATE_BITS(bitdepth_max);
++    const i16x8 rnd = splat_i16((1 << ib) + PREP_BIAS * 2);
++    const u16x8 sh = splat_u16(ib + 1);
++    const i16x8 zero = vec_splat_s16(0);
++#define AVG(x) vec_max(vec_sra(vec_adds(vec_adds(vec_xl(0, tmp1 + (x)), \
++                                                 vec_xl(0, tmp2 + (x))), \
++                                        rnd), sh), zero)
++
++    dst_stride = PXSTRIDE(dst_stride);
++    if (w == 4) {
++        do {
++            STORE_4X2(dst, AVG(0));
++            tmp1 += 8; tmp2 += 8; dst += 2 * dst_stride;
++        } while (h -= 2);
++    } else {
++        do {
++            for (int x = 0; x < w; x += 8)
++                vec_xst((u16x8) AVG(x), 0, dst + x);
++            tmp1 += w; tmp2 += w; dst += dst_stride;
++        } while (--h);
++    }
++#undef AVG
++}
++
++/* (t1 * c[0] + t2 * c[1] + rnd) >> sh, clipped to [0, max], for 8 pixels;
++ * c is an int16 pair per lane */
++static ALWAYS_INLINE u16x8 blend2(const i16x8 a, const i16x8 b,
++                                  const i16x8 clo, const i16x8 chi,
++                                  const i32x4 rnd, const u32x4 sh,
++                                  const u16x8 max)
++{
++    const i32x4 lo = vec_msum((i16x8) vec_mergeh(a, b), clo, rnd);
++    const i32x4 hi = vec_msum((i16x8) vec_mergel(a, b), chi, rnd);
++    return vec_min(vec_packsu(vec_sra(lo, sh), vec_sra(hi, sh)), max);
++}
++
++void BF(dav1d_w_avg, vsx)(pixel *dst, ptrdiff_t dst_stride,
++                          const int16_t *tmp1, const int16_t *tmp2,
++                          const int w, int h, const int weight
++                          HIGHBD_DECL_SUFFIX)
++{
++    const int ib = INTERMEDIATE_BITS(bitdepth_max);
++    const uint32_t c = (uint16_t) weight | ((uint32_t) (16 - weight) << 16);
++    const i16x8 cw = (i16x8) vec_splats(c);
++    const i32x4 rnd = splat_i32((8 << ib) + PREP_BIAS * 16);
++    const u32x4 sh = splat_u32(ib + 4);
++    const u16x8 max = splat_u16(bitdepth_max);
++#define W_AVG(x) blend2(vec_xl(0, tmp1 + (x)), vec_xl(0, tmp2 + (x)), \
++                        cw, cw, rnd, sh, max)
++
++    dst_stride = PXSTRIDE(dst_stride);
++    if (w == 4) {
++        do {
++            STORE_4X2(dst, W_AVG(0));
++            tmp1 += 8; tmp2 += 8; dst += 2 * dst_stride;
++        } while (h -= 2);
++    } else {
++        do {
++            for (int x = 0; x < w; x += 8)
++                vec_xst(W_AVG(x), 0, dst + x);
++            tmp1 += w; tmp2 += w; dst += dst_stride;
++        } while (--h);
++    }
++#undef W_AVG
++}
++
++static ALWAYS_INLINE u16x8 mask8(const i16x8 t1, const i16x8 t2, const i16x8 m,
++                                 const i16x8 c64, const i32x4 rnd,
++                                 const u32x4 sh, const u16x8 max)
++{
++    const i16x8 n = vec_sub(c64, m);
++    return blend2(t1, t2, vec_mergeh(m, n), vec_mergel(m, n), rnd, sh, max);
++}
++
++void BF(dav1d_mask, vsx)(pixel *dst, ptrdiff_t dst_stride,
++                         const int16_t *tmp1, const int16_t *tmp2,
++                         const int w, int h, const uint8_t *mask
++                         HIGHBD_DECL_SUFFIX)
++{
++    const int ib = INTERMEDIATE_BITS(bitdepth_max);
++    const i16x8 c64 = vec_splats((int16_t) 64);
++    const i32x4 rnd = splat_i32((32 << ib) + PREP_BIAS * 64);
++    const u32x4 sh = splat_u32(ib + 6);
++    const u16x8 max = splat_u16(bitdepth_max);
++#define MASK8(x) mask8(vec_xl(0, tmp1 + (x)), vec_xl(0, tmp2 + (x)), \
++                       u8h_to_i16(vec_splats((unsigned long long) \
++                                             rd64(mask + (x)))), \
++                       c64, rnd, sh, max)
++
++    dst_stride = PXSTRIDE(dst_stride);
++    if (w == 4) {
++        do {
++            STORE_4X2(dst, MASK8(0));
++            tmp1 += 8; tmp2 += 8; mask += 8; dst += 2 * dst_stride;
++        } while (h -= 2);
++    } else {
++        do {
++            for (int x = 0; x < w; x += 8)
++                vec_xst(MASK8(x), 0, dst + x);
++            tmp1 += w; tmp2 += w; mask += w; dst += dst_stride;
++        } while (--h);
++    }
++#undef MASK8
++}
++
++#endif /* BITDEPTH */
++
++#define filter_fns(type, type_h, type_v) \
++void BF(dav1d_put_8tap_##type, vsx)(pixel *const dst, \
++                                    const ptrdiff_t dst_stride, \
++                                    const pixel *const src, \
++                                    const ptrdiff_t src_stride, \
++                                    const int w, const int h, \
++                                    const int mx, const int my \
++                                    HIGHBD_DECL_SUFFIX) \
++{ \
++    put_8tap_vsx(dst, dst_stride, src, src_stride, w, h, mx, my, \
++                 type_h | (type_v << 2) HIGHBD_TAIL_SUFFIX); \
++} \
++void BF(dav1d_prep_8tap_##type, vsx)(int16_t *const tmp, \
++                                     const pixel *const src, \
++                                     const ptrdiff_t src_stride, \
++                                     const int w, const int h, \
++                                     const int mx, const int my \
++                                     HIGHBD_DECL_SUFFIX) \
++{ \
++    prep_8tap_vsx(tmp, src, src_stride, w, h, mx, my, \
++                  type_h | (type_v << 2) HIGHBD_TAIL_SUFFIX); \
++}
++
++filter_fns(regular,        DAV1D_FILTER_8TAP_REGULAR, DAV1D_FILTER_8TAP_REGULAR)
++filter_fns(regular_sharp,  DAV1D_FILTER_8TAP_REGULAR, DAV1D_FILTER_8TAP_SHARP)
++filter_fns(regular_smooth, DAV1D_FILTER_8TAP_REGULAR, DAV1D_FILTER_8TAP_SMOOTH)
++filter_fns(smooth,         DAV1D_FILTER_8TAP_SMOOTH,  DAV1D_FILTER_8TAP_SMOOTH)
++filter_fns(smooth_regular, DAV1D_FILTER_8TAP_SMOOTH,  DAV1D_FILTER_8TAP_REGULAR)
++filter_fns(smooth_sharp,   DAV1D_FILTER_8TAP_SMOOTH,  DAV1D_FILTER_8TAP_SHARP)
++filter_fns(sharp,          DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_SHARP)
++filter_fns(sharp_regular,  DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_REGULAR)
++filter_fns(sharp_smooth,   DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_SMOOTH)
++

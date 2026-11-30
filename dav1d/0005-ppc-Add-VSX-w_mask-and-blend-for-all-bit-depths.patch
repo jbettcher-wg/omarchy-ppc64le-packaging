@@ -1,0 +1,962 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 04:32:18 -0600
+Subject: [PATCH 05/12] ppc: Add VSX w_mask and blend for all bit depths
+
+blend, blend_v and blend_h replace the 8 bpc versions that needed POWER9.
+With m in [0, 64], (a * (64 - m) + b * m + 32) >> 6 equals
+a + (((a - b) * -(m << 9) + 0x4000) >> 15), which is a single vmhraddshs,
+so the code is ISA 2.07 and works for every bit depth. On POWER9 it is
+faster than the code it replaces at every size, for example 8.7 instead
+of 13.7 for blend w8 and 25.0 instead of 42.2 for blend_v w16.
+
+w_mask computes the mask from the saturated difference of both
+predictions; differences large enough to saturate give 64 anyway.
+
+checkasm on POWER9, compared to C:
+ - w_mask 420: 8 bpc 2.9-5.3x, 16 bpc 2.8-4.9x
+ - w_mask 422: 3.2-4.9x
+ - w_mask 444: 1.5-4.6x (C is vectorized well from w16)
+ - blend: 8 bpc 1.8-5.8x, 16 bpc 2.4-5.1x
+ - blend_v: 1.7-6.8x, blend_h: 1.3-3.9x
+---
+ src/meson.build       |   1 -
+ src/ppc/mc.h          |  25 +-
+ src/ppc/mc_tmpl.c     | 554 ------------------------------------------
+ src/ppc/mc_vsx_tmpl.c | 312 ++++++++++++++++++++++++
+ 4 files changed, 324 insertions(+), 568 deletions(-)
+ delete mode 100644 src/ppc/mc_tmpl.c
+
+diff --git a/src/meson.build b/src/meson.build
+index acef88bd..4de4a05c 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -279,7 +279,6 @@ if is_asm_enabled
+         libdav1d_arch_tmpl_sources += {'pwr9': files(
+             'ppc/itx_tmpl.c',
+             'ppc/loopfilter_tmpl.c',
+-            'ppc/mc_tmpl.c',
+         )}
+     elif host_machine.cpu_family().startswith('riscv')
+         libdav1d_sources += files(
+diff --git a/src/ppc/mc.h b/src/ppc/mc.h
+index aa33ee32..c62793e2 100644
+--- a/src/ppc/mc.h
++++ b/src/ppc/mc.h
+@@ -34,10 +34,12 @@ decl_mct_fn(BF(dav1d_prep_bilin, vsx));
+ decl_avg_fn(BF(dav1d_avg, vsx));
+ decl_w_avg_fn(BF(dav1d_w_avg, vsx));
+ decl_mask_fn(BF(dav1d_mask, vsx));
+-
+-decl_blend_fn(BF(dav1d_blend, pwr9));
+-decl_blend_dir_fn(BF(dav1d_blend_h, pwr9));
+-decl_blend_dir_fn(BF(dav1d_blend_v, pwr9));
++decl_w_mask_fn(BF(dav1d_w_mask_444, vsx));
++decl_w_mask_fn(BF(dav1d_w_mask_422, vsx));
++decl_w_mask_fn(BF(dav1d_w_mask_420, vsx));
++decl_blend_fn(BF(dav1d_blend, vsx));
++decl_blend_dir_fn(BF(dav1d_blend_h, vsx));
++decl_blend_dir_fn(BF(dav1d_blend_v, vsx));
+ 
+ static ALWAYS_INLINE void mc_dsp_init_ppc(Dav1dMCDSPContext *const c) {
+ #define init_mc_fn(type, name, suffix) \
+@@ -55,13 +57,10 @@ static ALWAYS_INLINE void mc_dsp_init_ppc(Dav1dMCDSPContext *const c) {
+   c->avg = BF(dav1d_avg, vsx);
+   c->w_avg = BF(dav1d_w_avg, vsx);
+   c->mask = BF(dav1d_mask, vsx);
+-
+-  if (!(flags & DAV1D_PPC_CPU_FLAG_PWR9)) return;
+-
+-#if BITDEPTH == 8
+-  c->blend = BF(dav1d_blend, pwr9);
+-  c->blend_h = BF(dav1d_blend_h, pwr9);
+-  c->blend_v = BF(dav1d_blend_v, pwr9);
+-#endif
+-
++  c->w_mask[0] = BF(dav1d_w_mask_444, vsx);
++  c->w_mask[1] = BF(dav1d_w_mask_422, vsx);
++  c->w_mask[2] = BF(dav1d_w_mask_420, vsx);
++  c->blend = BF(dav1d_blend, vsx);
++  c->blend_h = BF(dav1d_blend_h, vsx);
++  c->blend_v = BF(dav1d_blend_v, vsx);
+ }
+diff --git a/src/ppc/mc_tmpl.c b/src/ppc/mc_tmpl.c
+deleted file mode 100644
+index e00058e2..00000000
+--- a/src/ppc/mc_tmpl.c
++++ /dev/null
+@@ -1,554 +0,0 @@
+-/*
+- * Copyright © 2024, VideoLAN and dav1d authors
+- * Copyright © 2024, Luca Barbato
+- * All rights reserved.
+- *
+- * Redistribution and use in source and binary forms, with or without
+- * modification, are permitted provided that the following conditions are met:
+- *
+- * 1. Redistributions of source code must retain the above copyright notice, this
+- *    list of conditions and the following disclaimer.
+- *
+- * 2. Redistributions in binary form must reproduce the above copyright notice,
+- *    this list of conditions and the following disclaimer in the documentation
+- *    and/or other materials provided with the distribution.
+- *
+- * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+- * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+- * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+- * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
+- * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+- * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+- * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+- * ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+- * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+- * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+- */
+-
+-#include "common/attributes.h"
+-#include "src/ppc/mc.h"
+-#include "src/tables.h"
+-#include "src/ppc/dav1d_types.h"
+-
+-#if BITDEPTH == 8
+-
+-#define blend_px(a, b, m) (((a * (64 - m) + b * m) + 32) >> 6)
+-
+-typedef void (*blend_line)(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride);
+-
+-#define BLEND_LINES4(d0_u16, d1_u16, d2_u16, d3_u16, ab0, ab1, ab2, ab3, nm_m0, nm_m1, nm_m2, nm_m3) \
+-{ \
+-    u16x8 anm0 = vec_mule(ab0, nm_m0); \
+-    u16x8 anm1 = vec_mule(ab1, nm_m1); \
+-    u16x8 anm2 = vec_mule(ab2, nm_m2); \
+-    u16x8 anm3 = vec_mule(ab3, nm_m3); \
+-\
+-    u16x8 bm0 = vec_mulo(ab0, nm_m0); \
+-    u16x8 bm1 = vec_mulo(ab1, nm_m1); \
+-    u16x8 bm2 = vec_mulo(ab2, nm_m2); \
+-    u16x8 bm3 = vec_mulo(ab3, nm_m3); \
+-\
+-    d0_u16 = vec_add(anm0, bm0); \
+-    d1_u16 = vec_add(anm1, bm1); \
+-    d2_u16 = vec_add(anm2, bm2); \
+-    d3_u16 = vec_add(anm3, bm3); \
+-\
+-    d0_u16 = vec_add(d0_u16, vec_splats((uint16_t)32)); \
+-    d1_u16 = vec_add(d1_u16, vec_splats((uint16_t)32)); \
+-    d2_u16 = vec_add(d2_u16, vec_splats((uint16_t)32)); \
+-    d3_u16 = vec_add(d3_u16, vec_splats((uint16_t)32)); \
+-\
+-    d0_u16 = vec_sr(d0_u16, vec_splat_u16(6)); \
+-    d1_u16 = vec_sr(d1_u16, vec_splat_u16(6)); \
+-    d2_u16 = vec_sr(d2_u16, vec_splat_u16(6)); \
+-    d3_u16 = vec_sr(d3_u16, vec_splat_u16(6)); \
+-}
+-
+-#define BLEND_LINES3(d0_u16, d1_u16, d2_u16, ab0, ab1, ab2, nm_m0, nm_m1, nm_2) \
+-{ \
+-    u16x8 anm0 = vec_mule(ab0, nm_m0); \
+-    u16x8 anm1 = vec_mule(ab1, nm_m1); \
+-    u16x8 anm2 = vec_mule(ab2, nm_m2); \
+-\
+-    u16x8 bm0 = vec_mulo(ab0, nm_m0); \
+-    u16x8 bm1 = vec_mulo(ab1, nm_m1); \
+-    u16x8 bm2 = vec_mulo(ab2, nm_m2); \
+-\
+-    d0_u16 = vec_add(anm0, bm0); \
+-    d1_u16 = vec_add(anm1, bm1); \
+-    d2_u16 = vec_add(anm2, bm2); \
+-\
+-    d0_u16 = vec_add(d0_u16, vec_splats((uint16_t)32)); \
+-    d1_u16 = vec_add(d1_u16, vec_splats((uint16_t)32)); \
+-    d2_u16 = vec_add(d2_u16, vec_splats((uint16_t)32)); \
+-\
+-    d0_u16 = vec_sr(d0_u16, vec_splat_u16(6)); \
+-    d1_u16 = vec_sr(d1_u16, vec_splat_u16(6)); \
+-    d2_u16 = vec_sr(d2_u16, vec_splat_u16(6)); \
+-}
+-
+-#define BLEND_LINES2(d0_u16, d1_u16, ab0, ab1, nm_m0, nm_m1) \
+-{ \
+-    u16x8 anm0 = vec_mule(ab0, nm_m0); \
+-    u16x8 anm1 = vec_mule(ab1, nm_m1); \
+-\
+-    u16x8 bm0 = vec_mulo(ab0, nm_m0); \
+-    u16x8 bm1 = vec_mulo(ab1, nm_m1); \
+-\
+-    d0_u16 = vec_add(anm0, bm0); \
+-    d1_u16 = vec_add(anm1, bm1); \
+-\
+-    d0_u16 = vec_add(d0_u16, vec_splats((uint16_t)32)); \
+-    d1_u16 = vec_add(d1_u16, vec_splats((uint16_t)32)); \
+-\
+-    d0_u16 = vec_sr(d0_u16, vec_splat_u16(6)); \
+-    d1_u16 = vec_sr(d1_u16, vec_splat_u16(6)); \
+-}
+-
+-static void blend4(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    u8x16 v64u8 = vec_splats((uint8_t)64);
+-    u8x16 a0 = vec_xl(0, dst);
+-    u8x16 a1 = vec_xl(0, dst + stride);
+-    u8x16 a2 = vec_xl(0, dst + 2 * stride);
+-    u8x16 a3 = vec_xl(0, dst + 3 * stride);
+-    u8x16 m0 = vec_xl(0, mask);
+-    u8x16 m1 = vec_xl(0, mask + 4);
+-    u8x16 m2 = vec_xl(0, mask + 2 * 4);
+-    u8x16 m3 = vec_xl(0, mask + 3 * 4);
+-    u8x16 b0 = vec_xl(0, tmp);
+-    u8x16 b1 = vec_xl(0, tmp + 4);
+-    u8x16 b2 = vec_xl(0, tmp + 2 * 4);
+-    u8x16 b3 = vec_xl(0, tmp + 3 * 4);
+-
+-    u8x16 nm0 = vec_sub(v64u8, m0);
+-    u8x16 nm1 = vec_sub(v64u8, m1);
+-    u8x16 nm2 = vec_sub(v64u8, m2);
+-    u8x16 nm3 = vec_sub(v64u8, m3);
+-
+-    u8x16 ab0 = vec_mergeh(a0, b0); // a even, b odd
+-    u8x16 ab1 = vec_mergeh(a1, b1); // a even, b odd
+-    u8x16 ab2 = vec_mergeh(a2, b2); // a even, b odd
+-    u8x16 ab3 = vec_mergeh(a3, b3); // a even, b odd
+-    u8x16 nm_m0 = vec_mergeh(nm0, m0);
+-    u8x16 nm_m1 = vec_mergeh(nm1, m1);
+-    u8x16 nm_m2 = vec_mergeh(nm2, m2);
+-    u8x16 nm_m3 = vec_mergeh(nm3, m3);
+-
+-    u16x8 d0_u16, d1_u16, d2_u16, d3_u16;
+-
+-    BLEND_LINES4(d0_u16, d1_u16, d2_u16, d3_u16, ab0, ab1, ab2, ab3, nm_m0, nm_m1, nm_m2, nm_m3);
+-
+-    u8x16 d0 = (u8x16)vec_pack(d0_u16, d0_u16);
+-    u8x16 d1 = (u8x16)vec_pack(d1_u16, d1_u16);
+-    u8x16 d2 = (u8x16)vec_pack(d2_u16, d2_u16);
+-    u8x16 d3 = (u8x16)vec_pack(d3_u16, d3_u16);
+-
+-    vec_xst_len(d0, dst, 4);
+-    vec_xst_len(d1, dst + stride, 4);
+-    vec_xst_len(d2, dst + 2 * stride, 4);
+-    vec_xst_len(d3, dst + 3 * stride, 4);
+-}
+-
+-static void blend8(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    u8x16 v64u8 = vec_splats((uint8_t)64);
+-    u8x16 a0 = vec_xl(0, dst);
+-    u8x16 a1 = vec_xl(0, dst + stride);
+-    u8x16 a2 = vec_xl(0, dst + 2 * stride);
+-    u8x16 a3 = vec_xl(0, dst + 3 * stride);
+-    u8x16 m0 = vec_xl(0, mask);
+-    u8x16 m1 = vec_xl(0, mask + 8);
+-    u8x16 m2 = vec_xl(0, mask + 2 * 8);
+-    u8x16 m3 = vec_xl(0, mask + 3 * 8);
+-    u8x16 b0 = vec_xl(0, tmp);
+-    u8x16 b1 = vec_xl(0, tmp + 8);
+-    u8x16 b2 = vec_xl(0, tmp + 2 * 8);
+-    u8x16 b3 = vec_xl(0, tmp + 3 * 8);
+-
+-    u8x16 nm0 = vec_sub(v64u8, m0);
+-    u8x16 nm1 = vec_sub(v64u8, m1);
+-    u8x16 nm2 = vec_sub(v64u8, m2);
+-    u8x16 nm3 = vec_sub(v64u8, m3);
+-
+-    u8x16 ab0 = vec_mergeh(a0, b0); // a even, b odd
+-    u8x16 ab1 = vec_mergeh(a1, b1); // a even, b odd
+-    u8x16 ab2 = vec_mergeh(a2, b2); // a even, b odd
+-    u8x16 ab3 = vec_mergeh(a3, b3); // a even, b odd
+-    u8x16 nm_m0 = vec_mergeh(nm0, m0);
+-    u8x16 nm_m1 = vec_mergeh(nm1, m1);
+-    u8x16 nm_m2 = vec_mergeh(nm2, m2);
+-    u8x16 nm_m3 = vec_mergeh(nm3, m3);
+-
+-    u16x8 d0_u16, d1_u16, d2_u16, d3_u16;
+-
+-    BLEND_LINES4(d0_u16, d1_u16, d2_u16, d3_u16, ab0, ab1, ab2, ab3, nm_m0, nm_m1, nm_m2, nm_m3);
+-
+-    u8x16 d0 = (u8x16)vec_pack(d0_u16, d0_u16);
+-    u8x16 d1 = (u8x16)vec_pack(d1_u16, d1_u16);
+-    u8x16 d2 = (u8x16)vec_pack(d2_u16, d2_u16);
+-    u8x16 d3 = (u8x16)vec_pack(d3_u16, d3_u16);
+-
+-    vec_xst_len(d0, dst, 8);
+-    vec_xst_len(d1, dst + stride, 8);
+-    vec_xst_len(d2, dst + 2 * stride, 8);
+-    vec_xst_len(d3, dst + 3 * stride, 8);
+-}
+-
+-static inline void blend16_lines(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride, int mstride)
+-{
+-    u8x16 v64u8 = vec_splats((uint8_t)64);
+-    u8x16 a0 = vec_xl(0, dst);
+-    u8x16 a1 = vec_xl(0, dst + stride);
+-    u8x16 a2 = vec_xl(0, dst + 2 * stride);
+-    u8x16 a3 = vec_xl(0, dst + 3 * stride);
+-    u8x16 m0 = vec_xl(0, mask);
+-    u8x16 m1 = vec_xl(0, mask + mstride);
+-    u8x16 m2 = vec_xl(0, mask + 2 * mstride);
+-    u8x16 m3 = vec_xl(0, mask + 3 * mstride);
+-    u8x16 b0 = vec_xl(0, tmp);
+-    u8x16 b1 = vec_xl(0, tmp + mstride);
+-    u8x16 b2 = vec_xl(0, tmp + 2 * mstride);
+-    u8x16 b3 = vec_xl(0, tmp + 3 * mstride);
+-
+-    u8x16 nm0 = vec_sub(v64u8, m0);
+-    u8x16 nm1 = vec_sub(v64u8, m1);
+-    u8x16 nm2 = vec_sub(v64u8, m2);
+-    u8x16 nm3 = vec_sub(v64u8, m3);
+-
+-    u8x16 ab0 = vec_mergeh(a0, b0);
+-    u8x16 ab1 = vec_mergeh(a1, b1);
+-    u8x16 ab2 = vec_mergeh(a2, b2);
+-    u8x16 ab3 = vec_mergeh(a3, b3);
+-
+-    u8x16 nm_m0 = vec_mergeh(nm0, m0);
+-    u8x16 nm_m1 = vec_mergeh(nm1, m1);
+-    u8x16 nm_m2 = vec_mergeh(nm2, m2);
+-    u8x16 nm_m3 = vec_mergeh(nm3, m3);
+-
+-    u16x8 d0h_u16, d1h_u16, d2h_u16, d3h_u16;
+-    u16x8 d0l_u16, d1l_u16, d2l_u16, d3l_u16;
+-
+-    BLEND_LINES4(d0h_u16, d1h_u16, d2h_u16, d3h_u16, ab0, ab1, ab2, ab3, nm_m0, nm_m1, nm_m2, nm_m3)
+-
+-    ab0 = vec_mergel(a0, b0);
+-    ab1 = vec_mergel(a1, b1);
+-    ab2 = vec_mergel(a2, b2);
+-    ab3 = vec_mergel(a3, b3);
+-
+-    nm_m0 = vec_mergel(nm0, m0);
+-    nm_m1 = vec_mergel(nm1, m1);
+-    nm_m2 = vec_mergel(nm2, m2);
+-    nm_m3 = vec_mergel(nm3, m3);
+-
+-    BLEND_LINES4(d0l_u16, d1l_u16, d2l_u16, d3l_u16, ab0, ab1, ab2, ab3, nm_m0, nm_m1, nm_m2, nm_m3)
+-
+-    u8x16 d0 = (u8x16)vec_pack(d0h_u16, d0l_u16);
+-    u8x16 d1 = (u8x16)vec_pack(d1h_u16, d1l_u16);
+-    u8x16 d2 = (u8x16)vec_pack(d2h_u16, d2l_u16);
+-    u8x16 d3 = (u8x16)vec_pack(d3h_u16, d3l_u16);
+-
+-    vec_xst(d0, 0,dst);
+-    vec_xst(d1, 0,dst + stride);
+-    vec_xst(d2, 0,dst + 2 * stride);
+-    vec_xst(d3, 0,dst + 3 * stride);
+-}
+-
+-static void blend16(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    blend16_lines(dst, tmp, mask, stride, 16);
+-}
+-
+-static void blend32(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    for (int i = 0; i < 2; i++, dst += 16, tmp += 16, mask += 16) {
+-        blend16_lines(dst, tmp, mask, stride, 32);
+-    }
+-}
+-
+-static blend_line blend_funcs[4] = {
+-    blend4, blend8, blend16, blend32
+-};
+-
+-void dav1d_blend_8bpc_pwr9(pixel *dst, const ptrdiff_t dst_stride, const pixel *tmp,
+-                           const int w, int h, const uint8_t *mask)
+-{
+-    assert(w <= 32);
+-    blend_line blend = blend_funcs[ctz(w) - 2];
+-
+-    for (int y = 0; y < h; y+=4) {
+-        blend(dst, tmp, mask, PXSTRIDE(dst_stride));
+-        dst += 4 * PXSTRIDE(dst_stride);
+-        tmp += 4 * w;
+-        mask += 4 * w;
+-    }
+-}
+-
+-static inline void blend_v_h(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride, int mstride, int l)
+-{
+-    u8x16 v64u8 = vec_splats((uint8_t)64);
+-    u8x16 a0 = vec_xl(0, dst);
+-    u8x16 a1 = vec_xl(0, dst + stride);
+-    u8x16 m0 = vec_xl(0, mask);
+-    u8x16 b0 = vec_xl(0, tmp);
+-    u8x16 b1 = vec_xl(0, tmp + mstride);
+-
+-    u8x16 nm0 = vec_sub(v64u8, m0);
+-
+-    u8x16 ab0 = vec_mergeh(a0, b0); // a even, b odd
+-    u8x16 ab1 = vec_mergeh(a1, b1); // a even, b odd
+-    u8x16 nm_m0 = vec_mergeh(nm0, m0);
+-
+-    u16x8 d0_u16, d1_u16;
+-
+-    BLEND_LINES2(d0_u16, d1_u16, ab0, ab1, nm_m0, nm_m0);
+-
+-    u8x16 d0 = (u8x16)vec_pack(d0_u16, d0_u16);
+-    u8x16 d1 = (u8x16)vec_pack(d1_u16, d1_u16);
+-
+-    vec_xst_len(d0, dst, l);
+-    vec_xst_len(d1, dst + stride, l);
+-}
+-
+-static inline void blend_v_hl(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride, int mstride, int l)
+-{
+-    u8x16 v64u8 = vec_splats((uint8_t)64);
+-    u8x16 a0 = vec_xl(0, dst);
+-    u8x16 a1 = vec_xl(0, dst + stride);
+-    u8x16 m0 = vec_xl(0, mask);
+-    u8x16 b0 = vec_xl(0, tmp);
+-    u8x16 b1 = vec_xl(0, tmp + mstride);
+-
+-    u8x16 nm0 = vec_sub(v64u8, m0);
+-
+-    u8x16 ab0 = vec_mergeh(a0, b0);
+-    u8x16 ab1 = vec_mergeh(a1, b1);
+-
+-    u8x16 nm_m0 = vec_mergeh(nm0, m0);
+-
+-    u16x8 d0h_u16, d1h_u16;
+-    u16x8 d0l_u16, d1l_u16;
+-
+-    BLEND_LINES2(d0h_u16, d1h_u16, ab0, ab1, nm_m0, nm_m0)
+-
+-    ab0 = vec_mergel(a0, b0);
+-    ab1 = vec_mergel(a1, b1);
+-
+-    nm_m0 = vec_mergel(nm0, m0);
+-
+-    BLEND_LINES2(d0l_u16, d1l_u16, ab0, ab1,nm_m0, nm_m0)
+-
+-    u8x16 d0 = (u8x16)vec_pack(d0h_u16, d0l_u16);
+-    u8x16 d1 = (u8x16)vec_pack(d1h_u16, d1l_u16);
+-
+-    vec_xst_len(d0, dst, l);
+-    vec_xst_len(d1, dst + stride, l);
+-}
+-
+-static void blend_v3(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    blend_v_h(dst, tmp, mask, stride, 4, 3);
+-}
+-
+-static void blend_v6(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    blend_v_h(dst, tmp, mask, stride, 8, 6);
+-}
+-
+-static void blend_v12(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    blend_v_hl(dst, tmp, mask, stride, 16, 12);
+-}
+-
+-static void blend_v24(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    blend_v_hl(dst, tmp, mask, stride, 32, 16);
+-    blend_v_h(dst + 16, tmp + 16, mask + 16, stride, 32, 8);
+-}
+-
+-static void blend_v1(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride)
+-{
+-    dst[0] = blend_px(dst[0], tmp[0], mask[0]);
+-    dst[stride] = blend_px(dst[stride], tmp[2], mask[0]);
+-}
+-
+-static blend_line blend_v_funcs[5] = {
+-    blend_v1, blend_v3, blend_v6, blend_v12, blend_v24
+-};
+-
+-void dav1d_blend_v_8bpc_pwr9(pixel *dst, const ptrdiff_t dst_stride, const pixel *tmp,
+-                             const int w, int h)
+-{
+-    const uint8_t *const mask = &dav1d_obmc_masks[w];
+-
+-    assert(w <= 32);
+-    blend_line blend = blend_v_funcs[ctz(w) - 1];
+-
+-    for (int y = 0; y < h; y+=2) {
+-        blend(dst, tmp, mask, PXSTRIDE(dst_stride));
+-
+-        dst += 2 * PXSTRIDE(dst_stride);
+-        tmp += 2 * w;
+-    }
+-}
+-
+-static inline void blend_h_h(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride, int mstride, int l)
+-{
+-    u8x16 v64u8 = vec_splats((uint8_t)64);
+-    u8x16 a0 = vec_xl(0, dst);
+-    u8x16 a1 = vec_xl(0, dst + stride);
+-    u8x16 a2 = vec_xl(0, dst + 2 * stride);
+-    u8x16 m = vec_xl(0, mask);
+-    u8x16 b0 = vec_xl(0, tmp);
+-    u8x16 b1 = vec_xl(0, tmp + mstride);
+-    u8x16 b2 = vec_xl(0, tmp + 2 * mstride);
+-    u8x16 m0 = vec_splat(m, 0);
+-    u8x16 m1 = vec_splat(m, 1);
+-    u8x16 m2 = vec_splat(m, 2);
+-
+-    u8x16 nm0 = vec_sub(v64u8, m0);
+-    u8x16 nm1 = vec_sub(v64u8, m1);
+-    u8x16 nm2 = vec_sub(v64u8, m2);
+-
+-    u8x16 ab0 = vec_mergeh(a0, b0); // a even, b odd
+-    u8x16 ab1 = vec_mergeh(a1, b1); // a even, b odd
+-    u8x16 ab2 = vec_mergeh(a2, b2); // a even, b odd
+-    u8x16 nm_m0 = vec_mergeh(nm0, m0);
+-    u8x16 nm_m1 = vec_mergeh(nm1, m1);
+-    u8x16 nm_m2 = vec_mergeh(nm2, m2);
+-
+-    u16x8 d0_u16, d1_u16, d2_u16;
+-
+-    BLEND_LINES3(d0_u16, d1_u16, d2_u16, ab0, ab1, ab2, nm_m0, nm_m1, nm_m2);
+-
+-    u8x16 d0 = (u8x16)vec_pack(d0_u16, d0_u16);
+-    u8x16 d1 = (u8x16)vec_pack(d1_u16, d1_u16);
+-    u8x16 d2 = (u8x16)vec_pack(d2_u16, d2_u16);
+-
+-    vec_xst_len(d0, dst, l);
+-    vec_xst_len(d1, dst + stride, l);
+-    vec_xst_len(d2, dst + 2 * stride, l);
+-}
+-
+-static inline void blend_h_hl(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride, int mstride)
+-{
+-    u8x16 v64u8 = vec_splats((uint8_t)64);
+-    u8x16 a0 = vec_xl(0, dst);
+-    u8x16 a1 = vec_xl(0, dst + stride);
+-    u8x16 a2 = vec_xl(0, dst + 2 * stride);
+-    u8x16 m = vec_xl(0, mask);
+-    u8x16 b0 = vec_xl(0, tmp);
+-    u8x16 b1 = vec_xl(0, tmp + mstride);
+-    u8x16 b2 = vec_xl(0, tmp + 2 * mstride);
+-    u8x16 m0 = vec_splat(m, 0);
+-    u8x16 m1 = vec_splat(m, 1);
+-    u8x16 m2 = vec_splat(m, 2);
+-
+-    u8x16 nm0 = vec_sub(v64u8, m0);
+-    u8x16 nm1 = vec_sub(v64u8, m1);
+-    u8x16 nm2 = vec_sub(v64u8, m2);
+-
+-    u8x16 ab0 = vec_mergeh(a0, b0);
+-    u8x16 ab1 = vec_mergeh(a1, b1);
+-    u8x16 ab2 = vec_mergeh(a2, b2);
+-
+-    u8x16 nm_m0 = vec_mergeh(nm0, m0);
+-    u8x16 nm_m1 = vec_mergeh(nm1, m1);
+-    u8x16 nm_m2 = vec_mergeh(nm2, m2);
+-
+-    u16x8 d0h_u16, d1h_u16, d2h_u16;
+-    u16x8 d0l_u16, d1l_u16, d2l_u16;
+-
+-    BLEND_LINES3(d0h_u16, d1h_u16, d2h_u16,  ab0, ab1, ab2, nm_m0, nm_m1, nm_m2)
+-
+-    ab0 = vec_mergel(a0, b0);
+-    ab1 = vec_mergel(a1, b1);
+-    ab2 = vec_mergel(a2, b2);
+-
+-    nm_m0 = vec_mergel(nm0, m0);
+-    nm_m1 = vec_mergel(nm1, m1);
+-    nm_m2 = vec_mergel(nm2, m2);
+-
+-    BLEND_LINES3(d0l_u16, d1l_u16, d2l_u16, ab0, ab1, ab2, nm_m0, nm_m1, nm_m2)
+-
+-    u8x16 d0 = (u8x16)vec_pack(d0h_u16, d0l_u16);
+-    u8x16 d1 = (u8x16)vec_pack(d1h_u16, d1l_u16);
+-    u8x16 d2 = (u8x16)vec_pack(d2h_u16, d2l_u16);
+-
+-    vec_xst(d0, 0, dst);
+-    vec_xst(d1, 0,dst + stride);
+-    vec_xst(d2, 0,dst + 2 * stride);
+-}
+-
+-static void blend_h2(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride) {
+-    for (int y = 0; y < 3; y++) {
+-        const int m = *mask++;
+-        for (int x = 0; x < 2; x++) {
+-            dst[x] = blend_px(dst[x], tmp[x], m);
+-        }
+-        dst += stride;
+-        tmp += 2;
+-    }
+-}
+-
+-static void blend_h4(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride) {
+-    blend_h_h(dst, tmp, mask, stride, 4, 4);
+-}
+-
+-static void blend_h8(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride) {
+-    blend_h_h(dst, tmp, mask, stride, 8, 8);
+-}
+-
+-static void blend_h16(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride) {
+-    blend_h_hl(dst, tmp, mask, stride, 16);
+-}
+-
+-static void blend_h32(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride) {
+-    blend_h_hl(dst, tmp, mask, stride, 32);
+-    blend_h_hl(dst + 16, tmp + 16, mask, stride, 32);
+-}
+-
+-static void blend_h64(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride) {
+-    blend_h_hl(dst, tmp, mask, stride, 64);
+-    blend_h_hl(dst + 16, tmp + 16, mask, stride, 64);
+-    blend_h_hl(dst + 32, tmp + 32, mask, stride, 64);
+-    blend_h_hl(dst + 48, tmp + 48, mask, stride, 64);
+-}
+-
+-static void blend_h128(uint8_t *dst, const uint8_t *tmp, const uint8_t *mask, int stride) {
+-    for (int i = 0; i < 2; i++, dst += 64, tmp += 64) {
+-        blend_h_hl(dst, tmp, mask, stride, 128);
+-        blend_h_hl(dst + 16, tmp + 16, mask, stride, 128);
+-        blend_h_hl(dst + 32, tmp + 32, mask, stride, 128);
+-        blend_h_hl(dst + 48, tmp + 48, mask, stride, 128);
+-    }
+-}
+-
+-static blend_line blend_h_funcs[7] = {
+-    blend_h2, blend_h4, blend_h8, blend_h16, blend_h32, blend_h64, blend_h128
+-};
+-
+-void dav1d_blend_h_8bpc_pwr9(pixel *dst, const ptrdiff_t dst_stride, const pixel *tmp,
+-                             const int w, int h)
+-{
+-    const uint8_t *mask = &dav1d_obmc_masks[h];
+-    h = (h * 3) >> 2;
+-
+-    assert(w <= 128);
+-    blend_line blend = blend_h_funcs[ctz(w) - 1];
+-
+-    if (h == 1) {
+-        const int m = *mask++;
+-        for (int x = 0; x < w; x++) {
+-            dst[x] = blend_px(dst[x], tmp[x], m);
+-        }
+-    } else
+-    for (int y = 0; y < h; y+=3) {
+-        blend(dst, tmp, mask, PXSTRIDE(dst_stride));
+-        dst += 3 * PXSTRIDE(dst_stride);
+-        tmp += 3 * w;
+-        mask += 3;
+-    }
+-}
+-
+-#endif // BITDEPTH
+diff --git a/src/ppc/mc_vsx_tmpl.c b/src/ppc/mc_vsx_tmpl.c
+index ade89d07..19b8da6a 100644
+--- a/src/ppc/mc_vsx_tmpl.c
++++ b/src/ppc/mc_vsx_tmpl.c
+@@ -1518,3 +1518,315 @@ filter_fns(sharp,          DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_SHARP)
+ filter_fns(sharp_regular,  DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_REGULAR)
+ filter_fns(sharp_smooth,   DAV1D_FILTER_8TAP_SHARP,   DAV1D_FILTER_8TAP_SMOOTH)
+ 
++
++/* ---------------------------------------------------------------------- */
++/* difference-weighted compound                                            */
++
++#if BITDEPTH == 8
++#define W_MASK_RND 8
++#define W_MASK_SH  8
++#define PX_MASK(t1, t2, m) mask8(t1, t2, m, c64, rnd, sh)
++#define STORE_16(dst, a, b) vec_xst(vec_packsu(a, b), 0, dst)
++#define STORE_8(dst, v) out_px(dst, v, 8)
++#define STORE_4X2_(dst, v) do { \
++    const u32x4 v_ = (u32x4) vec_packsu(v, v); \
++    wr32(dst, vec_extract(v_, 0)); \
++    wr32((dst) + dst_stride, vec_extract(v_, 1)); \
++} while (0)
++#else
++#define W_MASK_RND 32
++#define W_MASK_SH  10
++#define PX_MASK(t1, t2, m) mask8(t1, t2, m, c64, rnd, sh, max)
++#define STORE_16(dst, a, b) do { \
++    vec_xst(a, 0, dst); \
++    vec_xst(b, 16, dst); \
++} while (0)
++#define STORE_8(dst, v) vec_xst(v, 0, dst)
++#define STORE_4X2_(dst, v) STORE_4X2(dst, v)
++#endif
++
++/* min(38 + ((|t1 - t2| + rnd) >> sh), 64); it is 64 long before the
++ * difference saturates */
++static ALWAYS_INLINE i16x8 w_mask8(const i16x8 t1, const i16x8 t2) {
++    const u16x8 d = (u16x8) vec_abss(vec_subs(t1, t2));
++    const u16x8 m = vec_sr(vec_add(d, vec_splats((uint16_t) W_MASK_RND)),
++                           vec_splats((uint16_t) W_MASK_SH));
++    return (i16x8) vec_min(vec_add(m, vec_splats((uint16_t) 38)),
++                           vec_splats((uint16_t) 64));
++}
++
++static ALWAYS_INLINE void
++w_mask_vsx(pixel *dst, ptrdiff_t dst_stride,
++           const int16_t *tmp1, const int16_t *tmp2, const int w, int h,
++           uint8_t *mask, const int sign, const int ss_hor, const int ss_ver
++           HIGHBD_DECL_SUFFIX)
++{
++    const i16x8 c64 = vec_splats((int16_t) 64);
++#if BITDEPTH == 8
++    const i32x4 rnd = vec_splats(512);
++    const u32x4 sh = vec_splats(10u);
++#else
++    const int ib = INTERMEDIATE_BITS(bitdepth_max);
++    const i32x4 rnd = splat_i32((32 << ib) + PREP_BIAS * 64);
++    const u32x4 sh = splat_u32(ib + 6);
++    const u16x8 max = splat_u16(bitdepth_max);
++#endif
++    /* the mask is the rounded mean of 1, 2 or 4 pixel masks */
++    const int rows = 1 + ss_ver;
++    const i16x8 one = vec_splat_s16(1);
++    const i32x4 mrnd = splat_i32((1 << ss_ver) - sign);
++    const u32x4 msh = splat_u32(1 + ss_ver);
++
++    dst_stride = PXSTRIDE(dst_stride);
++    if (w == 4) {
++        do { /* two rows per vector */
++            const i16x8 t1 = vec_xl(0, tmp1), t2 = vec_xl(0, tmp2);
++            const i16x8 m = w_mask8(t1, t2);
++            STORE_4X2_(dst, PX_MASK(t1, t2, m));
++            if (!ss_hor) {
++                wr64(mask, vec_extract((u64x2) vec_pack((u16x8) m, (u16x8) m), 0));
++                mask += 8;
++            } else {
++                i32x4 s = vec_msum(m, one, mrnd);
++                if (ss_ver) {
++                    const i32x4 s0 = vec_msum(m, one, vec_splat_s32(0));
++                    s = vec_add(s, vec_sld(s0, s0, 8));
++                }
++                const u16x8 r = vec_pack((u32x4) vec_sra(s, msh),
++                                         (u32x4) vec_sra(s, msh));
++                const u8x16 b = vec_pack(r, r);
++                if (ss_ver) wr16(mask, vec_extract((u16x8) b, 0));
++                else        wr32(mask, vec_extract((u32x4) b, 0));
++                mask += 4 >> ss_ver;
++            }
++            tmp1 += 8; tmp2 += 8; dst += 2 * dst_stride;
++        } while (h -= 2);
++        return;
++    }
++
++    if (w == 8) {
++        do {
++            i32x4 s = mrnd;
++            for (int r = 0; r < rows; r++) {
++                const i16x8 t1 = vec_xl(0, tmp1), t2 = vec_xl(0, tmp2);
++                const i16x8 m = w_mask8(t1, t2);
++                STORE_8(dst, PX_MASK(t1, t2, m));
++                if (ss_hor)
++                    s = vec_msum(m, one, s);
++                else
++                    wr64(mask, vec_extract((u64x2) vec_pack((u16x8) m,
++                                                            (u16x8) m), 0));
++                tmp1 += 8; tmp2 += 8; dst += dst_stride;
++            }
++            if (ss_hor) {
++                const u16x8 r = vec_pack((u32x4) vec_sra(s, msh),
++                                         (u32x4) vec_sra(s, msh));
++                wr32(mask, vec_extract((u32x4) vec_pack(r, r), 0));
++            }
++            mask += 8 >> ss_hor;
++        } while (h -= rows);
++        return;
++    }
++
++    do {
++        for (int x = 0; x < w; x += 16) {
++            i32x4 sa = mrnd, sb = mrnd;
++            for (int r = 0; r < rows; r++) {
++                const int16_t *const t1 = tmp1 + r * w + x;
++                const int16_t *const t2 = tmp2 + r * w + x;
++                const i16x8 a1 = vec_xl(0, t1), b1 = vec_xl(16, t1);
++                const i16x8 a2 = vec_xl(0, t2), b2 = vec_xl(16, t2);
++                const i16x8 ma = w_mask8(a1, a2), mb = w_mask8(b1, b2);
++                STORE_16(dst + r * dst_stride + x,
++                         PX_MASK(a1, a2, ma), PX_MASK(b1, b2, mb));
++                if (ss_hor) {
++                    sa = vec_msum(ma, one, sa);
++                    sb = vec_msum(mb, one, sb);
++                } else {
++                    vec_xst(vec_pack((u16x8) ma, (u16x8) mb), x, mask);
++                }
++            }
++            if (ss_hor) {
++                const u16x8 r = vec_pack((u32x4) vec_sra(sa, msh),
++                                         (u32x4) vec_sra(sb, msh));
++                wr64(mask + (x >> 1), vec_extract((u64x2) vec_pack(r, r), 0));
++            }
++        }
++        tmp1 += rows * w; tmp2 += rows * w;
++        dst += rows * dst_stride;
++        mask += w >> ss_hor;
++    } while (h -= rows);
++}
++
++#define w_mask_fns(ssn, ss_hor, ss_ver) \
++void BF(dav1d_w_mask_##ssn, vsx)(pixel *const dst, \
++                                 const ptrdiff_t dst_stride, \
++                                 const int16_t *const tmp1, \
++                                 const int16_t *const tmp2, \
++                                 const int w, const int h, \
++                                 uint8_t *const mask, const int sign \
++                                 HIGHBD_DECL_SUFFIX) \
++{ \
++    w_mask_vsx(dst, dst_stride, tmp1, tmp2, w, h, mask, sign, \
++               ss_hor, ss_ver HIGHBD_TAIL_SUFFIX); \
++}
++
++w_mask_fns(444, 0, 0)
++w_mask_fns(422, 1, 0)
++w_mask_fns(420, 1, 1)
++
++/* ---------------------------------------------------------------------- */
++/* blend: (a * (64 - m) + b * m + 32) >> 6, which is
++ * a + (((a - b) * -(m << 9) + 0x4000) >> 15), one vmhraddshs              */
++
++static ALWAYS_INLINE i16x8 blend8(const i16x8 a, const i16x8 b,
++                                  const i16x8 nm)
++{
++    return vec_mradds(vec_sub(a, b), nm, a);
++}
++
++/* -2 * m in bytes: merged above a zero byte, that is -(m << 9) */
++static ALWAYS_INLINE u8x16 neg_mask(const u8x16 m) {
++    return vec_sub(vec_splat_u8(0), vec_add(m, m));
++}
++
++#if BITDEPTH == 8
++static ALWAYS_INLINE u8x16 blend16(const u8x16 a, const u8x16 b,
++                                   const u8x16 nm)
++{
++    const u8x16 zero = vec_splat_u8(0);
++    const i16x8 h = blend8(u8h_to_i16(a), u8h_to_i16(b),
++                           (i16x8) vec_mergeh(zero, nm));
++    const i16x8 l = blend8(u8l_to_i16(a), u8l_to_i16(b),
++                           (i16x8) vec_mergel(zero, nm));
++    return vec_packsu(h, l);
++}
++#endif
++
++/* blend w (2, 4, 8 or 16) pixels; nm comes from neg_mask */
++static ALWAYS_INLINE void blend_px(pixel *const dst, const pixel *const tmp,
++                                   const u8x16 nm, const int w)
++{
++    const i16x8 nmh = (i16x8) vec_mergeh(vec_splat_u8(0), nm);
++#if BITDEPTH == 8
++    if (w == 16)
++        vec_xst(blend16(vec_xl(0, dst), vec_xl(0, tmp), nm), 0, dst);
++    else
++        out_px(dst, blend8(widen(load_px(dst, w)), widen(load_px(tmp, w)),
++                           nmh), w);
++#else
++    if (w == 16) {
++        const i16x8 nml = (i16x8) vec_mergel(vec_splat_u8(0), nm);
++        const i16x8 h = blend8(load_px(dst, 8), load_px(tmp, 8), nmh);
++        const i16x8 l = blend8(load_px(dst + 8, 8), load_px(tmp + 8, 8), nml);
++        vec_xst((u16x8) h, 0, dst);
++        vec_xst((u16x8) l, 16, dst);
++    } else {
++        store_px(dst, (u16x8) blend8(load_px(dst, w), load_px(tmp, w), nmh), w);
++    }
++#endif
++}
++
++static ALWAYS_INLINE int blend1(const int a, const int b, const int m) {
++    return (a * (64 - m) + b * m + 32) >> 6;
++}
++
++void BF(dav1d_blend, vsx)(pixel *dst, ptrdiff_t dst_stride, const pixel *tmp,
++                          const int w, int h, const uint8_t *mask)
++{
++    dst_stride = PXSTRIDE(dst_stride);
++    if (w == 4) {
++        do {
++            blend_px(dst, tmp, neg_mask((u8x16) vec_splats(rd32(mask))), 4);
++            dst += dst_stride; tmp += 4; mask += 4;
++        } while (--h);
++    } else if (w == 8) {
++#if BITDEPTH == 8
++        do { /* two rows per vector */
++            const u64x2 a = { rd64(dst), rd64(dst + dst_stride) };
++            const u64x2 r = (u64x2) blend16((u8x16) a, vec_xl(0, tmp),
++                                            neg_mask(vec_xl(0, mask)));
++            wr64(dst, vec_extract(r, 0));
++            wr64(dst + dst_stride, vec_extract(r, 1));
++            dst += 2 * dst_stride; tmp += 16; mask += 16;
++        } while (h -= 2);
++#else
++        do {
++            blend_px(dst, tmp, neg_mask((u8x16) vec_splats(
++                                   (unsigned long long) rd64(mask))), 8);
++            dst += dst_stride; tmp += 8; mask += 8;
++        } while (--h);
++#endif
++    } else if (w == 16) {
++        do {
++            blend_px(dst, tmp, neg_mask(vec_xl(0, mask)), 16);
++            blend_px(dst + dst_stride, tmp + 16, neg_mask(vec_xl(16, mask)), 16);
++            dst += 2 * dst_stride; tmp += 32; mask += 32;
++        } while (h -= 2);
++    } else {
++        do {
++            blend_px(dst, tmp, neg_mask(vec_xl(0, mask)), 16);
++            blend_px(dst + 16, tmp + 16, neg_mask(vec_xl(16, mask)), 16);
++            dst += dst_stride; tmp += 32; mask += 32;
++        } while (--h);
++    }
++}
++
++void BF(dav1d_blend_v, vsx)(pixel *dst, ptrdiff_t dst_stride,
++                            const pixel *tmp, const int w, int h)
++{
++    /* the last quarter of each mask is zero and leaves dst as it is */
++    const uint8_t *const mask = &dav1d_obmc_masks[w];
++    const u8x16 nm = neg_mask(vec_xl(0, mask));
++#define BLEND_V(...) do { \
++    do { \
++        __VA_ARGS__; \
++        dst += dst_stride; tmp += w; \
++    } while (--h); \
++} while (0)
++
++    dst_stride = PXSTRIDE(dst_stride);
++    switch (w) {
++    case 2:  BLEND_V(dst[0] = blend1(dst[0], tmp[0], mask[0])); return;
++    case 4:  BLEND_V(blend_px(dst, tmp, nm, 4));  return;
++    case 8:  BLEND_V(blend_px(dst, tmp, nm, 8));  return;
++    case 16: BLEND_V(blend_px(dst, tmp, nm, 16)); return;
++    default: {
++        const u8x16 nm1 = neg_mask(vec_xl(16, mask));
++        BLEND_V(blend_px(dst, tmp, nm, 16);
++                blend_px(dst + 16, tmp + 16, nm1, 8));
++    }
++    }
++#undef BLEND_V
++}
++
++void BF(dav1d_blend_h, vsx)(pixel *dst, ptrdiff_t dst_stride,
++                            const pixel *tmp, const int w, int h)
++{
++    const uint8_t *mask = &dav1d_obmc_masks[h];
++#define BLEND_H(...) do { \
++    do { \
++        const u8x16 nm = neg_mask(vec_splats(*mask++)); \
++        __VA_ARGS__; \
++        dst += dst_stride; tmp += w; \
++    } while (--h); \
++} while (0)
++
++    h = (h * 3) >> 2;
++    dst_stride = PXSTRIDE(dst_stride);
++    switch (w) {
++    case 2:
++        do {
++            const int m = *mask++;
++            dst[0] = blend1(dst[0], tmp[0], m);
++            dst[1] = blend1(dst[1], tmp[1], m);
++            dst += dst_stride; tmp += 2;
++        } while (--h);
++        return;
++    case 4:  BLEND_H(blend_px(dst, tmp, nm, 4)); return;
++    case 8:  BLEND_H(blend_px(dst, tmp, nm, 8)); return;
++    default: BLEND_H(for (int x = 0; x < w; x += 16)
++                         blend_px(dst + x, tmp + x, nm, 16));
++    }
++#undef BLEND_H
++}

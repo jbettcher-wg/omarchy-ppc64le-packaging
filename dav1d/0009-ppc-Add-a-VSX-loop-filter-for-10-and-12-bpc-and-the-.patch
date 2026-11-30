@@ -1,0 +1,984 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 05:05:05 -0600
+Subject: [PATCH 09/12] ppc: Add a VSX loop filter for 10 and 12 bpc and the 8
+ bpc one for ISA 2.07
+
+The new 10/12 bpc filter handles 8 pixels along an edge at a time, two
+units of 4 that can differ in level and filter size. Everything stays in
+uint16, as the largest sum is 65528. The flat filters are running sums:
+from each output to the next, two pixels are added and two removed. Only
+the filters that some lane needs are computed, and only the columns or
+rows that may have changed are written back.
+
+The existing 8 bpc filter works on 16 bytes at a time and is faster than
+the same approach would be at 8 bpc. The ISA 3.0 instructions it uses are
+absolute differences and partial stores, so it is now built for ISA 2.07
+as well, with helpers that replace them, shared with the itx code.
+
+The checkasm benchmark filters the same pixels over and over, so after
+the first time most of them need no filtering, which the C code skips
+right away: it underestimates vector code. CPU time in the loop filter
+when decoding crowd_run 1080p on POWER9, with one thread:
+ - 10 bpc: 166 ms instead of about 480 ms in C
+ - 8 bpc: 103 ms at ISA 2.07, 99 ms for POWER9, 505 ms in C
+---
+ src/meson.build             |   2 +
+ src/ppc/itx_tmpl.c          |  19 +-
+ src/ppc/loopfilter.h        |  12 +
+ src/ppc/loopfilter16_tmpl.c | 467 ++++++++++++++++++++++++++++++++++++
+ src/ppc/loopfilter_tmpl.c   | 217 ++++++++---------
+ src/ppc/utils.h             |  38 +++
+ 6 files changed, 629 insertions(+), 126 deletions(-)
+ create mode 100644 src/ppc/loopfilter16_tmpl.c
+
+diff --git a/src/meson.build b/src/meson.build
+index b740a865..06c973fb 100644
+--- a/src/meson.build
++++ b/src/meson.build
+@@ -273,6 +273,8 @@ if is_asm_enabled
+             'ppc/filmgrain_tmpl.c',
+             'ppc/itx_tmpl.c',
+             'ppc/itx_vsx_tmpl.c',
++            'ppc/loopfilter16_tmpl.c',
++            'ppc/loopfilter_tmpl.c',
+             'ppc/looprestoration_tmpl.c',
+             'ppc/mc_vsx_tmpl.c',
+         )}
+diff --git a/src/ppc/itx_tmpl.c b/src/ppc/itx_tmpl.c
+index 526d392b..1efd9ae5 100644
+--- a/src/ppc/itx_tmpl.c
++++ b/src/ppc/itx_tmpl.c
+@@ -25,14 +25,12 @@
+  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
+-#include <string.h>
+-
+ #include "src/ppc/dav1d_types.h"
+ #include "src/ppc/itx.h"
+ #include "src/ppc/utils.h"
+ 
+ /* Built twice: for POWER9 (pwr9) and at the ISA 2.07 level (vsx). */
+-#if DAV1D_PWR9
++#ifdef DAV1D_PWR9
+ #define PPC_SFX pwr9
+ #else
+ #define PPC_SFX vsx
+@@ -40,21 +38,6 @@
+ #define PPC_NAME_(name, sfx) name##_8bpc_##sfx
+ #define PPC_NAME(name, sfx) PPC_NAME_(name, sfx)
+ 
+-/* the first l (4 or 8) bytes of v; stxvl is ISA 3.0 */
+-static inline void ppc_xst_len(const u8x16 v, uint8_t *const p, const int l) {
+-#ifdef _ARCH_PWR9
+-    vec_xst_len(v, p, l);
+-#else
+-    if (l == 4) {
+-        const uint32_t q = vec_extract((u32x4) v, 0);
+-        memcpy(p, &q, sizeof(q));
+-    } else {
+-        const uint64_t q = vec_extract((u64x2) v, 0);
+-        memcpy(p, &q, sizeof(q));
+-    }
+-#endif
+-}
+-
+ #if BITDEPTH == 8
+ 
+ #define LOAD_4(src, stride, a, b, c, d) \
+diff --git a/src/ppc/loopfilter.h b/src/ppc/loopfilter.h
+index fc97b375..039e20b0 100644
+--- a/src/ppc/loopfilter.h
++++ b/src/ppc/loopfilter.h
+@@ -28,6 +28,11 @@
+ #include "src/cpu.h"
+ #include "src/loopfilter.h"
+ 
++decl_loopfilter_sb_fn(BF(dav1d_lpf_h_sb_y, vsx));
++decl_loopfilter_sb_fn(BF(dav1d_lpf_v_sb_y, vsx));
++decl_loopfilter_sb_fn(BF(dav1d_lpf_h_sb_uv, vsx));
++decl_loopfilter_sb_fn(BF(dav1d_lpf_v_sb_uv, vsx));
++
+ decl_loopfilter_sb_fn(BF(dav1d_lpf_h_sb_y, pwr9));
+ decl_loopfilter_sb_fn(BF(dav1d_lpf_v_sb_y, pwr9));
+ decl_loopfilter_sb_fn(BF(dav1d_lpf_h_sb_uv, pwr9));
+@@ -36,6 +41,13 @@ decl_loopfilter_sb_fn(BF(dav1d_lpf_v_sb_uv, pwr9));
+ static ALWAYS_INLINE void loop_filter_dsp_init_ppc(Dav1dLoopFilterDSPContext *const c) {
+     const unsigned flags = dav1d_get_cpu_flags();
+ 
++    if (!(flags & DAV1D_PPC_CPU_FLAG_VSX)) return;
++
++    c->loop_filter_sb[0][0] = BF(dav1d_lpf_h_sb_y, vsx);
++    c->loop_filter_sb[0][1] = BF(dav1d_lpf_v_sb_y, vsx);
++    c->loop_filter_sb[1][0] = BF(dav1d_lpf_h_sb_uv, vsx);
++    c->loop_filter_sb[1][1] = BF(dav1d_lpf_v_sb_uv, vsx);
++
+     if (!(flags & DAV1D_PPC_CPU_FLAG_PWR9)) return;
+ 
+ #if BITDEPTH == 8
+diff --git a/src/ppc/loopfilter16_tmpl.c b/src/ppc/loopfilter16_tmpl.c
+new file mode 100644
+index 00000000..549bbdb4
+--- /dev/null
++++ b/src/ppc/loopfilter16_tmpl.c
+@@ -0,0 +1,467 @@
++/*
++ * Copyright © 2026, VideoLAN and dav1d authors
++ * All rights reserved.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions are met:
++ *
++ * 1. Redistributions of source code must retain the above copyright notice, this
++ *    list of conditions and the following disclaimer.
++ *
++ * 2. Redistributions in binary form must reproduce the above copyright notice,
++ *    this list of conditions and the following disclaimer in the documentation
++ *    and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
++ * ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
++ * WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
++ * DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE LIABLE FOR
++ * ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
++ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
++ * LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
++ * ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
++ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++
++/*
++ * Loop filter for 10 and 12 bpc, VSX (ISA 2.07, POWER8 and later).
++ *
++ * 8 pixels along the edge are filtered at a time, which is two units of 4
++ * that can differ in level and in filter size. All of it happens in uint16:
++ * the largest sum, 16 pixels of 12 bits and the rounding term, is 65528.
++ *
++ * Sizes follow the C code: 4, 8 and 16 for luma, 4 and 6 for chroma.
++ */
++
++#include "config.h"
++
++#include <string.h>
++
++#include "common/attributes.h"
++#include "common/intops.h"
++#include "src/ppc/dav1d_types.h"
++#include "src/ppc/loopfilter.h"
++
++#if BITDEPTH == 16
++
++/* px[] holds p6 to p0 followed by q0 to q6, as far as the size needs them */
++#define P(n) px[6 - (n)]
++#define Q(n) px[7 + (n)]
++
++typedef struct Limits {
++    u16x8 e, i, h;
++    /* the lanes to filter, and those of them with at least the middle (6 or
++     * 8) and with the largest (16) filter size */
++    b16x8 m4, m8, m16;
++} Limits;
++
++static ALWAYS_INLINE uint64_t rd64(const void *const p) {
++    uint64_t v; memcpy(&v, p, sizeof(v)); return v;
++}
++static ALWAYS_INLINE void wr64(void *const p, const uint64_t v) {
++    memcpy(p, &v, sizeof(v));
++}
++
++static ALWAYS_INLINE u16x8 absdiff(const u16x8 a, const u16x8 b) {
++    return vec_or(vec_subs(a, b), vec_subs(b, a));
++}
++
++/* ---------------------------------------------------------------------- */
++/* Filter px for a largest size of wd. Returns how many pixels on each side
++ * of the edge may have changed: 0, 2, 3 or 6.                              */
++
++static ALWAYS_INLINE int filter(u16x8 *const px, const int wd,
++                                const Limits *const lim,
++                                const int bitdepth_max)
++{
++    const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
++    const b16x8 none = (b16x8) vec_splat_u16(0);
++    const u16x8 f_lim = vec_splats((uint16_t) (1 << bitdepth_min_8));
++    const u16x8 p1 = P(1), p0 = P(0), q0 = Q(0), q1 = Q(1);
++
++    /* which lanes to filter */
++    const u16x8 ad_p1p0 = absdiff(p1, p0), ad_q1q0 = absdiff(q1, q0);
++    const u16x8 ad_inner = vec_max(ad_p1p0, ad_q1q0);
++    const u16x8 ad_p0q0 = absdiff(p0, q0);
++    const u16x8 edge = vec_add(vec_add(ad_p0q0, ad_p0q0),
++                               vec_sr(absdiff(p1, q1), vec_splat_u16(1)));
++    b16x8 skip = vec_or(vec_cmpgt(ad_inner, lim->i), vec_cmpgt(edge, lim->e));
++    if (wd > 4) {
++        u16x8 ad = vec_max(absdiff(P(2), p1), absdiff(Q(2), q1));
++        if (wd > 6)
++            ad = vec_max(ad, vec_max(absdiff(P(3), P(2)),
++                                     absdiff(Q(3), Q(2))));
++        skip = vec_or(skip, vec_and(vec_cmpgt(ad, lim->i), lim->m8));
++    }
++    const b16x8 fm = vec_andc(lim->m4, skip);
++    if (vec_all_eq(fm, none)) return 0;
++
++    /* and which of those are flat */
++    b16x8 flat8 = none, flat16 = none;
++    if (wd > 4) {
++        u16x8 ad = vec_max(ad_inner, vec_max(absdiff(P(2), p0),
++                                             absdiff(Q(2), q0)));
++        if (wd > 6)
++            ad = vec_max(ad, vec_max(absdiff(P(3), p0), absdiff(Q(3), q0)));
++        flat8 = vec_andc(vec_and(fm, lim->m8), vec_cmpgt(ad, f_lim));
++    }
++    if (wd == 16 && vec_any_ne(flat8, none)) {
++        const u16x8 adp = vec_max(absdiff(P(4), p0),
++                                  vec_max(absdiff(P(5), p0),
++                                          absdiff(P(6), p0)));
++        const u16x8 adq = vec_max(absdiff(Q(4), q0),
++                                  vec_max(absdiff(Q(5), q0),
++                                          absdiff(Q(6), q0)));
++        flat16 = vec_andc(vec_and(flat8, lim->m16),
++                          vec_cmpgt(vec_max(adp, adq), f_lim));
++    }
++
++    u16x8 out[14];
++    for (int n = 0; n < 14; n++)
++        out[n] = px[n];
++#define OP(n) out[6 - (n)]
++#define OQ(n) out[7 + (n)]
++#define SEL(o, v, mask) o = vec_sel(o, v, mask)
++
++    /* 4 taps, unless every lane is flat */
++    if (wd == 4 || vec_any_ne(fm, flat8)) {
++        const i16x8 max = vec_splats((int16_t) ((128 << bitdepth_min_8) - 1));
++        const i16x8 min = vec_splats((int16_t) -(128 << bitdepth_min_8));
++        const i16x8 zero = vec_splat_s16(0), one = vec_splat_s16(1);
++        const i16x8 px_max = (i16x8) vec_splats((uint16_t) bitdepth_max);
++        const u16x8 three = vec_splat_u16(3);
++        const i16x8 sp1 = (i16x8) p1, sp0 = (i16x8) p0;
++        const i16x8 sq0 = (i16x8) q0, sq1 = (i16x8) q1;
++#define CLIP_DIFF(v) vec_min(vec_max(v, min), max)
++#define CLIP_PX(v) ((u16x8) vec_min(vec_max(v, zero), px_max))
++        const b16x8 hev = vec_cmpgt(ad_inner, lim->h);
++        const i16x8 d = vec_sub(sq0, sp0);
++        const i16x8 f0 = vec_and(CLIP_DIFF(vec_sub(sp1, sq1)), (i16x8) hev);
++        const i16x8 f = CLIP_DIFF(vec_add(vec_add(d, vec_add(d, d)), f0));
++        const i16x8 f1 = vec_sra(vec_min(vec_add(f, vec_splat_s16(4)), max),
++                                 three);
++        const i16x8 f2 = vec_sra(vec_min(vec_add(f, vec_splat_s16(3)), max),
++                                 three);
++        const i16x8 f3 = vec_sra(vec_add(f1, one), vec_splat_u16(1));
++        const b16x8 m = vec_andc(fm, hev);
++        SEL(OP(0), CLIP_PX(vec_add(sp0, f2)), fm);
++        SEL(OQ(0), CLIP_PX(vec_sub(sq0, f1)), fm);
++        SEL(OP(1), CLIP_PX(vec_add(sp1, f3)), m);
++        SEL(OQ(1), CLIP_PX(vec_sub(sq1, f3)), m);
++#undef CLIP_DIFF
++#undef CLIP_PX
++    }
++
++    /* The flat filters are running sums: from each output to the next, two
++     * pixels are added and two are removed. */
++    int changed = 2;
++#define NEXT(sub0, sub1, add0, add1) \
++    sum = vec_add(sum, vec_sub(vec_add(add0, add1), vec_add(sub0, sub1)))
++#define OUT(o, shift, mask) SEL(o, vec_sr(sum, shift), mask)
++
++    if (wd == 6 && vec_any_ne(flat8, none)) {
++        const u16x8 p2 = P(2), q2 = Q(2);
++        const u16x8 sh = vec_splat_u16(3);
++        /* 3 * p2 + 2 * p1 + 2 * p0 + q0 */
++        const u16x8 p10 = vec_add(p1, p0);
++        u16x8 sum = vec_add(vec_add(vec_add(p2, p2), vec_add(p2, q0)),
++                            vec_add(vec_add(p10, p10), vec_splat_u16(4)));
++        OUT(OP(1), sh, flat8);
++        NEXT(p2, p2, q0, q1);
++        OUT(OP(0), sh, flat8);
++        NEXT(p2, p1, q1, q2);
++        OUT(OQ(0), sh, flat8);
++        NEXT(p1, p0, q2, q2);
++        OUT(OQ(1), sh, flat8);
++    }
++
++    if (wd >= 8 && vec_any_ne(flat8, flat16)) {
++        const u16x8 p3 = P(3), p2 = P(2), q2 = Q(2), q3 = Q(3);
++        const u16x8 sh = vec_splat_u16(3);
++        /* 3 * p3 + 2 * p2 + p1 + p0 + q0 */
++        const u16x8 p32 = vec_add(p3, p2);
++        u16x8 sum = vec_add(vec_add(vec_add(p32, p32), vec_add(p3, p1)),
++                            vec_add(vec_add(p0, q0), vec_splat_u16(4)));
++        OUT(OP(2), sh, flat8);
++        NEXT(p3, p2, p1, q1);
++        OUT(OP(1), sh, flat8);
++        NEXT(p3, p1, p0, q2);
++        OUT(OP(0), sh, flat8);
++        NEXT(p3, p0, q0, q3);
++        OUT(OQ(0), sh, flat8);
++        NEXT(p2, q0, q1, q3);
++        OUT(OQ(1), sh, flat8);
++        NEXT(p1, q1, q2, q3);
++        OUT(OQ(2), sh, flat8);
++        changed = 3;
++    }
++
++    if (wd == 16 && vec_any_ne(flat16, none)) {
++        const u16x8 p6 = P(6), p5 = P(5), p4 = P(4), p3 = P(3), p2 = P(2);
++        const u16x8 q6 = Q(6), q5 = Q(5), q4 = Q(4), q3 = Q(3), q2 = Q(2);
++        const u16x8 sh = vec_splat_u16(4);
++        /* 7 * p6 + 2 * p5 + 2 * p4 + p3 + p2 + p1 + p0 + q0 */
++        const u16x8 p54 = vec_add(p5, p4);
++        u16x8 sum = vec_sub(vec_sl(p6, vec_splat_u16(3)), p6);
++        sum = vec_add(sum, vec_add(p54, p54));
++        sum = vec_add(sum, vec_add(vec_add(vec_add(p3, p2), vec_add(p1, p0)),
++                                   vec_add(q0, vec_splat_u16(8))));
++        OUT(OP(5), sh, flat16);
++        NEXT(p6, p6, p3, q1);
++        OUT(OP(4), sh, flat16);
++        NEXT(p6, p5, p2, q2);
++        OUT(OP(3), sh, flat16);
++        NEXT(p6, p4, p1, q3);
++        OUT(OP(2), sh, flat16);
++        NEXT(p6, p3, p0, q4);
++        OUT(OP(1), sh, flat16);
++        NEXT(p6, p2, q0, q5);
++        OUT(OP(0), sh, flat16);
++        NEXT(p6, p1, q1, q6);
++        OUT(OQ(0), sh, flat16);
++        NEXT(p5, p0, q2, q6);
++        OUT(OQ(1), sh, flat16);
++        NEXT(p4, q0, q3, q6);
++        OUT(OQ(2), sh, flat16);
++        NEXT(p3, q1, q4, q6);
++        OUT(OQ(3), sh, flat16);
++        NEXT(p2, q2, q5, q6);
++        OUT(OQ(4), sh, flat16);
++        NEXT(p1, q3, q6, q6);
++        OUT(OQ(5), sh, flat16);
++        changed = 6;
++    }
++#undef NEXT
++#undef OUT
++#undef SEL
++#undef OP
++#undef OQ
++
++    for (int n = 0; n < 14; n++)
++        px[n] = out[n];
++    return changed;
++}
++
++/* ---------------------------------------------------------------------- */
++/* loads and stores                                                        */
++
++/* 4 pixels each from two rows */
++static ALWAYS_INLINE u16x8 load4x2(const pixel *const a, const pixel *const b) {
++    const u64x2 v = { rd64(a), rd64(b) };
++    return (u16x8) v;
++}
++
++static ALWAYS_INLINE void store4x2(pixel *const a, pixel *const b,
++                                   const u16x8 v)
++{
++    wr64(a, vec_extract((u64x2) v, 0));
++    wr64(b, vec_extract((u64x2) v, 1));
++}
++
++static ALWAYS_INLINE void transpose8x8(u16x8 *const v) {
++    const u16x8 a0 = vec_mergeh(v[0], v[4]), a1 = vec_mergel(v[0], v[4]);
++    const u16x8 a2 = vec_mergeh(v[1], v[5]), a3 = vec_mergel(v[1], v[5]);
++    const u16x8 a4 = vec_mergeh(v[2], v[6]), a5 = vec_mergel(v[2], v[6]);
++    const u16x8 a6 = vec_mergeh(v[3], v[7]), a7 = vec_mergel(v[3], v[7]);
++    const u16x8 b0 = vec_mergeh(a0, a4), b1 = vec_mergel(a0, a4);
++    const u16x8 b2 = vec_mergeh(a1, a5), b3 = vec_mergel(a1, a5);
++    const u16x8 b4 = vec_mergeh(a2, a6), b5 = vec_mergel(a2, a6);
++    const u16x8 b6 = vec_mergeh(a3, a7), b7 = vec_mergel(a3, a7);
++    v[0] = vec_mergeh(b0, b4); v[1] = vec_mergel(b0, b4);
++    v[2] = vec_mergeh(b1, b5); v[3] = vec_mergel(b1, b5);
++    v[4] = vec_mergeh(b2, b6); v[5] = vec_mergel(b2, b6);
++    v[6] = vec_mergeh(b3, b7); v[7] = vec_mergel(b3, b7);
++}
++
++/* columns -2 to 1 of 8 rows */
++static ALWAYS_INLINE void load_4cols(u16x8 *const v, const pixel *const dst,
++                                     const ptrdiff_t stride)
++{
++    const pixel *const s = dst - 2;
++    const u16x8 a = load4x2(s + 0 * stride, s + 4 * stride);
++    const u16x8 b = load4x2(s + 1 * stride, s + 5 * stride);
++    const u16x8 c = load4x2(s + 2 * stride, s + 6 * stride);
++    const u16x8 d = load4x2(s + 3 * stride, s + 7 * stride);
++    const u16x8 ac0 = vec_mergeh(a, c), ac1 = vec_mergel(a, c);
++    const u16x8 bd0 = vec_mergeh(b, d), bd1 = vec_mergel(b, d);
++    const u64x2 t0 = (u64x2) vec_mergeh(ac0, bd0);
++    const u64x2 t1 = (u64x2) vec_mergel(ac0, bd0);
++    const u64x2 t2 = (u64x2) vec_mergeh(ac1, bd1);
++    const u64x2 t3 = (u64x2) vec_mergel(ac1, bd1);
++    v[0] = (u16x8) vec_mergeh(t0, t2);
++    v[1] = (u16x8) vec_mergel(t0, t2);
++    v[2] = (u16x8) vec_mergeh(t1, t3);
++    v[3] = (u16x8) vec_mergel(t1, t3);
++}
++
++static ALWAYS_INLINE void store_4cols(pixel *const dst, const ptrdiff_t stride,
++                                      const u16x8 *const v)
++{
++    pixel *const d = dst - 2;
++    const u16x8 a0 = vec_mergeh(v[0], v[2]), a1 = vec_mergel(v[0], v[2]);
++    const u16x8 b0 = vec_mergeh(v[1], v[3]), b1 = vec_mergel(v[1], v[3]);
++    store4x2(d + 0 * stride, d + 1 * stride, vec_mergeh(a0, b0));
++    store4x2(d + 2 * stride, d + 3 * stride, vec_mergel(a0, b0));
++    store4x2(d + 4 * stride, d + 5 * stride, vec_mergeh(a1, b1));
++    store4x2(d + 6 * stride, d + 7 * stride, vec_mergel(a1, b1));
++}
++
++static ALWAYS_INLINE void load_8cols(u16x8 *const v, const pixel *const src,
++                                     const ptrdiff_t stride)
++{
++    for (int y = 0; y < 8; y++)
++        v[y] = vec_xl(0, src + y * stride);
++    transpose8x8(v);
++}
++
++static ALWAYS_INLINE void store_8cols(pixel *const dst, const ptrdiff_t stride,
++                                      u16x8 *const v)
++{
++    transpose8x8(v);
++    for (int y = 0; y < 8; y++)
++        vec_xst(v[y], 0, dst + y * stride);
++}
++
++/* ---------------------------------------------------------------------- */
++
++/* a vertical edge, 8 rows */
++static ALWAYS_INLINE void filter_h(pixel *const dst, const ptrdiff_t stride,
++                                   const int wd, const Limits *const lim,
++                                   const int bitdepth_max)
++{
++    u16x8 v[16]; /* columns -8 to 7, so px is v + 1 */
++    u16x8 *const px = v + 1;
++    const u16x8 zero = vec_splat_u16(0);
++    for (int n = 0; n < 16; n++)
++        v[n] = zero;
++
++    if (wd == 4) {
++        load_4cols(v + 6, dst, stride);
++    } else if (wd < 16) {
++        load_8cols(v + 4, dst - 4, stride);
++    } else {
++        load_8cols(v + 0, dst - 8, stride);
++        load_8cols(v + 8, dst, stride);
++    }
++
++    const int changed = filter(px, wd, lim, bitdepth_max);
++    if (!changed) return;
++    if (changed == 2) {
++        store_4cols(dst, stride, v + 6);
++    } else if (changed == 3) {
++        store_8cols(dst - 4, stride, v + 4);
++    } else {
++        store_8cols(dst - 8, stride, v + 0);
++        store_8cols(dst, stride, v + 8);
++    }
++}
++
++/* a horizontal edge, 8 columns */
++static ALWAYS_INLINE void filter_v(pixel *const dst, const ptrdiff_t stride,
++                                   const int wd, const Limits *const lim,
++                                   const int bitdepth_max)
++{
++    u16x8 px[14];
++    const u16x8 zero = vec_splat_u16(0);
++    const int n = wd == 16 ? 7 : wd / 2;
++
++    for (int y = 0; y < 14; y++)
++        px[y] = zero;
++    for (int y = -n; y < n; y++)
++        px[7 + y] = vec_xl(0, dst + y * stride);
++
++    const int changed = filter(px, wd, lim, bitdepth_max);
++#define STORE(n) do { \
++    vec_xst(P(n), 0, dst - ((n) + 1) * stride); \
++    vec_xst(Q(n), 0, dst + (n) * stride); \
++} while (0)
++    if (!changed) return;
++    STORE(0); STORE(1);
++    if (changed == 2) return;
++    STORE(2);
++    if (changed == 3) return;
++    STORE(3); STORE(4); STORE(5);
++#undef STORE
++}
++
++/* Set the limits of two units of 4 pixels from the lowest two bits of each
++ * mask. Returns the largest size index, or -1 if there is nothing to do. */
++static ALWAYS_INLINE int get_limits(Limits *const lim,
++                                    const uint8_t (*const l)[2],
++                                    const ptrdiff_t l_step,
++                                    const ptrdiff_t l_prev,
++                                    const Av1FilterLUT *const lut,
++                                    const unsigned vm, const unsigned vm1,
++                                    const unsigned vm2,
++                                    const int bitdepth_min_8)
++{
++    uint64_t e[2], i[2], h[2], m4[2], m8[2], m16[2];
++    int max_idx = -1;
++
++    for (int n = 0; n < 2; n++) {
++        int idx = -1, L = 0;
++        if ((vm >> n) & 1) {
++            const uint8_t (*const ln)[2] = l + n * l_step;
++            L = ln[0][0] ? ln[0][0] : ln[-l_prev][0];
++            if (L) idx = (vm2 >> n) & 1 ? 2 : (vm1 >> n) & 1;
++        }
++        const uint64_t splat = 0x0001000100010001ULL;
++        e[n] = splat * (lut->e[L] << bitdepth_min_8);
++        i[n] = splat * (lut->i[L] << bitdepth_min_8);
++        h[n] = splat * ((L >> 4) << bitdepth_min_8);
++        m4[n]  = -(uint64_t) (idx >= 0);
++        m8[n]  = -(uint64_t) (idx >= 1);
++        m16[n] = -(uint64_t) (idx >= 2);
++        max_idx = imax(max_idx, idx);
++    }
++
++#define VEC(type, a) (type) (u64x2) { a[0], a[1] }
++    lim->e = VEC(u16x8, e);
++    lim->i = VEC(u16x8, i);
++    lim->h = VEC(u16x8, h);
++    lim->m4 = VEC(b16x8, m4);
++    lim->m8 = VEC(b16x8, m8);
++    lim->m16 = VEC(b16x8, m16);
++#undef VEC
++    return max_idx;
++}
++
++#define lpf_sb_fn(dir, pl, filter_fn, step, l_step, l_prev, vm2_expr, \
++                  wd0, wd1, wd2) \
++void BF(dav1d_lpf_##dir##_sb_##pl, vsx)(pixel *dst, ptrdiff_t stride, \
++                                        const uint32_t *const vmask, \
++                                        const uint8_t (*l)[2], \
++                                        const ptrdiff_t b4_stride, \
++                                        const Av1FilterLUT *const lut, \
++                                        const int wh HIGHBD_DECL_SUFFIX) \
++{ \
++    const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8; \
++    unsigned vm1 = vmask[1], vm2 = vm2_expr; \
++    unsigned vm = vmask[0] | vm1 | vm2; \
++\
++    stride = PXSTRIDE(stride); \
++    for (; vm; vm >>= 2, vm1 >>= 2, vm2 >>= 2, \
++         dst += 8 * (step), l += 2 * (l_step)) \
++    { \
++        Limits lim; \
++        if (!(vm & 3)) continue; \
++        const int idx = get_limits(&lim, l, l_step, l_prev, lut, \
++                                   vm, vm1, vm2, bitdepth_min_8); \
++        if (idx < 0) continue; \
++        if (wd2 && idx == 2) \
++            filter_fn(dst, stride, wd2, &lim, bitdepth_max); \
++        else if (idx >= 1) \
++            filter_fn(dst, stride, wd1, &lim, bitdepth_max); \
++        else \
++            filter_fn(dst, stride, wd0, &lim, bitdepth_max); \
++    } \
++}
++
++lpf_sb_fn(h, y,  filter_h, stride, b4_stride, 1, vmask[2], 4, 8, 16)
++lpf_sb_fn(v, y,  filter_v, 1, 1, b4_stride, vmask[2], 4, 8, 16)
++lpf_sb_fn(h, uv, filter_h, stride, b4_stride, 1, 0, 4, 6, 0)
++lpf_sb_fn(v, uv, filter_v, 1, 1, b4_stride, 0, 4, 6, 0)
++
++#endif /* BITDEPTH == 16 */
+diff --git a/src/ppc/loopfilter_tmpl.c b/src/ppc/loopfilter_tmpl.c
+index 331499b6..714f6cd6 100644
+--- a/src/ppc/loopfilter_tmpl.c
++++ b/src/ppc/loopfilter_tmpl.c
+@@ -38,6 +38,7 @@
+ 
+ #include "src/ppc/dav1d_types.h"
+ #include "src/ppc/loopfilter.h"
++#include "src/ppc/utils.h"
+ 
+ #if BITDEPTH == 8
+ 
+@@ -271,26 +272,26 @@ static inline void store_h_4(u8x16 out, uint8_t *dst, int stridea)
+     u8x16 out1 = (u8x16)vec_splat((u32x4)out, 1);
+     u8x16 out2 = (u8x16)vec_splat((u32x4)out, 2);
+     u8x16 out3 = (u8x16)vec_splat((u32x4)out, 3);
+-    vec_xst_len(out, dst, 4);
++    ppc_xst_len(out, dst, 4);
+     dst += stridea;
+-    vec_xst_len(out1, dst, 4);
++    ppc_xst_len(out1, dst, 4);
+     dst += stridea;
+-    vec_xst_len(out2, dst, 4);
++    ppc_xst_len(out2, dst, 4);
+     dst += stridea;
+-    vec_xst_len(out3, dst, 4);
++    ppc_xst_len(out3, dst, 4);
+ }
+ 
+ static inline void store_h_8(u8x16 outa, u8x16 outb, uint8_t *dst, int stridea)
+ {
+     u8x16 out1 = (u8x16)vec_mergel((u64x2)outa, (u64x2)outa);
+     u8x16 out3 = (u8x16)vec_mergel((u64x2)outb, (u64x2)outb);
+-    vec_xst_len(outa, dst, 6);
++    ppc_xst_len(outa, dst, 6);
+     dst += stridea;
+-    vec_xst_len(out1, dst, 6);
++    ppc_xst_len(out1, dst, 6);
+     dst += stridea;
+-    vec_xst_len(outb, dst, 6);
++    ppc_xst_len(outb, dst, 6);
+     dst += stridea;
+-    vec_xst_len(out3, dst, 6);
++    ppc_xst_len(out3, dst, 6);
+ }
+ 
+ // Assume a layout  {v}0 {v}1 {v}2 {v}3, produces {v}01 {v}23
+@@ -376,10 +377,10 @@ loop_filter_h_4_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+     const u8x16 v1u8 = vec_splat_u8(1);
+     const b8x16 s = (b8x16)vec_splats((uint8_t)128);
+ 
+-    const u8x16 a_p1_p0 = vec_absd(p1, p0);
+-    const u8x16 a_q1_q0 = vec_absd(q1, q0);
+-    const u8x16 a_p0_q0 = vec_absd(p0, q0);
+-    const u8x16 a_p1_q1 = vec_absd(p1, q1);
++    const u8x16 a_p1_p0 = ppc_absd(p1, p0);
++    const u8x16 a_q1_q0 = ppc_absd(q1, q0);
++    const u8x16 a_p0_q0 = ppc_absd(p0, q0);
++    const u8x16 a_p1_q1 = ppc_absd(p1, q1);
+ 
+     u8x16 cmp_E = vec_adds(a_p0_q0, a_p0_q0);
+     const u8x16 max_a_p1p0_q1q0 = vec_max(a_p1_p0, a_q1_q0);
+@@ -467,14 +468,14 @@ loop_filter_h_6_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+     const u8x16 v1u8 = vec_splat_u8(1);
+     const b8x16 s = (b8x16)vec_splats((uint8_t)128);
+ 
+-    const u8x16 a_p1_p0 = vec_absd(p1, p0);
+-    const u8x16 a_q1_q0 = vec_absd(q1, q0);
+-    const u8x16 a_p0_q0 = vec_absd(p0, q0);
+-    const u8x16 a_p1_q1 = vec_absd(p1, q1);
+-    const u8x16 a_p2_p1 = vec_absd(p2, p1);
+-    const u8x16 a_q2_q1 = vec_absd(q2, q1);
+-    const u8x16 a_p2_p0 = vec_absd(p2, p0);
+-    const u8x16 a_q2_q0 = vec_absd(q2, q0);
++    const u8x16 a_p1_p0 = ppc_absd(p1, p0);
++    const u8x16 a_q1_q0 = ppc_absd(q1, q0);
++    const u8x16 a_p0_q0 = ppc_absd(p0, q0);
++    const u8x16 a_p1_q1 = ppc_absd(p1, q1);
++    const u8x16 a_p2_p1 = ppc_absd(p2, p1);
++    const u8x16 a_q2_q1 = ppc_absd(q2, q1);
++    const u8x16 a_p2_p0 = ppc_absd(p2, p0);
++    const u8x16 a_q2_q0 = ppc_absd(q2, q0);
+ 
+     u8x16 max_a_p2p1_q2q1 = vec_max(a_p2_p1, a_q2_q1);
+     u8x16 cmp_E = vec_adds(a_p0_q0, a_p0_q0);
+@@ -612,18 +613,18 @@ loop_filter_h_8_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+     const u8x16 v1u8 = vec_splat_u8(1);
+     const b8x16 s = (b8x16)vec_splats((uint8_t)128);
+ 
+-    const u8x16 a_p1_p0 = vec_absd(p1, p0);
+-    const u8x16 a_q1_q0 = vec_absd(q1, q0);
+-    const u8x16 a_p0_q0 = vec_absd(p0, q0);
+-    const u8x16 a_p1_q1 = vec_absd(p1, q1);
+-    const u8x16 a_p2_p1 = vec_absd(p2, p1);
+-    const u8x16 a_q2_q1 = vec_absd(q2, q1);
+-    const u8x16 a_p2_p0 = vec_absd(p2, p0);
+-    const u8x16 a_q2_q0 = vec_absd(q2, q0);
+-    const u8x16 a_p3_p0 = vec_absd(p3, p0);
+-    const u8x16 a_q3_q0 = vec_absd(q3, q0);
+-    const u8x16 a_p3_p2 = vec_absd(p3, p2);
+-    const u8x16 a_q3_q2 = vec_absd(q3, q2);
++    const u8x16 a_p1_p0 = ppc_absd(p1, p0);
++    const u8x16 a_q1_q0 = ppc_absd(q1, q0);
++    const u8x16 a_p0_q0 = ppc_absd(p0, q0);
++    const u8x16 a_p1_q1 = ppc_absd(p1, q1);
++    const u8x16 a_p2_p1 = ppc_absd(p2, p1);
++    const u8x16 a_q2_q1 = ppc_absd(q2, q1);
++    const u8x16 a_p2_p0 = ppc_absd(p2, p0);
++    const u8x16 a_q2_q0 = ppc_absd(q2, q0);
++    const u8x16 a_p3_p0 = ppc_absd(p3, p0);
++    const u8x16 a_q3_q0 = ppc_absd(q3, q0);
++    const u8x16 a_p3_p2 = ppc_absd(p3, p2);
++    const u8x16 a_q3_q2 = ppc_absd(q3, q2);
+ 
+     u8x16 max_a_p2p1_q2q1 = vec_max(a_p2_p1, a_q2_q1);
+     u8x16 max_a_p3p2_q3q2 = vec_max(a_p3_p2, a_q3_q2);
+@@ -780,25 +781,25 @@ loop_filter_h_16_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+     const u8x16 v1u8 = vec_splat_u8(1);
+     const b8x16 s = (b8x16)vec_splats((uint8_t)128);
+ 
+-    const u8x16 a_p6_p0 = vec_absd(p6, p0);
+-    const u8x16 a_p5_p0 = vec_absd(p5, p0);
+-    const u8x16 a_p4_p0 = vec_absd(p4, p0);
+-    const u8x16 a_q4_q0 = vec_absd(q4, q0);
+-    const u8x16 a_q5_q0 = vec_absd(q5, q0);
+-    const u8x16 a_q6_q0 = vec_absd(q6, q0);
++    const u8x16 a_p6_p0 = ppc_absd(p6, p0);
++    const u8x16 a_p5_p0 = ppc_absd(p5, p0);
++    const u8x16 a_p4_p0 = ppc_absd(p4, p0);
++    const u8x16 a_q4_q0 = ppc_absd(q4, q0);
++    const u8x16 a_q5_q0 = ppc_absd(q5, q0);
++    const u8x16 a_q6_q0 = ppc_absd(q6, q0);
+ 
+-    const u8x16 a_p1_p0 = vec_absd(p1, p0);
+-    const u8x16 a_q1_q0 = vec_absd(q1, q0);
+-    const u8x16 a_p0_q0 = vec_absd(p0, q0);
+-    const u8x16 a_p1_q1 = vec_absd(p1, q1);
+-    const u8x16 a_p2_p1 = vec_absd(p2, p1);
+-    const u8x16 a_q2_q1 = vec_absd(q2, q1);
+-    const u8x16 a_p2_p0 = vec_absd(p2, p0);
+-    const u8x16 a_q2_q0 = vec_absd(q2, q0);
+-    const u8x16 a_p3_p0 = vec_absd(p3, p0);
+-    const u8x16 a_q3_q0 = vec_absd(q3, q0);
+-    const u8x16 a_p3_p2 = vec_absd(p3, p2);
+-    const u8x16 a_q3_q2 = vec_absd(q3, q2);
++    const u8x16 a_p1_p0 = ppc_absd(p1, p0);
++    const u8x16 a_q1_q0 = ppc_absd(q1, q0);
++    const u8x16 a_p0_q0 = ppc_absd(p0, q0);
++    const u8x16 a_p1_q1 = ppc_absd(p1, q1);
++    const u8x16 a_p2_p1 = ppc_absd(p2, p1);
++    const u8x16 a_q2_q1 = ppc_absd(q2, q1);
++    const u8x16 a_p2_p0 = ppc_absd(p2, p0);
++    const u8x16 a_q2_q0 = ppc_absd(q2, q0);
++    const u8x16 a_p3_p0 = ppc_absd(p3, p0);
++    const u8x16 a_q3_q0 = ppc_absd(q3, q0);
++    const u8x16 a_p3_p2 = ppc_absd(p3, p2);
++    const u8x16 a_q3_q2 = ppc_absd(q3, q2);
+ 
+     u8x16 max_a_p2p1_q2q1 = vec_max(a_p2_p1, a_q2_q1);
+     u8x16 max_a_p3p2_q3q2 = vec_max(a_p3_p2, a_q3_q2);
+@@ -906,51 +907,51 @@ loop_filter_h_16_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+ 
+     MERGEHL_U32(a01, a_p5p4p3p2q2q3q4q5h, a_p1p0q0q1q2q3q4q5h) // A0 p5p4p3p2 p1p0q0q1 q2q3q4q5 q2q3q4q5
+                                                                // A1
+-    vec_xst_len(a01h, dst2, 12);
++    ppc_xst_len(a01h, dst2, 12);
+     dst2 += stridea;
+-    vec_xst_len(a01l, dst2, 12);
++    ppc_xst_len(a01l, dst2, 12);
+     dst2 += stridea;
+     MERGEHL_U32(a23, a_p5p4p3p2q2q3q4q5l, a_p1p0q0q1q2q3q4q5l) // A2
+                                                                // A3
+-    vec_xst_len(a23h, dst2, 12);
++    ppc_xst_len(a23h, dst2, 12);
+     dst2 += stridea;
+-    vec_xst_len(a23l, dst2, 12);
++    ppc_xst_len(a23l, dst2, 12);
+     dst2 += stridea;
+     MERGEHL_U32(b01, b_p5p4p3p2q2q3q4q5h, b_p1p0q0q1q2q3q4q5h) // B0 p5p4p3p2 p1p0q0q1 q2q3q4q5 q2q3q4q5
+                                                                // B1
+-    vec_xst_len(b01h, dst2, 12);
++    ppc_xst_len(b01h, dst2, 12);
+     dst2 += stridea;
+-    vec_xst_len(b01l, dst2, 12);
++    ppc_xst_len(b01l, dst2, 12);
+     dst2 += stridea;
+     MERGEHL_U32(b23, b_p5p4p3p2q2q3q4q5l, b_p1p0q0q1q2q3q4q5l) // B2
+                                                                // B3
+-    vec_xst_len(b23h, dst2, 12);
++    ppc_xst_len(b23h, dst2, 12);
+     dst2 += stridea;
+-    vec_xst_len(b23l, dst2, 12);
++    ppc_xst_len(b23l, dst2, 12);
+     dst2 += stridea;
+     MERGEHL_U32(c01, c_p5p4p3p2q2q3q4q5h, c_p1p0q0q1q2q3q4q5h) // C0 p5p4p3p2 p1p0q0q1 q2q3q4q5 q2q3q4q5
+                                                                // C1
+-    vec_xst_len(c01h, dst2, 12);
++    ppc_xst_len(c01h, dst2, 12);
+     dst2 += stridea;
+-    vec_xst_len(c01l, dst2, 12);
++    ppc_xst_len(c01l, dst2, 12);
+     dst2 += stridea;
+     MERGEHL_U32(c23, c_p5p4p3p2q2q3q4q5l, c_p1p0q0q1q2q3q4q5l) // C2
+                                                                // C3
+-    vec_xst_len(c23h, dst2, 12);
++    ppc_xst_len(c23h, dst2, 12);
+     dst2 += stridea;
+-    vec_xst_len(c23l, dst2, 12);
++    ppc_xst_len(c23l, dst2, 12);
+     dst2 += stridea;
+     MERGEHL_U32(d01, d_p5p4p3p2q2q3q4q5h, d_p1p0q0q1q2q3q4q5h) // D0 p5p4p3p2 p1p0q0q1 q2q3q4q5 q2q3q4q5
+                                                                // D1
+-    vec_xst_len(d01h, dst2, 12);
++    ppc_xst_len(d01h, dst2, 12);
+     dst2 += stridea;
+-    vec_xst_len(d01l, dst2, 12);
++    ppc_xst_len(d01l, dst2, 12);
+     dst2 += stridea;
+     MERGEHL_U32(d23, d_p5p4p3p2q2q3q4q5l, d_p1p0q0q1q2q3q4q5l) // D2
+                                                                // D3
+-    vec_xst_len(d23h, dst2, 12);
++    ppc_xst_len(d23h, dst2, 12);
+     dst2 += stridea;
+-    vec_xst_len(d23l, dst2, 12);
++    ppc_xst_len(d23l, dst2, 12);
+     dst2 += stridea;
+ }
+ 
+@@ -972,10 +973,10 @@ loop_filter_v_4_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+     const u8x16 v1u8 = vec_splat_u8(1);
+     const b8x16 s = (b8x16)vec_splats((uint8_t)128);
+ 
+-    const u8x16 a_p1_p0 = vec_absd(p1, p0);
+-    const u8x16 a_q1_q0 = vec_absd(q1, q0);
+-    const u8x16 a_p0_q0 = vec_absd(p0, q0);
+-    const u8x16 a_p1_q1 = vec_absd(p1, q1);
++    const u8x16 a_p1_p0 = ppc_absd(p1, p0);
++    const u8x16 a_q1_q0 = ppc_absd(q1, q0);
++    const u8x16 a_p0_q0 = ppc_absd(p0, q0);
++    const u8x16 a_p1_q1 = ppc_absd(p1, q1);
+ 
+     u8x16 cmp_E = vec_adds(a_p0_q0, a_p0_q0);
+     const u8x16 max_a_p1p0_q1q0 = vec_max(a_p1_p0, a_q1_q0);
+@@ -1026,14 +1027,14 @@ loop_filter_v_6_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+     const u8x16 v1u8 = vec_splat_u8(1);
+     const b8x16 s = (b8x16)vec_splats((uint8_t)128);
+ 
+-    const u8x16 a_p1_p0 = vec_absd(p1, p0);
+-    const u8x16 a_q1_q0 = vec_absd(q1, q0);
+-    const u8x16 a_p0_q0 = vec_absd(p0, q0);
+-    const u8x16 a_p1_q1 = vec_absd(p1, q1);
+-    const u8x16 a_p2_p1 = vec_absd(p2, p1);
+-    const u8x16 a_q2_q1 = vec_absd(q2, q1);
+-    const u8x16 a_p2_p0 = vec_absd(p2, p0);
+-    const u8x16 a_q2_q0 = vec_absd(q2, q0);
++    const u8x16 a_p1_p0 = ppc_absd(p1, p0);
++    const u8x16 a_q1_q0 = ppc_absd(q1, q0);
++    const u8x16 a_p0_q0 = ppc_absd(p0, q0);
++    const u8x16 a_p1_q1 = ppc_absd(p1, q1);
++    const u8x16 a_p2_p1 = ppc_absd(p2, p1);
++    const u8x16 a_q2_q1 = ppc_absd(q2, q1);
++    const u8x16 a_p2_p0 = ppc_absd(p2, p0);
++    const u8x16 a_q2_q0 = ppc_absd(q2, q0);
+ 
+     u8x16 max_a_p2p1_q2q1 = vec_max(a_p2_p1, a_q2_q1);
+     u8x16 cmp_E = vec_adds(a_p0_q0, a_p0_q0);
+@@ -1137,18 +1138,18 @@ loop_filter_v_8_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+     const u8x16 v1u8 = vec_splat_u8(1);
+     const b8x16 s = (b8x16)vec_splats((uint8_t)128);
+ 
+-    const u8x16 a_p1_p0 = vec_absd(p1, p0);
+-    const u8x16 a_q1_q0 = vec_absd(q1, q0);
+-    const u8x16 a_p0_q0 = vec_absd(p0, q0);
+-    const u8x16 a_p1_q1 = vec_absd(p1, q1);
+-    const u8x16 a_p2_p1 = vec_absd(p2, p1);
+-    const u8x16 a_q2_q1 = vec_absd(q2, q1);
+-    const u8x16 a_p2_p0 = vec_absd(p2, p0);
+-    const u8x16 a_q2_q0 = vec_absd(q2, q0);
+-    const u8x16 a_p3_p0 = vec_absd(p3, p0);
+-    const u8x16 a_q3_q0 = vec_absd(q3, q0);
+-    const u8x16 a_p3_p2 = vec_absd(p3, p2);
+-    const u8x16 a_q3_q2 = vec_absd(q3, q2);
++    const u8x16 a_p1_p0 = ppc_absd(p1, p0);
++    const u8x16 a_q1_q0 = ppc_absd(q1, q0);
++    const u8x16 a_p0_q0 = ppc_absd(p0, q0);
++    const u8x16 a_p1_q1 = ppc_absd(p1, q1);
++    const u8x16 a_p2_p1 = ppc_absd(p2, p1);
++    const u8x16 a_q2_q1 = ppc_absd(q2, q1);
++    const u8x16 a_p2_p0 = ppc_absd(p2, p0);
++    const u8x16 a_q2_q0 = ppc_absd(q2, q0);
++    const u8x16 a_p3_p0 = ppc_absd(p3, p0);
++    const u8x16 a_q3_q0 = ppc_absd(q3, q0);
++    const u8x16 a_p3_p2 = ppc_absd(p3, p2);
++    const u8x16 a_q3_q2 = ppc_absd(q3, q2);
+ 
+     u8x16 max_a_p2p1_q2q1 = vec_max(a_p2_p1, a_q2_q1);
+     u8x16 max_a_p3p2_q3q2 = vec_max(a_p3_p2, a_q3_q2);
+@@ -1250,25 +1251,25 @@ loop_filter_v_16_all(uint8_t *dst, u8x16 E, u8x16 I, u8x16 H,
+     const u8x16 v1u8 = vec_splat_u8(1);
+     const b8x16 s = (b8x16)vec_splats((uint8_t)128);
+ 
+-    const u8x16 a_p6_p0 = vec_absd(p6, p0);
+-    const u8x16 a_p5_p0 = vec_absd(p5, p0);
+-    const u8x16 a_p4_p0 = vec_absd(p4, p0);
+-    const u8x16 a_q4_q0 = vec_absd(q4, q0);
+-    const u8x16 a_q5_q0 = vec_absd(q5, q0);
+-    const u8x16 a_q6_q0 = vec_absd(q6, q0);
++    const u8x16 a_p6_p0 = ppc_absd(p6, p0);
++    const u8x16 a_p5_p0 = ppc_absd(p5, p0);
++    const u8x16 a_p4_p0 = ppc_absd(p4, p0);
++    const u8x16 a_q4_q0 = ppc_absd(q4, q0);
++    const u8x16 a_q5_q0 = ppc_absd(q5, q0);
++    const u8x16 a_q6_q0 = ppc_absd(q6, q0);
+ 
+-    const u8x16 a_p1_p0 = vec_absd(p1, p0);
+-    const u8x16 a_q1_q0 = vec_absd(q1, q0);
+-    const u8x16 a_p0_q0 = vec_absd(p0, q0);
+-    const u8x16 a_p1_q1 = vec_absd(p1, q1);
+-    const u8x16 a_p2_p1 = vec_absd(p2, p1);
+-    const u8x16 a_q2_q1 = vec_absd(q2, q1);
+-    const u8x16 a_p2_p0 = vec_absd(p2, p0);
+-    const u8x16 a_q2_q0 = vec_absd(q2, q0);
+-    const u8x16 a_p3_p0 = vec_absd(p3, p0);
+-    const u8x16 a_q3_q0 = vec_absd(q3, q0);
+-    const u8x16 a_p3_p2 = vec_absd(p3, p2);
+-    const u8x16 a_q3_q2 = vec_absd(q3, q2);
++    const u8x16 a_p1_p0 = ppc_absd(p1, p0);
++    const u8x16 a_q1_q0 = ppc_absd(q1, q0);
++    const u8x16 a_p0_q0 = ppc_absd(p0, q0);
++    const u8x16 a_p1_q1 = ppc_absd(p1, q1);
++    const u8x16 a_p2_p1 = ppc_absd(p2, p1);
++    const u8x16 a_q2_q1 = ppc_absd(q2, q1);
++    const u8x16 a_p2_p0 = ppc_absd(p2, p0);
++    const u8x16 a_q2_q0 = ppc_absd(q2, q0);
++    const u8x16 a_p3_p0 = ppc_absd(p3, p0);
++    const u8x16 a_q3_q0 = ppc_absd(q3, q0);
++    const u8x16 a_p3_p2 = ppc_absd(p3, p2);
++    const u8x16 a_q3_q2 = ppc_absd(q3, q2);
+ 
+     u8x16 max_a_p2p1_q2q1 = vec_max(a_p2_p1, a_q2_q1);
+     u8x16 max_a_p3p2_q3q2 = vec_max(a_p3_p2, a_q3_q2);
+diff --git a/src/ppc/utils.h b/src/ppc/utils.h
+index 3b0a5445..52e22910 100644
+--- a/src/ppc/utils.h
++++ b/src/ppc/utils.h
+@@ -28,8 +28,46 @@
+ #ifndef DAV1D_SRC_PPC_UTILS_H
+ #define DAV1D_SRC_PPC_UTILS_H
+ 
++#include <stdint.h>
++#include <string.h>
++
+ #include "src/ppc/dav1d_types.h"
+ 
++/* Sources that use these are built twice, for POWER9 (pwr9) and at the
++ * ISA 2.07 level (vsx); the instructions behind vec_absd and vec_xst_len
++ * are ISA 3.0. */
++
++static inline u8x16 ppc_absd(const u8x16 a, const u8x16 b) {
++#ifdef _ARCH_PWR9
++    return vec_absd(a, b);
++#else
++    return vec_or(vec_subs(a, b), vec_subs(b, a));
++#endif
++}
++
++/* store the first l (4, 6, 8 or 12) bytes of v */
++static inline void ppc_xst_len(const u8x16 v, uint8_t *const p, const int l) {
++#ifdef _ARCH_PWR9
++    vec_xst_len(v, p, l);
++#else
++    if (l >= 8) {
++        const uint64_t d = vec_extract((u64x2) v, 0);
++        memcpy(p, &d, sizeof(d));
++        if (l == 12) {
++            const uint32_t w = vec_extract((u32x4) v, 2);
++            memcpy(p + 8, &w, sizeof(w));
++        }
++    } else {
++        const uint32_t w = vec_extract((u32x4) v, 0);
++        memcpy(p, &w, sizeof(w));
++        if (l == 6) {
++            const uint16_t h = vec_extract((u16x8) v, 2);
++            memcpy(p + 4, &h, sizeof(h));
++        }
++    }
++#endif
++}
++
+ #define assert_eq(a, b) \
+     if ((a) != (b)) \
+         printf("%d: %d vs %d\n", __LINE__, a, b); \

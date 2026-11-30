@@ -3,7 +3,7 @@
 
 pkgbase=dav1d
 pkgname=('dav1d' 'dav1d-doc')
-pkgver=1.5.4
+pkgver=1.5.5
 pkgrel=1.1
 pkgdesc="AV1 cross-platform decoder focused on speed and correctness"
 url="https://code.videolan.org/videolan/dav1d"
@@ -14,17 +14,50 @@ makedepends_x86_64=('nasm')
 source=("https://downloads.videolan.org/pub/videolan/${pkgname}/${pkgver}/${pkgname}-${pkgver}.tar.xz"{,.asc}
         "https://code.videolan.org/videolan/dav1d-test-data/-/archive/${pkgver}/dav1d-test-data-${pkgver}.tar.gz"
         "checkasm-1.2.0.tar.gz::https://code.videolan.org/videolan/checkasm/-/archive/v1.2.0/checkasm-v1.2.0.tar.gz"
-        0001-ppc-Add-VSX-motion-compensation-for-8-bpc.patch)
-sha512sums=('75ab7c922bc9647d73534c9f6c95a514748557adbf7a4debf95eee52ef1db681012cbaad165a46141d904cdd01c1e6319cdea33d254afb5c6b3d968679e55b98'
+        0001-ppc-Add-VSX-motion-compensation-for-8-bpc.patch
+        0002-ppc-Add-VSX-inverse-transforms-for-every-size-8-and-.patch
+        0003-ppc-Build-the-POWER9-itx-kernels-at-the-ISA-2.07-lev.patch
+        0004-ppc-Add-VSX-motion-compensation-for-10-and-12-bpc.patch
+        0005-ppc-Add-VSX-w_mask-and-blend-for-all-bit-depths.patch
+        0006-ppc-Use-6-tap-vertical-filters-for-regular-and-smoot.patch
+        0007-ppc-Add-VSX-film-grain-for-all-bit-depths.patch
+        0008-ppc-Rewrite-the-VSX-CDEF-filter-add-16-bpc-and-the-d.patch
+        0009-ppc-Add-a-VSX-loop-filter-for-10-and-12-bpc-and-the-.patch
+        0010-ppc-Add-VSX-warp-for-all-bit-depths.patch
+        0011-ppc-Rewrite-the-VSX-Wiener-filter-and-add-10-and-12-.patch
+        0012-ppc-Pass-the-VSX-transforms-their-size-as-constants.patch)
+sha512sums=('a3d5b91840ee6bb473c0f8d067361388ba69417a5ab27ec27ec3f3268c22b62b2eabec0bb1a275d6b4fa5b9e540f16d241a44949cd3757c3d1a14314ea0e246e'
             'SKIP'
-            '8e8def3d249e5fe96ec341b60da31ee360c850e312564a084f83f0ebd2051ebef02ba538497de6a9785dcc099f2447e90400c519b434568e2829a741227ddcca'
+            '973a1e4815793d18edfdfe02b491526b9cef4f6b9df1a3f01e966b6ce44b790a9646ac7a6b825b6a320a01e159bb1d29b190c8f27207a9a21816316b31bee6fe'
             '645f5b26fc3084f756b10fd943f08f6bfec6607233f69384dc04cc76994b3f3e0009c6920ed092806f66328de0cb796f6fc2f7f226f4385a9006e07c70de7ad0'
-            '2a79c28caa124d4161dc8ba3a7641e6f8dbad84e2e36e7e01d54c8add96abf9e8c8e691a112582fd3682b2192b5d310d3285e8ba3e0506cf3d5cd54c2c5247d1')
-b2sums=('52db76db6c498301c0ff0fd1c28aeb9820e303846b5c6243c1dd8c8f9f0e0d1de1194cd618015e3ecf7f717ec1b901bc548d1103dc0c49203f2ef207ee867ed5'
+            '73d5be05983a39d3758043e09814571ee1ef7a2cab6c325c29dc7b26ed23d8ad0a3e992485c8a76a66da9bf1300bee5477346169e0809760d8786d7b81d62bb3'
+            'e2c7f8430df2f8cb4fbaa0f38d19a236bbc0c20805421188465a0e4ba9b6b03849fc43a93048d4c530bf1f5ddd274e9d169279ef5ecc1582ed1ae5fb9f81f8d8'
+            '2d00929ef9bfb59609856b03376bca4adbf7459bc5b9b05062be12fa80a8f96faae27936c3f5bbf437f5e9399aa81ac8c3eaedae9f36173941dc00e577921d84'
+            '9710943679358f9ffb36fd822730dc99d0130890d9b607d9a3f971c6f94440c321d9b224c8b25bd8336414a862990ccc824c14d801c55a67b0e15dc1d17883d6'
+            '6e29e0edd45c0dae429a0da8e5fa5d30b233eacb576b34d08b2414f65169a8a514b3036273c2238064104df63cfe3290191673e6ba10d6dda5e651bd86b7ab17'
+            '4d0c75b01a6263f01535786d6c0fb9f0d675da1392767766eaf6163f628fb032732a341f7c4bcac6550453808de6d5e77ae1b029c87305e873370adb39ccdc75'
+            'f840318fcea8a112916c0e5dc044039e4a708520ec079a72cd7e94876efc66488fdf8ebb3c6a7ec9580f5b799349f486a3c7d78e63215b206caa75c2e8489bdd'
+            '804b9c7150baa37160b39463e9ebde9fb4546f21e8e319b11821501449cfe26402498a60dac5aadf839d442df8c5a0ae3c41b406473764053de3e7e10fc35383'
+            '29d98984f4930090250a9cd6ec1c8776f39b726bbe02847af3240c5bb000cf7fa421e72fc6ded34daf7c5c579cf3041342219efcc353ac730280bd97482e436e'
+            '3b8ea77bc5df65ef0bf0e958c9011199a5a76bb2af9a6563a3c5a3bbe81956bfcba0b6287f8c306b7677174ea3432e76d4a1e1cd77885435df8e63f42abd6748'
+            '022c299850a1abee2c3a01deef6855535c6818c08495554253e8d24b74cef9657ddabdf0ac973741fa4e6383e0b32f9f6a4e20bd5b3f3276a03665712c396b05'
+            'ce7338f599d6454062c34e2df9591a415639f6e7770a73888c565e0c762acc792ba35aae92899abfc7736d15575cccda54775a10ef4ae46fc9581b2e0d8f3dc6')
+b2sums=('8f5c4ba949d71b1b73e4c2e7b51c332c3bf5ffed9cbeb198dfa949c8cbcdc173dbfdb2ee141f29823ef8f8eba244c23a90c5c73e82962cc2cd65856942df0ccb'
         'SKIP'
-        '9efa489893cfbfa372d5221b55722ff587b2c2bd8765e9004511a81e688f9d5b37d3fcc7a8b311efd62277a86bba874f8f20541daac84f0a2138b403f23fe02a'
+        'e9611cc83c917f0858c7cc340f50b838c4297b61187ffc8b92f413b57d1729448b6eddcc005ab7d70e282d29125fa2bf8dba7725d9f24c10214b2cd9c775c24d'
         '3532664fb72b458a83dfe494f42e640ddfa4ade8150435f6181cbb50f1f6825335a5cefa2806e64d5229e99175b3adaa3f5e8089a25ea335ab4ba9e23265dd40'
-        '47e4c625013b1d1d2c2bb23ae4006e7ab2a6a119c2dbe94e83de04b236484f8a1fcc2d72603a8168b1f4099f10a61390681a838d5b8aed56215555d2107218c4')
+        'c21f70eb3d0e2363ba33fba88156042cbe4ba464c9e327784c0d1c0c5fe569afd249db5544b624f470e1421ac0b8cef6374ee6651fe9a0951ceed44294f37480'
+        '42df945eedf44fafb1d87199e0ad006810ad1a67773e4ab6ab7f033b9e2f48befed820a02e70803b42234e512f9bbe6b37f9bd0347b4fa52bccbd047d9843544'
+        'db9122da9340e0821ab2898e2030085c788d09f050f410897647e8801fd3a060f6b2e29122a1d07bc8ebc67e951afa8394948d601e9bce2557750ee41aea3bc0'
+        'b8e3f50c2adc43974cd7b56e3ad03f52929a7ad0ab27662c7d24384b7e8c9db6c4dc0c5a87d0c25403eb80c2c4d3ab84f6801b5ccac047a3d6a18b2800f7e5cc'
+        '6d2de01044e0285835bcbc3ae7761ab4a5756eb219ecb37d915324a9ed2186788ff4cafab2d1c739a29d65e8881e25b0dc48cd0bafc454d44aad3972c311d912'
+        '4ab21bca855d4bc5d055fa3df560517f146a98e9f736fe57880c0c9c3bc251a211f0f484b8158dacf487965f18d63e938ebbe0785788b6b92707b9ca12ab5e95'
+        '0e8d94eb340f6de2fc1cf26f18e9e830c27d5c999b277070a06a6bfa8bdd41b60a997bc5e88840bb1d5ac317c2aca2d227ffbc5dbea3084ad44616447268e18f'
+        '935c324a2191515a9ea0a28028eae1132159c1abad7696d100aab3089134540eac252d2a51044b582d811183f6d4be8506af0f127be68b144494c16be1d00815'
+        '8e5bff77af127e0f220cad2b5ba8eef16a4a4ddc2b7a6636255b0f6824e259730d8ebd94a1664f458ae2f93cf6824dfaecee0f94ae5a620de86d05b54d213ac2'
+        'bb8871c32ad11b0a3eb0fe0abc1d3ce92251d83851835af490eaa876851070b1ed59431640dcc3e851e92b8283f9b49192d72e92dc7e6d9d8dc0ae2c47daed5e'
+        '8f15aac50e3746fa8d8b07e7944ebe2968f2fcd9352c6adf1f545bde89ee56540e598bef891ba1f66ef1d06b554a7f3324e6f0f6154ab280df8c2870c5b8e5a4'
+        '21b60ade99eabd5a84ffb3e2677310fd7095f45bf25f335a76ec24956750cc81b34e642dc628b0ac15478fbc7d5d651d106ea42ea5d480d90ac6b243f6f5e996')
 validpgpkeys=('65F7C6B4206BD057A7EB73787180713BE58D1ADC') # VideoLAN Release Signing Key
 
 prepare() {
@@ -33,8 +66,13 @@ prepare() {
 	# checkasm for the gate in build(); wraps are never downloaded here
 	ln -s "${srcdir}/checkasm-v1.2.0" subprojects/checkasm
 
-	# VSX motion compensation (POWER8 and later), ours
-	patch -Np1 -i ../0001-ppc-Add-VSX-motion-compensation-for-8-bpc.patch
+	# VSX code for POWER8 and later, ours: motion compensation, transforms,
+	# film grain, CDEF, loop filter and Wiener filter
+	local _src
+	for _src in "${source[@]}"; do
+		[[ $_src == *.patch ]] || continue
+		patch -Np1 -i "../$_src"
+	done
 }
 
 build() {
@@ -51,6 +89,16 @@ build() {
 		local _jobs
 		_jobs=$(sed -nE 's/.*-j *([0-9]+).*/\1/p' <<<"$MAKEFLAGS")
 		meson test -C build --print-errorlogs --num-processes "${_jobs:-8}"
+
+		# If the C reference functions are left out of the build (trim_dsp,
+		# which a release buildtype turns on), checkasm compares nothing and
+		# still succeeds, so make sure that it did run its tests.
+		local _log=build/meson-logs/testlog.txt
+		if grep -q 'reference functions unavailable' "$_log" ||
+			! grep -qE 'checkasm: all [0-9]+ tests passed' "$_log"; then
+			echo "checkasm did not compare the VSX code with the C code" >&2
+			return 1
+		fi
 	fi
 }
 

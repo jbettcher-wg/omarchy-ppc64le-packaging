@@ -1,0 +1,1318 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 04:55:18 -0600
+Subject: [PATCH 08/12] ppc: Rewrite the VSX CDEF filter, add 16 bpc and the
+ direction search
+
+The filter now covers every bit depth, and the 8 bpc version gets faster:
+
+ - Missing neighbours are 0x8000, as in the C code: larger than any pixel
+   as unsigned and smaller as signed, so finding the minimum and the
+   maximum takes one instruction each instead of four for both.
+ - constrain() uses saturating subtractions, min(p - px, s) -
+   min(px - p, s), of which one term is zero. It needs no sign handling
+   and works for bytes as well.
+ - At 8 bpc, blocks that have all their neighbours, which is most of
+   them, stay in bytes and are filtered 16 pixels at a time. The weighted
+   sum does not fit in int8, but it can be split into two halves that
+   do, and vavgsb adds and halves them without overflow.
+ - Pixels are stored with one instruction per row or per pair of rows
+   instead of one by one.
+ - Rows of the byte buffer are written with a single store each, so the
+   loads of the filter only depend on one store.
+
+The direction search computes all eight partial sums with vectors. The
+order of a direction's sums can be reversed without changing its cost,
+so all of them are sums of rows, or of transposed sums of pairs of
+columns, that are moved up by one more lane each.
+
+checkasm on POWER9:
+ - filter, 8 bpc: 3.5-8.1x over C, 1.2-1.6x over the previous version
+ - filter, 16 bpc: 1.9-6.1x over C (8x8 is 1.9-2.3x, as GCC vectorizes
+   that one)
+ - direction: 4.2-4.5x over C
+Single-threaded decoding of crowd_run 1080p takes 4.75 s instead of
+5.33 s at 10 bpc and 3.87 s instead of 4.2 s at 8 bpc.
+---
+ src/ppc/cdef.h      |   33 +-
+ src/ppc/cdef_tmpl.c | 1206 ++++++++++++++++++++++---------------------
+ 2 files changed, 618 insertions(+), 621 deletions(-)
+
+diff --git a/src/ppc/cdef.h b/src/ppc/cdef.h
+index b794ba53..2a17fcb9 100644
+--- a/src/ppc/cdef.h
++++ b/src/ppc/cdef.h
+@@ -24,6 +24,9 @@
+  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
++#ifndef DAV1D_SRC_PPC_CDEF_H
++#define DAV1D_SRC_PPC_CDEF_H
++
+ #include <stdlib.h>
+ 
+ #include "common/bitdepth.h"
+@@ -32,30 +35,20 @@
+ #include "src/cdef.h"
+ #include "src/cpu.h"
+ 
+-#define cdef_vsx_fn(w, h) \
+-void dav1d_cdef_filter_##w##x##h##_vsx(pixel *const dst, \
+-                                       const ptrdiff_t dst_stride, \
+-                                       const pixel (*left)[2], \
+-                                       const pixel *const top, \
+-                                       const pixel *const bottom, \
+-                                       const int pri_strength, \
+-                                       const int sec_strength, \
+-                                       const int dir, \
+-                                       const int damping, \
+-                                       const enum CdefEdgeFlags edges)
+-
+-cdef_vsx_fn(4, 4);
+-cdef_vsx_fn(4, 8);
+-cdef_vsx_fn(8, 8);
++decl_cdef_fn(BF(dav1d_cdef_filter_4x4, vsx));
++decl_cdef_fn(BF(dav1d_cdef_filter_4x8, vsx));
++decl_cdef_fn(BF(dav1d_cdef_filter_8x8, vsx));
++decl_cdef_dir_fn(BF(dav1d_cdef_find_dir, vsx));
+ 
+ static ALWAYS_INLINE void cdef_dsp_init_ppc(Dav1dCdefDSPContext *const c) {
+     const unsigned flags = dav1d_get_cpu_flags();
+ 
+     if (!(flags & DAV1D_PPC_CPU_FLAG_VSX)) return;
+ 
+-#if BITDEPTH == 8
+-    c->fb[0] = dav1d_cdef_filter_8x8_vsx;
+-    c->fb[1] = dav1d_cdef_filter_4x8_vsx;
+-    c->fb[2] = dav1d_cdef_filter_4x4_vsx;
+-#endif
++    c->dir = BF(dav1d_cdef_find_dir, vsx);
++    c->fb[0] = BF(dav1d_cdef_filter_8x8, vsx);
++    c->fb[1] = BF(dav1d_cdef_filter_4x8, vsx);
++    c->fb[2] = BF(dav1d_cdef_filter_4x4, vsx);
+ }
++
++#endif /* DAV1D_SRC_PPC_CDEF_H */
+diff --git a/src/ppc/cdef_tmpl.c b/src/ppc/cdef_tmpl.c
+index 6ef87ad4..fb073a37 100644
+--- a/src/ppc/cdef_tmpl.c
++++ b/src/ppc/cdef_tmpl.c
+@@ -24,613 +24,617 @@
+  * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+  */
+ 
++#include "config.h"
++
++#include <string.h>
++
++#include "common/attributes.h"
++#include "common/intops.h"
+ #include "src/ppc/dav1d_types.h"
+ #include "src/ppc/cdef.h"
+ 
+-#if BITDEPTH == 8
+-static inline i16x8 vconstrain(const i16x8 diff, const int16_t threshold,
+-                               const uint16_t shift)
+-{
+-    const i16x8 zero = vec_splat_s16(0);
+-    if (!threshold) return zero;
+-    const i16x8 abs_diff = vec_abs(diff);
+-    const b16x8 mask = vec_cmplt(diff, zero);
+-    const i16x8 thr = vec_splats(threshold);
+-    const i16x8 sub = vec_sub(thr, vec_sra(abs_diff, vec_splats(shift)));
+-    const i16x8 max = vec_max(zero, sub);
+-    const i16x8 min = vec_min(abs_diff, max);
+-    const i16x8 neg = vec_sub(zero, min);
+-    return vec_sel(min, neg, mask);
++/*
++ * CDEF, VSX (ISA 2.07, POWER8 and later).
++ *
++ * The block and a border of two pixels are copied to a buffer, as the filter
++ * reads unfiltered neighbours. Missing ones are set to 0x8000: that is larger
++ * than any pixel when it is unsigned, smaller when it is signed, and too far
++ * from any pixel to contribute, so it never affects the result. At 8 bpc,
++ * blocks that have all their neighbours use a buffer of bytes instead and
++ * filter 16 pixels at a time.
++ *
++ * constrain() clamps the difference to a neighbour to [-s, s] where
++ * s = max(0, strength - (|difference| >> shift)). Both signs of the
++ * difference are computed with saturating subtractions; one of them is zero.
++ */
++
++/* pixels per row of the buffer, for bytes as well as for int16 */
++#define TMP_STRIDE 16
++#define TMP_BORDER 2
++
++/* Pixel offsets of both passes in each direction. Pass 0 comes first; the
++ * primary taps use dir + 2, the secondary ones dir + 4 and dir. */
++static const int8_t directions[2 + 8 + 2][2] = {
++    {  1 * TMP_STRIDE + 0,  2 * TMP_STRIDE + 0 }, // 6
++    {  1 * TMP_STRIDE + 0,  2 * TMP_STRIDE - 1 }, // 7
++    { -1 * TMP_STRIDE + 1, -2 * TMP_STRIDE + 2 }, // 0
++    {  0 * TMP_STRIDE + 1, -1 * TMP_STRIDE + 2 }, // 1
++    {  0 * TMP_STRIDE + 1,  0 * TMP_STRIDE + 2 }, // 2
++    {  0 * TMP_STRIDE + 1,  1 * TMP_STRIDE + 2 }, // 3
++    {  1 * TMP_STRIDE + 1,  2 * TMP_STRIDE + 2 }, // 4
++    {  1 * TMP_STRIDE + 0,  2 * TMP_STRIDE + 1 }, // 5
++    {  1 * TMP_STRIDE + 0,  2 * TMP_STRIDE + 0 }, // 6
++    {  1 * TMP_STRIDE + 0,  2 * TMP_STRIDE - 1 }, // 7
++    { -1 * TMP_STRIDE + 1, -2 * TMP_STRIDE + 2 }, // 0
++    {  0 * TMP_STRIDE + 1, -1 * TMP_STRIDE + 2 }, // 1
++};
++
++static ALWAYS_INLINE uint32_t rd32(const void *const p) {
++    uint32_t v; memcpy(&v, p, sizeof(v)); return v;
++}
++static ALWAYS_INLINE uint64_t rd64(const void *const p) {
++    uint64_t v; memcpy(&v, p, sizeof(v)); return v;
++}
++static ALWAYS_INLINE void wr32(void *const p, const uint32_t v) {
++    memcpy(p, &v, sizeof(v));
++}
++static ALWAYS_INLINE void wr64(void *const p, const uint64_t v) {
++    memcpy(p, &v, sizeof(v));
+ }
+ 
+-static inline void copy4xN(uint16_t *tmp,
+-                           const uint8_t *src, const ptrdiff_t src_stride,
+-                           const uint8_t (*left)[2], const uint8_t *const top,
+-                           const uint8_t *const bottom, const int w, const int h,
+-                           const enum CdefEdgeFlags edges)
+-{
+-    const u16x8 fill = vec_splats((uint16_t)INT16_MAX);
+-
+-    u16x8 l0;
+-    u16x8 l1;
+-
+-    int y_start = -2, y_end = h + 2;
+-
+-    // Copy top and bottom first
+-    if (!(edges & CDEF_HAVE_TOP)) {
+-        l0 = fill;
+-        l1 = fill;
+-        y_start = 0;
+-    } else {
+-        l0 = u8h_to_u16(vec_vsx_ld(0, top + 0 * src_stride - 2));
+-        l1 = u8h_to_u16(vec_vsx_ld(0, top + 1 * src_stride - 2));
+-    }
+-
+-    vec_st(l0, 0, tmp - 2 * 8);
+-    vec_st(l1, 0, tmp - 1 * 8);
+-
+-    if (!(edges & CDEF_HAVE_BOTTOM)) {
+-        l0 = fill;
+-        l1 = fill;
+-        y_end -= 2;
+-    } else {
+-        l0 = u8h_to_u16(vec_vsx_ld(0, bottom + 0 * src_stride - 2));
+-        l1 = u8h_to_u16(vec_vsx_ld(0, bottom + 1 * src_stride - 2));
+-    }
+-
+-    vec_st(l0, 0, tmp + (h + 0) * 8);
+-    vec_st(l1, 0, tmp + (h + 1) * 8);
+-
+-    int y_with_left_edge = 0;
+-    if (!(edges & CDEF_HAVE_LEFT)) {
+-        u16x8 l = u8h_to_u16(vec_vsx_ld(0, src));
+-        vec_vsx_st(l, 0, tmp + 2);
+-
+-        y_with_left_edge = 1;
+-    }
+-
+-    for (int y = y_with_left_edge; y < h; y++) {
+-        u16x8 l = u8h_to_u16(vec_vsx_ld(0, src - 2 + y * src_stride));
+-        vec_st(l, 0, tmp + y * 8);
+-    }
+-
+-    if (!(edges & CDEF_HAVE_LEFT)) {
+-        for (int y = y_start; y < y_end; y++) {
+-            tmp[y * 8] = INT16_MAX;
+-            tmp[1 + y * 8] = INT16_MAX;
+-        }
+-    } else {
+-        for (int y = 0; y < h; y++) {
+-            tmp[y * 8] = left[y][0];
+-            tmp[1 + y * 8] = left[y][1];
+-        }
+-    }
+-    if (!(edges & CDEF_HAVE_RIGHT)) {
+-        for (int y = y_start; y < y_end; y++) {
+-            tmp[- 2 + (y + 1) * 8] = INT16_MAX;
+-            tmp[- 1 + (y + 1) * 8] = INT16_MAX;
+-        }
+-    }
+-}
+-
+-static inline void copy8xN(uint16_t *tmp,
+-                           const uint8_t *src, const ptrdiff_t src_stride,
+-                           const uint8_t (*left)[2], const uint8_t *const top,
+-                           const uint8_t *const bottom, const int w, const int h,
+-                           const enum CdefEdgeFlags edges)
+-{
+-    const u16x8 fill = vec_splats((uint16_t)INT16_MAX);
+-
+-    u16x8 l0h, l0l;
+-    u16x8 l1h, l1l;
+-
+-    int y_start = -2, y_end = h + 2;
+-
+-    // Copy top and bottom first
+-    if (!(edges & CDEF_HAVE_TOP)) {
+-        l0h = fill;
+-        l0l = fill;
+-        l1h = fill;
+-        l1l = fill;
+-        y_start = 0;
+-    } else {
+-        u8x16 l0 = vec_vsx_ld(0, top + 0 * src_stride - 2);
+-        u8x16 l1 = vec_vsx_ld(0, top + 1 * src_stride - 2);
+-        l0h = u8h_to_u16(l0);
+-        l0l = u8l_to_u16(l0);
+-        l1h = u8h_to_u16(l1);
+-        l1l = u8l_to_u16(l1);
+-    }
+-
+-    vec_st(l0h, 0, tmp - 4 * 8);
+-    vec_st(l0l, 0, tmp - 3 * 8);
+-    vec_st(l1h, 0, tmp - 2 * 8);
+-    vec_st(l1l, 0, tmp - 1 * 8);
+-
+-    if (!(edges & CDEF_HAVE_BOTTOM)) {
+-        l0h = fill;
+-        l0l = fill;
+-        l1h = fill;
+-        l1l = fill;
+-        y_end -= 2;
+-    } else {
+-        u8x16 l0 = vec_vsx_ld(0, bottom + 0 * src_stride - 2);
+-        u8x16 l1 = vec_vsx_ld(0, bottom + 1 * src_stride - 2);
+-        l0h = u8h_to_u16(l0);
+-        l0l = u8l_to_u16(l0);
+-        l1h = u8h_to_u16(l1);
+-        l1l = u8l_to_u16(l1);
+-    }
+-
+-    vec_st(l0h, 0, tmp + (h + 0) * 16);
+-    vec_st(l0l, 0, tmp + (h + 0) * 16 + 8);
+-    vec_st(l1h, 0, tmp + (h + 1) * 16);
+-    vec_st(l1l, 0, tmp + (h + 1) * 16 + 8);
+-
+-    int y_with_left_edge = 0;
+-    if (!(edges & CDEF_HAVE_LEFT)) {
+-        u8x16 l = vec_vsx_ld(0, src);
+-        u16x8 lh = u8h_to_u16(l);
+-        u16x8 ll = u8l_to_u16(l);
+-        vec_vsx_st(lh, 0, tmp + 2);
+-        vec_vsx_st(ll, 0, tmp + 8 + 2);
+-
+-        y_with_left_edge = 1;
+-    }
+-
+-    for (int y = y_with_left_edge; y < h; y++) {
+-        u8x16 l = vec_vsx_ld(0, src - 2 + y * src_stride);
+-        u16x8 lh = u8h_to_u16(l);
+-        u16x8 ll = u8l_to_u16(l);
+-        vec_st(lh, 0, tmp + y * 16);
+-        vec_st(ll, 0, tmp + 8 + y * 16);
+-    }
+-
+-    if (!(edges & CDEF_HAVE_LEFT)) {
+-        for (int y = y_start; y < y_end; y++) {
+-            tmp[y * 16] = INT16_MAX;
+-            tmp[1 + y * 16] = INT16_MAX;
+-        }
+-    } else {
+-        for (int y = 0; y < h; y++) {
+-            tmp[y * 16] = left[y][0];
+-            tmp[1 + y * 16] = left[y][1];
+-        }
+-    }
+-    if (!(edges & CDEF_HAVE_RIGHT)) {
+-        for (int y = y_start; y < y_end; y++) {
+-            tmp[- 6 + (y + 1) * 16] = INT16_MAX;
+-            tmp[- 5 + (y + 1) * 16] = INT16_MAX;
+-        }
+-    }
+-}
+-
+-static inline i16x8 max_mask(i16x8 a, i16x8 b) {
+-    const i16x8 I16X8_INT16_MAX = vec_splats((int16_t)INT16_MAX);
+-
+-    const b16x8 mask = vec_cmpeq(a, I16X8_INT16_MAX);
+-
+-    const i16x8 val = vec_sel(a, b, mask);
+-
+-    return vec_max(val, b);
+-}
+-
+-#define LOAD_PIX(addr) \
+-    const i16x8 px = (i16x8)vec_vsx_ld(0, addr); \
+-    i16x8 sum = vec_splat_s16(0);
+-
+-#define LOAD_PIX4(addr) \
+-    const i16x8 a = (i16x8)vec_vsx_ld(0, addr); \
+-    const i16x8 b = (i16x8)vec_vsx_ld(0, addr + 8); \
+-    const i16x8 px = vec_xxpermdi(a, b, 0); \
+-    i16x8 sum = vec_splat_s16(0);
+-
+-#define LOAD_DIR(p, addr, o0, o1) \
+-    const i16x8 p ## 0 = (i16x8)vec_vsx_ld(0, addr + o0); \
+-    const i16x8 p ## 1 = (i16x8)vec_vsx_ld(0, addr - o0); \
+-    const i16x8 p ## 2 = (i16x8)vec_vsx_ld(0, addr + o1); \
+-    const i16x8 p ## 3 = (i16x8)vec_vsx_ld(0, addr - o1);
+-
+-#define LOAD_DIR4(p, addr, o0, o1) \
+-    LOAD_DIR(p ## a, addr, o0, o1) \
+-    LOAD_DIR(p ## b, addr + 8, o0, o1) \
+-    const i16x8 p ## 0 = vec_xxpermdi(p ## a ## 0, p ## b ## 0, 0); \
+-    const i16x8 p ## 1 = vec_xxpermdi(p ## a ## 1, p ## b ## 1, 0); \
+-    const i16x8 p ## 2 = vec_xxpermdi(p ## a ## 2, p ## b ## 2, 0); \
+-    const i16x8 p ## 3 = vec_xxpermdi(p ## a ## 3, p ## b ## 3, 0);
+-
+-#define CONSTRAIN(p, strength, shift) \
+-    const i16x8 p ## _d0 = vec_sub(p ## 0, px); \
+-    const i16x8 p ## _d1 = vec_sub(p ## 1, px); \
+-    const i16x8 p ## _d2 = vec_sub(p ## 2, px); \
+-    const i16x8 p ## _d3 = vec_sub(p ## 3, px); \
+-\
+-    i16x8 p ## _c0 = vconstrain(p ## _d0, strength, shift); \
+-    i16x8 p ## _c1 = vconstrain(p ## _d1, strength, shift); \
+-    i16x8 p ## _c2 = vconstrain(p ## _d2, strength, shift); \
+-    i16x8 p ## _c3 = vconstrain(p ## _d3, strength, shift);
+-
+-#define SETUP_MINMAX \
+-    i16x8 max = px; \
+-    i16x8 min = px; \
+-
+-#define MIN_MAX(p) \
+-    max = max_mask(p ## 0, max); \
+-    min = vec_min(p ## 0, min); \
+-    max = max_mask(p ## 1, max); \
+-    min = vec_min(p ## 1, min); \
+-    max = max_mask(p ## 2, max); \
+-    min = vec_min(p ## 2, min); \
+-    max = max_mask(p ## 3, max); \
+-    min = vec_min(p ## 3, min);
+-
+-#define MAKE_TAPS \
+-    const int16_t tap_odd = (pri_strength >> bitdepth_min_8) & 1; \
+-    const i16x8 tap0 = vec_splats((int16_t)(4 - tap_odd)); \
+-    const i16x8 tap1 = vec_splats((int16_t)(2 + tap_odd));
+-
+-#define PRI_0_UPDATE_SUM(p) \
+-    sum = vec_madd(tap0, p ## _c0, sum); \
+-    sum = vec_madd(tap0, p ## _c1, sum); \
+-    sum = vec_madd(tap1, p ## _c2, sum); \
+-    sum = vec_madd(tap1, p ## _c3, sum);
+-
+-#define UPDATE_SUM(p) \
+-    const i16x8 p ## sum0 = vec_add(p ## _c0, p ## _c1); \
+-    const i16x8 p ## sum1 = vec_add(p ## _c2, p ## _c3); \
+-    sum = vec_add(sum, p ## sum0); \
+-    sum = vec_add(sum, p ## sum1);
+-
+-#define SEC_0_UPDATE_SUM(p) \
+-    sum = vec_madd(vec_splat_s16(2), p ## _c0, sum); \
+-    sum = vec_madd(vec_splat_s16(2), p ## _c1, sum); \
+-    sum = vec_madd(vec_splat_s16(2), p ## _c2, sum); \
+-    sum = vec_madd(vec_splat_s16(2), p ## _c3, sum);
+-
+-#define BIAS \
+-    i16x8 bias = vec_and((i16x8)vec_cmplt(sum, vec_splat_s16(0)), vec_splat_s16(1)); \
+-    bias = vec_sub(vec_splat_s16(8), bias); \
+-
+-#define STORE4 \
+-    dst[0] = vdst[0]; \
+-    dst[1] = vdst[1]; \
+-    dst[2] = vdst[2]; \
+-    dst[3] = vdst[3]; \
+-\
+-    tmp += 8; \
+-    dst += PXSTRIDE(dst_stride); \
+-    dst[0] = vdst[4]; \
+-    dst[1] = vdst[5]; \
+-    dst[2] = vdst[6]; \
+-    dst[3] = vdst[7]; \
+-\
+-    tmp += 8; \
+-    dst += PXSTRIDE(dst_stride);
+-
+-#define STORE4_CLAMPED \
+-    BIAS \
+-    i16x8 unclamped = vec_add(px, vec_sra(vec_add(sum, bias), vec_splat_u16(4))); \
+-    i16x8 vdst = vec_max(vec_min(unclamped, max), min); \
+-    STORE4
+-
+-#define STORE4_UNCLAMPED \
+-    BIAS \
+-    i16x8 vdst = vec_add(px, vec_sra(vec_add(sum, bias), vec_splat_u16(4))); \
+-    STORE4
+-
+-#define STORE8 \
+-    dst[0] = vdst[0]; \
+-    dst[1] = vdst[1]; \
+-    dst[2] = vdst[2]; \
+-    dst[3] = vdst[3]; \
+-    dst[4] = vdst[4]; \
+-    dst[5] = vdst[5]; \
+-    dst[6] = vdst[6]; \
+-    dst[7] = vdst[7]; \
+-\
+-    tmp += 16; \
+-    dst += PXSTRIDE(dst_stride);
+-
+-#define STORE8_CLAMPED \
+-    BIAS \
+-    i16x8 unclamped = vec_add(px, vec_sra(vec_add(sum, bias), vec_splat_u16(4))); \
+-    i16x8 vdst = vec_max(vec_min(unclamped, max), min); \
+-    STORE8
+-
+-#define STORE8_UNCLAMPED \
+-    BIAS \
+-    i16x8 vdst = vec_add(px, vec_sra(vec_add(sum, bias), vec_splat_u16(4))); \
+-    STORE8
+-
+-#define DIRECTIONS(w, tmp_stride) \
+-    static const int8_t cdef_directions##w[8 /* dir */][2 /* pass */] = { \
+-        { -1 * tmp_stride + 1, -2 * tmp_stride + 2 }, \
+-        {  0 * tmp_stride + 1, -1 * tmp_stride + 2 }, \
+-        {  0 * tmp_stride + 1,  0 * tmp_stride + 2 }, \
+-        {  0 * tmp_stride + 1,  1 * tmp_stride + 2 }, \
+-        {  1 * tmp_stride + 1,  2 * tmp_stride + 2 }, \
+-        {  1 * tmp_stride + 0,  2 * tmp_stride + 1 }, \
+-        {  1 * tmp_stride + 0,  2 * tmp_stride + 0 }, \
+-        {  1 * tmp_stride + 0,  2 * tmp_stride - 1 } \
+-    };
+-
+-DIRECTIONS(4, 8)
+-DIRECTIONS(8, 16)
+-
+-static inline void
+-filter_4xN(pixel *dst, const ptrdiff_t dst_stride,
+-           const pixel (*left)[2], const pixel *const top,
+-           const pixel *const bottom, const int w, const int h,
+-           const int pri_strength, const int sec_strength, const int dir,
+-           const int pri_shift, const int sec_shift,
+-           const enum CdefEdgeFlags edges, uint16_t *tmp)
+-{
+-    const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
+-    const int off1 = cdef_directions4[dir][0];
+-    const int off1_1 = cdef_directions4[dir][1];
+-
+-    const int off2 = cdef_directions4[(dir + 2) & 7][0];
+-    const int off3 = cdef_directions4[(dir + 6) & 7][0];
+-
+-    const int off2_1 = cdef_directions4[(dir + 2) & 7][1];
+-    const int off3_1 = cdef_directions4[(dir + 6) & 7][1];
+-
+-    MAKE_TAPS
+-
+-    for (int y = 0; y < h / 2; y++) {
+-        LOAD_PIX4(tmp)
+-
+-        SETUP_MINMAX
+-
+-        // Primary pass
+-        LOAD_DIR4(p, tmp, off1, off1_1)
+-
+-        CONSTRAIN(p, pri_strength, pri_shift)
+-
+-        MIN_MAX(p)
+-
+-        PRI_0_UPDATE_SUM(p)
+-
+-        // Secondary pass 1
+-        LOAD_DIR4(s, tmp, off2, off3)
+-
+-        CONSTRAIN(s, sec_strength, sec_shift)
+-
+-        MIN_MAX(s)
+-
+-        SEC_0_UPDATE_SUM(s)
+-
+-        // Secondary pass 2
+-        LOAD_DIR4(s2, tmp, off2_1, off3_1)
+-
+-        CONSTRAIN(s2, sec_strength, sec_shift)
+-
+-        MIN_MAX(s2)
+-
+-        UPDATE_SUM(s2)
+-
+-        // Store
+-        STORE4_CLAMPED
+-    }
+-}
+-
+-static inline void
+-filter_4xN_pri(pixel *dst, const ptrdiff_t dst_stride,
+-           const pixel (*left)[2], const pixel *const top,
+-           const pixel *const bottom, const int w, const int h,
+-           const int pri_strength, const int dir,
+-           const int pri_shift, const enum CdefEdgeFlags edges,
+-           uint16_t *tmp)
+-{
+-    const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
+-    const int off1 = cdef_directions4[dir][0];
+-    const int off1_1 = cdef_directions4[dir][1];
+-
+-    MAKE_TAPS
+-
+-    for (int y = 0; y < h / 2; y++) {
+-        LOAD_PIX4(tmp)
+-
+-        // Primary pass
+-        LOAD_DIR4(p, tmp, off1, off1_1)
+-
+-        CONSTRAIN(p, pri_strength, pri_shift)
+-
+-        PRI_0_UPDATE_SUM(p)
+-
+-        STORE4_UNCLAMPED
+-    }
+-}
+-
+-static inline void
+-filter_4xN_sec(pixel *dst, const ptrdiff_t dst_stride,
+-           const pixel (*left)[2], const pixel *const top,
+-           const pixel *const bottom, const int w, const int h,
+-           const int sec_strength, const int dir,
+-           const int sec_shift, const enum CdefEdgeFlags edges,
+-           uint16_t *tmp)
+-{
+-    const int off2 = cdef_directions4[(dir + 2) & 7][0];
+-    const int off3 = cdef_directions4[(dir + 6) & 7][0];
+-
+-    const int off2_1 = cdef_directions4[(dir + 2) & 7][1];
+-    const int off3_1 = cdef_directions4[(dir + 6) & 7][1];
+-
+-    for (int y = 0; y < h / 2; y++) {
+-        LOAD_PIX4(tmp)
+-        // Secondary pass 1
+-        LOAD_DIR4(s, tmp, off2, off3)
+-
+-        CONSTRAIN(s, sec_strength, sec_shift)
+-
+-        SEC_0_UPDATE_SUM(s)
+-
+-        // Secondary pass 2
+-        LOAD_DIR4(s2, tmp, off2_1, off3_1)
+-
+-        CONSTRAIN(s2, sec_strength, sec_shift)
+-
+-        UPDATE_SUM(s2)
+-
+-        STORE4_UNCLAMPED
+-    }
+-}
+-
+-static inline void
+-filter_8xN(pixel *dst, const ptrdiff_t dst_stride,
+-           const pixel (*left)[2], const pixel *const top,
+-           const pixel *const bottom, const int w, const int h,
+-           const int pri_strength, const int sec_strength, const int dir,
+-           const int pri_shift, const int sec_shift, const enum CdefEdgeFlags edges,
+-           uint16_t *tmp)
+-{
+-    const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
+-
+-    const int off1 = cdef_directions8[dir][0];
+-    const int off1_1 = cdef_directions8[dir][1];
+-
+-    const int off2 = cdef_directions8[(dir + 2) & 7][0];
+-    const int off3 = cdef_directions8[(dir + 6) & 7][0];
+-
+-    const int off2_1 = cdef_directions8[(dir + 2) & 7][1];
+-    const int off3_1 = cdef_directions8[(dir + 6) & 7][1];
+-
+-    MAKE_TAPS
+-
+-    for (int y = 0; y < h; y++) {
+-        LOAD_PIX(tmp)
+-
+-        SETUP_MINMAX
+-
+-        // Primary pass
+-        LOAD_DIR(p, tmp, off1, off1_1)
+-
+-        CONSTRAIN(p, pri_strength, pri_shift)
+-
+-        MIN_MAX(p)
+-
+-        PRI_0_UPDATE_SUM(p)
+-
+-        // Secondary pass 1
+-        LOAD_DIR(s, tmp, off2, off3)
+-
+-        CONSTRAIN(s, sec_strength, sec_shift)
+-
+-        MIN_MAX(s)
+-
+-        SEC_0_UPDATE_SUM(s)
+-
+-        // Secondary pass 2
+-        LOAD_DIR(s2, tmp, off2_1, off3_1)
+-
+-        CONSTRAIN(s2, sec_strength, sec_shift)
+-
+-        MIN_MAX(s2)
+-
+-        UPDATE_SUM(s2)
+-
+-        // Store
+-        STORE8_CLAMPED
+-    }
+-
+-}
+-
+-static inline void
+-filter_8xN_pri(pixel *dst, const ptrdiff_t dst_stride,
+-           const pixel (*left)[2], const pixel *const top,
+-           const pixel *const bottom, const int w, const int h,
+-           const int pri_strength, const int dir,
+-           const int pri_shift, const enum CdefEdgeFlags edges,
+-           uint16_t *tmp)
+-{
+-    const int bitdepth_min_8 = bitdepth_from_max(bitdepth_max) - 8;
+-    const int off1 = cdef_directions8[dir][0];
+-    const int off1_1 = cdef_directions8[dir][1];
+-
+-    MAKE_TAPS
+-
+-    for (int y = 0; y < h; y++) {
+-        LOAD_PIX(tmp)
+-
+-        // Primary pass
+-        LOAD_DIR(p, tmp, off1, off1_1)
+-
+-        CONSTRAIN(p, pri_strength, pri_shift)
+-
+-        PRI_0_UPDATE_SUM(p)
+-
+-        STORE8_UNCLAMPED
+-    }
+-}
+-
+-static inline void
+-filter_8xN_sec(pixel *dst, const ptrdiff_t dst_stride,
+-           const pixel (*left)[2], const pixel *const top,
+-           const pixel *const bottom, const int w, const int h,
+-           const int sec_strength, const int dir,
+-           const int sec_shift, const enum CdefEdgeFlags edges,
+-           uint16_t *tmp)
+-{
+-    const int off2 = cdef_directions8[(dir + 2) & 7][0];
+-    const int off3 = cdef_directions8[(dir + 6) & 7][0];
+-
+-    const int off2_1 = cdef_directions8[(dir + 2) & 7][1];
+-    const int off3_1 = cdef_directions8[(dir + 6) & 7][1];
+-
+-    for (int y = 0; y < h; y++) {
+-        LOAD_PIX(tmp)
+-
+-        // Secondary pass 1
+-        LOAD_DIR(s, tmp, off2, off3)
+-
+-        CONSTRAIN(s, sec_strength, sec_shift)
+-
+-        SEC_0_UPDATE_SUM(s)
+-
+-        // Secondary pass 2
+-        LOAD_DIR(s2, tmp, off2_1, off3_1)
+-
+-        CONSTRAIN(s2, sec_strength, sec_shift)
+-
+-        UPDATE_SUM(s2)
+-
+-        STORE8_UNCLAMPED
+-    }
+-}
+-
+-#define cdef_fn(w, h, tmp_stride) \
+-void dav1d_cdef_filter_##w##x##h##_vsx(pixel *const dst, \
+-                                       const ptrdiff_t dst_stride, \
+-                                       const pixel (*left)[2], \
+-                                       const pixel *const top, \
+-                                       const pixel *const bottom, \
+-                                       const int pri_strength, \
+-                                       const int sec_strength, \
+-                                       const int dir, \
+-                                       const int damping, \
+-                                       const enum CdefEdgeFlags edges) \
+-{ \
+-    ALIGN_STK_16(uint16_t, tmp_buf, 12 * tmp_stride + 8,); \
+-    uint16_t *tmp = tmp_buf + 2 * tmp_stride + 2; \
+-    copy##w##xN(tmp - 2, dst, dst_stride, left, top, bottom, w, h, edges); \
+-    if (pri_strength) { \
+-        const int pri_shift = imax(0, damping - ulog2(pri_strength)); \
+-        if (sec_strength) { \
+-            const int sec_shift = damping - ulog2(sec_strength); \
+-            filter_##w##xN(dst, dst_stride, left, top, bottom, w, h, pri_strength, \
+-                           sec_strength, dir, pri_shift, sec_shift, edges, tmp); \
+-        } else { \
+-            filter_##w##xN_pri(dst, dst_stride, left, top, bottom, w, h, pri_strength, \
+-                               dir, pri_shift, edges, tmp); \
+-        } \
+-    } else { \
+-        const int sec_shift = damping - ulog2(sec_strength); \
+-        filter_##w##xN_sec(dst, dst_stride, left, top, bottom, w, h, sec_strength, \
+-                           dir, sec_shift, edges, tmp); \
++/* ---------------------------------------------------------------------- */
++/* filter                                                                  */
++
++/* Both versions of the filter share everything but the element type V, which
++ * constrain() and LOAD() handle and which decides how to find the maximum. */
++#define MINMAX(p) do { \
++    if (pri && sec) { \
++        min = vec_min(min, p); \
++        max = MAX(max, p); \
+     } \
++} while (0)
++
++/* the sum of both primary taps of pass k */
++#define PRI_PASS(k, sum) do { \
++    const int o_ = directions[dir + 2][k]; \
++    const V p0_ = LOAD(o_), p1_ = LOAD(-o_); \
++    sum = vec_add(constrain(p0_, px, pri_s, pri_sh), \
++                  constrain(p1_, px, pri_s, pri_sh)); \
++    MINMAX(p0_); MINMAX(p1_); \
++} while (0)
++
++/* the sum of all four secondary taps of pass k */
++#define SEC_PASS(k, sum) do { \
++    const int o0_ = directions[dir + 4][k], o1_ = directions[dir][k]; \
++    const V s0_ = LOAD(o0_), s1_ = LOAD(-o0_); \
++    const V s2_ = LOAD(o1_), s3_ = LOAD(-o1_); \
++    sum = vec_add(vec_add(constrain(s0_, px, sec_s, sec_sh), \
++                          constrain(s1_, px, sec_s, sec_sh)), \
++                  vec_add(constrain(s2_, px, sec_s, sec_sh), \
++                          constrain(s3_, px, sec_s, sec_sh))); \
++    MINMAX(s0_); MINMAX(s1_); MINMAX(s2_); MINMAX(s3_); \
++} while (0)
++
++static ALWAYS_INLINE i16x8 constrain16(const u16x8 p, const u16x8 px,
++                                       const u16x8 strength, const u16x8 shift)
++{
++    const u16x8 a = vec_subs(p, px), b = vec_subs(px, p);
++    const u16x8 s = vec_subs(strength, vec_sr(vec_or(a, b), shift));
++    return (i16x8) vec_sub(vec_min(a, s), vec_min(b, s));
+ }
+ 
+-cdef_fn(4, 4, 8);
+-cdef_fn(4, 8, 8);
+-cdef_fn(8, 8, 16);
++static ALWAYS_INLINE u16x8 load16(const uint16_t *const p, const int w) {
++    if (w == 8) return vec_xl(0, p);
++    const u64x2 v = { rd64(p), rd64(p + TMP_STRIDE) };
++    return (u16x8) v;
++}
++
++static ALWAYS_INLINE void store16(pixel *const dst, const ptrdiff_t stride,
++                                  const u16x8 v, const int w)
++{
++#if BITDEPTH == 8
++    const u8x16 b = vec_pack(v, v);
++    if (w == 8) {
++        wr64(dst, vec_extract((u64x2) b, 0));
++    } else {
++        wr32(dst, vec_extract((u32x4) b, 0));
++        wr32(dst + stride, vec_extract((u32x4) b, 1));
++    }
++#else
++    if (w == 8) {
++        vec_xst(v, 0, dst);
++    } else {
++        wr64(dst, vec_extract((u64x2) v, 0));
++        wr64(dst + stride, vec_extract((u64x2) v, 1));
++    }
+ #endif
++}
++
++/* 8 pixels at a time, one row of 8 or two rows of 4 */
++static ALWAYS_INLINE void
++filter16(pixel *dst, const ptrdiff_t stride, const uint16_t *tmp,
++         const int pri_strength, const int sec_strength, const int dir,
++         const int pri_shift, const int sec_shift, const int w, int h,
++         const int pri, const int sec, const int bitdepth_min_8)
++{
++    typedef u16x8 V;
++#define LOAD(off) load16(tmp + (off), w)
++#define MAX(a, b) (u16x8) vec_max((i16x8) (a), (i16x8) (b))
++#define constrain constrain16
++    const int odd = (pri_strength >> bitdepth_min_8) & 1;
++    const i16x8 tap0 = vec_splats((int16_t) (4 - odd));
++    const i16x8 tap1 = vec_splats((int16_t) (2 + odd));
++    const u16x8 pri_s = vec_splats((uint16_t) pri_strength);
++    const u16x8 sec_s = vec_splats((uint16_t) sec_strength);
++    const u16x8 pri_sh = vec_splats((uint16_t) pri_shift);
++    const u16x8 sec_sh = vec_splats((uint16_t) sec_shift);
++    const i16x8 mul = vec_splats((int16_t) (1 << 11));
++    const u16x8 fifteen = vec_splat_u16(15);
++    const int rows = 8 / w;
++
++    do {
++        const u16x8 px = LOAD(0);
++        u16x8 min = px, max = px;
++        i16x8 sum = vec_splat_s16(0);
++
++        if (pri) {
++            i16x8 p0, p1;
++            PRI_PASS(0, p0);
++            PRI_PASS(1, p1);
++            sum = vec_mladd(p1, tap1, vec_mladd(p0, tap0, sum));
++        }
++        if (sec) {
++            i16x8 s0, s1;
++            SEC_PASS(0, s0);
++            SEC_PASS(1, s1);
++            sum = vec_add(sum, vec_add(vec_add(s0, s0), s1));
++        }
++
++        /* px + ((sum - (sum < 0) + 8) >> 4) */
++        sum = vec_add(sum, vec_sra(sum, fifteen));
++        i16x8 v = vec_mradds(sum, mul, (i16x8) px);
++        if (pri && sec)
++            v = vec_min(vec_max(v, (i16x8) min), (i16x8) max);
++        store16(dst, stride, (u16x8) v, w);
++
++        dst += rows * stride;
++        tmp += rows * TMP_STRIDE;
++    } while (h -= rows);
++#undef LOAD
++#undef MAX
++#undef constrain
++}
++
++#if BITDEPTH == 8
++
++static ALWAYS_INLINE i8x16 constrain8(const u8x16 p, const u8x16 px,
++                                      const u8x16 strength, const u8x16 shift)
++{
++    const u8x16 a = vec_subs(p, px), b = vec_subs(px, p);
++    const u8x16 s = vec_subs(strength, vec_sr(vec_or(a, b), shift));
++    return (i8x16) vec_sub(vec_min(a, s), vec_min(b, s));
++}
++
++static ALWAYS_INLINE u8x16 load8(const uint8_t *const p, const int w) {
++    if (w == 8) {
++        const u64x2 v = { rd64(p), rd64(p + TMP_STRIDE) };
++        return (u8x16) v;
++    }
++    const u32x4 v = { rd32(p + 0 * TMP_STRIDE), rd32(p + 1 * TMP_STRIDE),
++                      rd32(p + 2 * TMP_STRIDE), rd32(p + 3 * TMP_STRIDE) };
++    return (u8x16) v;
++}
++
++static ALWAYS_INLINE void store8(pixel *const dst, const ptrdiff_t stride,
++                                 const u8x16 v, const int w)
++{
++    if (w == 8) {
++        wr64(dst, vec_extract((u64x2) v, 0));
++        wr64(dst + stride, vec_extract((u64x2) v, 1));
++    } else {
++        wr32(dst + 0 * stride, vec_extract((u32x4) v, 0));
++        wr32(dst + 1 * stride, vec_extract((u32x4) v, 1));
++        wr32(dst + 2 * stride, vec_extract((u32x4) v, 2));
++        wr32(dst + 3 * stride, vec_extract((u32x4) v, 3));
++    }
++}
++
++/* 16 pixels at a time, two rows of 8 or four rows of 4 */
++static ALWAYS_INLINE void
++filter8(pixel *dst, const ptrdiff_t stride, const uint8_t *tmp,
++        const int pri_strength, const int sec_strength, const int dir,
++        const int pri_shift, const int sec_shift, const int w, int h,
++        const int pri, const int sec)
++{
++    typedef u8x16 V;
++#define LOAD(off) load8(tmp + (off), w)
++#define MAX(a, b) vec_max(a, b)
++#define constrain constrain8
++    const int odd = pri_strength & 1;
++    const u8x16 pri_s = vec_splats((uint8_t) pri_strength);
++    const u8x16 sec_s = vec_splats((uint8_t) sec_strength);
++    const u8x16 pri_sh = vec_splats((uint8_t) pri_shift);
++    const u8x16 sec_sh = vec_splats((uint8_t) sec_shift);
++    const i8x16 sign = vec_splats((int8_t) -128);
++    const i8x16 one = vec_splat_s8(1), four = vec_splat_s8(4);
++    const u8x16 three = vec_splat_u8(3), seven = vec_splat_u8(7);
++    const int rows = 16 / w;
++
++    do {
++        const u8x16 px = LOAD(0);
++        u8x16 min = px, max = px;
++
++        /* The sum can be as large as 228, but split into a + b both parts
++         * fit in int8: with the primary sums p0 and p1 (up to 30 each) and
++         * the secondary sum s (up to 48), a = 2 * (p0 + p1) and b = s +
++         * (2 * p0 or p0 + p1), for the taps (4, 2) or (3, 3). */
++        i8x16 a = vec_splat_s8(0), b = a;
++        if (pri) {
++            i8x16 p0, p1;
++            PRI_PASS(0, p0);
++            PRI_PASS(1, p1);
++            a = vec_add(p0, p1);
++            if (odd) b = a;
++            else     b = vec_add(p0, p0);
++            a = vec_add(a, a);
++        }
++        if (sec) {
++            i8x16 s0, s1;
++            SEC_PASS(0, s0);
++            SEC_PASS(1, s1);
++            b = vec_add(b, vec_add(vec_add(s0, s0), s1));
++        }
++
++        /* (a + b - (a + b < 0) + 8) >> 4; vec_avg is (x + y + 1) >> 1 */
++        b = vec_sub(b, one);
++        const i8x16 neg = vec_sra(vec_avg(a, b), seven);
++        const i8x16 half = vec_avg(a, vec_add(b, neg));
++        const i8x16 d = vec_sra(vec_add(half, four), three);
++
++        u8x16 v;
++        if (pri && sec) {
++            v = (u8x16) vec_xor(vec_adds(vec_xor((i8x16) px, sign), d), sign);
++            v = vec_min(vec_max(v, min), max);
++        } else {
++            v = vec_add(px, (u8x16) d);
++        }
++        store8(dst, stride, v, w);
++
++        dst += rows * stride;
++        tmp += rows * TMP_STRIDE;
++    } while (h -= rows);
++#undef LOAD
++#undef MAX
++#undef constrain
++}
++
++#endif
++
++/* ---------------------------------------------------------------------- */
++/* padding                                                                 */
++
++/* copy 8 or 4 pixels as uint16 */
++static ALWAYS_INLINE void copy8(uint16_t *const tmp, const pixel *const src) {
++#if BITDEPTH == 8
++    vec_xst(u8h_to_u16(vec_splats((unsigned long long) rd64(src))), 0, tmp);
++#else
++    vec_xst(vec_xl(0, src), 0, tmp);
++#endif
++}
++
++static ALWAYS_INLINE void copy4(uint16_t *const tmp, const pixel *const src) {
++#if BITDEPTH == 8
++    const u16x8 v = u8h_to_u16(vec_splats(rd32(src)));
++    wr64(tmp, vec_extract((u64x2) v, 0));
++#else
++    wr64(tmp, rd64(src));
++#endif
++}
++
++/* copy pixels x0 (0 or -2) to w + 1 of a row */
++static ALWAYS_INLINE void copy_row(uint16_t *const tmp, const pixel *const src,
++                                   const int x0, const int w)
++{
++    if (w == 8) copy8(tmp + x0, src + x0);
++    else        copy4(tmp + x0, src + x0);
++    copy4(tmp + w - 2, src + w - 2);
++}
++
++static ALWAYS_INLINE void
++padding16(uint16_t *const tmp, const pixel *src, const ptrdiff_t stride,
++          const pixel (*const left)[2], const pixel *const top,
++          const pixel *const bottom, const int w, const int h,
++          const enum CdefEdgeFlags edges)
++{
++    const u16x8 fill = vec_splats((uint16_t) 0x8000);
++    const int x0 = edges & CDEF_HAVE_LEFT ? -2 : 0;
++
++    for (int i = 0; i < 2; i++) {
++        uint16_t *const t = tmp + (i - 2) * TMP_STRIDE;
++        uint16_t *const b = tmp + (h + i) * TMP_STRIDE;
++        if (edges & CDEF_HAVE_TOP) {
++            copy_row(t, top + i * stride, x0, w);
++        } else {
++            vec_xst(fill, 0, t - 2);
++            if (w == 8) vec_xst(fill, 8, t - 2);
++        }
++        if (edges & CDEF_HAVE_BOTTOM) {
++            copy_row(b, bottom + i * stride, x0, w);
++        } else {
++            vec_xst(fill, 0, b - 2);
++            if (w == 8) vec_xst(fill, 8, b - 2);
++        }
++    }
++
++    for (int y = 0; y < h; y++) {
++        uint16_t *const t = tmp + y * TMP_STRIDE;
++        copy_row(t, src, 0, w);
++        if (x0) {
++#if BITDEPTH == 8
++            t[-2] = left[y][0];
++            t[-1] = left[y][1];
++#else
++            wr32(t - 2, rd32(left[y]));
++#endif
++        }
++        src += stride;
++    }
++
++    const uint32_t fill2 = 0x80008000;
++    if (!x0)
++        for (int y = -2; y < h + 2; y++)
++            wr32(tmp + y * TMP_STRIDE - 2, fill2);
++    if (!(edges & CDEF_HAVE_RIGHT))
++        for (int y = -2; y < h + 2; y++)
++            wr32(tmp + y * TMP_STRIDE + w, fill2);
++}
++
++#if BITDEPTH == 8
++
++/* for blocks that have all their neighbours: each row is stored at once, so
++ * that the loads of the filter only depend on one store */
++static ALWAYS_INLINE void
++padding8(uint8_t *const tmp, const pixel *src, const ptrdiff_t stride,
++         const pixel (*const left)[2], const pixel *const top,
++         const pixel *const bottom, const int w, const int h)
++{
++    static const u8x16 mask = { 0, 0, 255, 255, 255, 255, 255, 255,
++                                255, 255, 255, 255, 255, 255, 255, 255 };
++
++#define LOAD_ROW(p) (w == 8 ? vec_xl(0, p) : \
++                              (u8x16) vec_splats((unsigned long long) rd64(p)))
++    for (int i = 0; i < 2; i++) {
++        vec_xst(LOAD_ROW(top + i * stride - 2), 0,
++                tmp + (i - 2) * TMP_STRIDE - 2);
++        vec_xst(LOAD_ROW(bottom + i * stride - 2), 0,
++                tmp + (h + i) * TMP_STRIDE - 2);
++    }
++    for (int y = 0; y < h; y++) {
++        uint16_t l;
++        memcpy(&l, left[y], sizeof(l));
++        vec_xst(vec_sel((u8x16) vec_splats(l), LOAD_ROW(src - 2), mask), 0,
++                tmp + y * TMP_STRIDE - 2);
++        src += stride;
++    }
++#undef LOAD_ROW
++}
++
++#endif
++
++/* ---------------------------------------------------------------------- */
++
++static ALWAYS_INLINE void
++cdef_filter(pixel *const dst, ptrdiff_t stride,
++            const pixel (*const left)[2], const pixel *const top,
++            const pixel *const bottom, const int pri_strength,
++            const int sec_strength, const int dir, const int damping,
++            const int w, const int h, const enum CdefEdgeFlags edges
++            HIGHBD_DECL_SUFFIX)
++{
++    const int pri_shift = !pri_strength ? 0 :
++                          imax(0, damping - ulog2(pri_strength));
++    const int sec_shift = !sec_strength ? 0 : damping - ulog2(sec_strength);
++
++    stride = PXSTRIDE(stride);
++
++#define FILTER(fn, ...) do { \
++    if (!pri_strength) \
++        fn(dst, stride, tmp, pri_strength, sec_strength, dir, \
++           pri_shift, sec_shift, w, h, 0, 1 __VA_ARGS__); \
++    else if (!sec_strength) \
++        fn(dst, stride, tmp, pri_strength, sec_strength, dir, \
++           pri_shift, sec_shift, w, h, 1, 0 __VA_ARGS__); \
++    else \
++        fn(dst, stride, tmp, pri_strength, sec_strength, dir, \
++           pri_shift, sec_shift, w, h, 1, 1 __VA_ARGS__); \
++} while (0)
++
++#if BITDEPTH == 8
++    if (edges == (CDEF_HAVE_LEFT | CDEF_HAVE_RIGHT |
++                  CDEF_HAVE_TOP | CDEF_HAVE_BOTTOM))
++    {
++        ALIGN_STK_16(uint8_t, buf, (8 + 4) * TMP_STRIDE,);
++        uint8_t *const tmp = buf + TMP_BORDER * TMP_STRIDE + TMP_BORDER;
++        padding8(tmp, dst, stride, left, top, bottom, w, h);
++        FILTER(filter8);
++        return;
++    }
++#endif
++
++    ALIGN_STK_16(uint16_t, buf, (8 + 4) * TMP_STRIDE,);
++    uint16_t *const tmp = buf + TMP_BORDER * TMP_STRIDE + TMP_BORDER;
++    padding16(tmp, dst, stride, left, top, bottom, w, h, edges);
++    FILTER(filter16, , bitdepth_from_max(bitdepth_max) - 8);
++#undef FILTER
++}
++
++#define cdef_fn(w, h) \
++void BF(dav1d_cdef_filter_##w##x##h, vsx)(pixel *const dst, \
++                                          const ptrdiff_t dst_stride, \
++                                          const pixel (*const left)[2], \
++                                          const pixel *const top, \
++                                          const pixel *const bottom, \
++                                          const int pri_strength, \
++                                          const int sec_strength, \
++                                          const int dir, \
++                                          const int damping, \
++                                          const enum CdefEdgeFlags edges \
++                                          HIGHBD_DECL_SUFFIX) \
++{ \
++    cdef_filter(dst, dst_stride, left, top, bottom, pri_strength, \
++                sec_strength, dir, damping, w, h, edges HIGHBD_TAIL_SUFFIX); \
++}
++
++cdef_fn(4, 4)
++cdef_fn(4, 8)
++cdef_fn(8, 8)
++
++/* ---------------------------------------------------------------------- */
++/* direction                                                               */
++
++/* move v up by n of 16 lanes: the low and the high 8 lanes of the result */
++#define SHIFT_LO(v, n) vec_sld(v, zero, 2 * (n))
++#define SHIFT_HI(v, n) vec_sld(zero, v, 2 * (n))
++
++/* The squares of lo[n] and hi[n], lanes 0 to 7 of both, are weighted with
++ * w. hi holds the partial sums of the other end, in reverse order, so that
++ * the sums over the same number of pixels share a weight. */
++static ALWAYS_INLINE u32x4 cost(const i16x8 lo, const i16x8 hi,
++                                const u32x4 w0, const u32x4 w1)
++{
++    const i16x8 a = vec_mergeh(lo, hi), b = vec_mergel(lo, hi);
++    const u32x4 zero = vec_splat_u32(0);
++    const u32x4 sa = (u32x4) vec_msum(a, a, (i32x4) zero);
++    const u32x4 sb = (u32x4) vec_msum(b, b, (i32x4) zero);
++    return vec_add(vec_mul(sa, w0), vec_mul(sb, w1));
++}
++
++/* r[n] moved up by n lanes; 15 partial sums */
++static ALWAYS_INLINE u32x4 cost_diag(const i16x8 r0, const i16x8 r1,
++                                     const i16x8 r2, const i16x8 r3,
++                                     const i16x8 r4, const i16x8 r5,
++                                     const i16x8 r6, const i16x8 r7)
++{
++    /* lanes 6 to 0 and one that is zero */
++    static const u8x16 rev = { 12, 13, 10, 11,  8,  9,  6,  7,
++                                4,  5,  2,  3,  0,  1, 14, 15 };
++    static const u32x4 w0 = { 840, 420, 280, 210 };
++    static const u32x4 w1 = { 168, 140, 120, 105 };
++    const i16x8 zero = vec_splat_s16(0);
++    const i16x8 lo =
++        vec_add(vec_add(vec_add(r0, SHIFT_LO(r1, 1)),
++                        vec_add(SHIFT_LO(r2, 2), SHIFT_LO(r3, 3))),
++                vec_add(vec_add(SHIFT_LO(r4, 4), SHIFT_LO(r5, 5)),
++                        vec_add(SHIFT_LO(r6, 6), SHIFT_LO(r7, 7))));
++    const i16x8 hi =
++        vec_add(vec_add(SHIFT_HI(r1, 1),
++                        vec_add(SHIFT_HI(r2, 2), SHIFT_HI(r3, 3))),
++                vec_add(vec_add(SHIFT_HI(r4, 4), SHIFT_HI(r5, 5)),
++                        vec_add(SHIFT_HI(r6, 6), SHIFT_HI(r7, 7))));
++    return cost(lo, vec_perm(hi, hi, rev), w0, w1);
++}
++
++/* r[n] moved up by n lanes; 11 partial sums */
++static ALWAYS_INLINE u32x4 cost_alt(const i16x8 r0, const i16x8 r1,
++                                    const i16x8 r2, const i16x8 r3)
++{
++    /* lanes 2 to 0 and five that are zero */
++    static const u8x16 rev = {  4,  5,  2,  3,  0,  1,  6,  7,
++                                8,  9, 10, 11, 12, 13, 14, 15 };
++    static const u32x4 w0 = { 420, 210, 140, 105 };
++    static const u32x4 w1 = { 105, 105, 105, 105 };
++    const i16x8 zero = vec_splat_s16(0);
++    const i16x8 lo = vec_add(vec_add(r0, SHIFT_LO(r1, 1)),
++                             vec_add(SHIFT_LO(r2, 2), SHIFT_LO(r3, 3)));
++    const i16x8 hi = vec_add(SHIFT_HI(r1, 1),
++                             vec_add(SHIFT_HI(r2, 2), SHIFT_HI(r3, 3)));
++    return cost(lo, vec_perm(hi, hi, rev), w0, w1);
++}
++
++/* the sum of the lanes of each vector */
++static ALWAYS_INLINE u32x4 sum4(const u32x4 a, const u32x4 b,
++                                const u32x4 c, const u32x4 d)
++{
++    const u32x4 ac = vec_add(vec_mergeh(a, c), vec_mergel(a, c));
++    const u32x4 bd = vec_add(vec_mergeh(b, d), vec_mergel(b, d));
++    return vec_add(vec_mergeh(ac, bd), vec_mergel(ac, bd));
++}
++
++int BF(dav1d_cdef_find_dir, vsx)(const pixel *img, ptrdiff_t stride,
++                                 unsigned *const var HIGHBD_DECL_SUFFIX)
++{
++    const i16x8 bias = vec_splats((int16_t) 128);
++    const i16x8 one = vec_splat_s16(1);
++    const i32x4 zero32 = vec_splat_s32(0);
++    const u32x4 w105 = vec_splats(105u);
++    i16x8 r[8];
++
++    stride = PXSTRIDE(stride);
++    for (int y = 0; y < 8; y++) {
++#if BITDEPTH == 8
++        const u16x8 v = u8h_to_u16(vec_splats((unsigned long long) rd64(img)));
++#else
++        const u16x8 sh =
++            vec_splats((uint16_t) (bitdepth_from_max(bitdepth_max) - 8));
++        const u16x8 v = vec_sr(vec_xl(0, img), sh);
++#endif
++        r[y] = vec_sub((i16x8) v, bias);
++        img += stride;
++    }
++
++    /* pairs of rows, indexed by x */
++    const i16x8 p0 = vec_add(r[0], r[1]), p1 = vec_add(r[2], r[3]);
++    const i16x8 p2 = vec_add(r[4], r[5]), p3 = vec_add(r[6], r[7]);
++
++    /* pairs of columns, indexed by y: q0 has the sums of pixels 0 and 1 of
++     * each row, q1 those of pixels 2 and 3, ... */
++#define PAIRS(v) vec_msum(v, one, zero32)
++#define TRANSPOSE_PAIRS(a, b) \
++    vec_pack((u32x4) PAIRS(a), (u32x4) PAIRS(b))
++    const u16x8 t0 = TRANSPOSE_PAIRS(r[0], r[4]);
++    const u16x8 t1 = TRANSPOSE_PAIRS(r[1], r[5]);
++    const u16x8 t2 = TRANSPOSE_PAIRS(r[2], r[6]);
++    const u16x8 t3 = TRANSPOSE_PAIRS(r[3], r[7]);
++    const u16x8 u0 = vec_mergeh(t0, t2), u1 = vec_mergel(t0, t2);
++    const u16x8 u2 = vec_mergeh(t1, t3), u3 = vec_mergel(t1, t3);
++    const u32x4 v0 = (u32x4) vec_mergeh(u0, u2), v1 = (u32x4) vec_mergel(u0, u2);
++    const u32x4 v2 = (u32x4) vec_mergeh(u1, u3), v3 = (u32x4) vec_mergel(u1, u3);
++    const i16x8 q0 = (i16x8) vec_mergeh((u64x2) v0, (u64x2) v2);
++    const i16x8 q1 = (i16x8) vec_mergel((u64x2) v0, (u64x2) v2);
++    const i16x8 q2 = (i16x8) vec_mergeh((u64x2) v1, (u64x2) v3);
++    const i16x8 q3 = (i16x8) vec_mergel((u64x2) v1, (u64x2) v3);
++#undef TRANSPOSE_PAIRS
++#undef PAIRS
++
++    const i16x8 h = vec_add(vec_add(q0, q1), vec_add(q2, q3));
++    const i16x8 v = vec_add(vec_add(p0, p1), vec_add(p2, p3));
++
++    /* Reversing the order of the partial sums of a direction does not change
++     * its cost, so those that grow down and to the left are moved up by
++     * decreasing numbers of lanes instead. */
++    const u32x4 c0 = cost_diag(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
++    const u32x4 c1 = cost_alt(q0, q1, q2, q3);
++    const u32x4 c2 = vec_mul((u32x4) vec_msum(h, h, zero32), w105);
++    const u32x4 c3 = cost_alt(q3, q2, q1, q0);
++    const u32x4 c4 = cost_diag(r[7], r[6], r[5], r[4], r[3], r[2], r[1], r[0]);
++    const u32x4 c5 = cost_alt(p3, p2, p1, p0);
++    const u32x4 c6 = vec_mul((u32x4) vec_msum(v, v, zero32), w105);
++    const u32x4 c7 = cost_alt(p0, p1, p2, p3);
++
++    ALIGN_STK_16(uint32_t, costs, 8,);
++    const u32x4 c03 = sum4(c0, c1, c2, c3), c47 = sum4(c4, c5, c6, c7);
++    vec_xst(c03, 0, costs);
++    vec_xst(c47, 16, costs);
++
++    /* the first of the largest costs */
++    u32x4 max = vec_max(c03, c47);
++    max = vec_max(max, vec_sld(max, max, 8));
++    max = vec_max(max, vec_sld(max, max, 4));
++    const u16x8 eq = vec_pack((u32x4) vec_cmpeq(c03, max),
++                              (u32x4) vec_cmpeq(c47, max));
++    const u64x2 mask = (u64x2) vec_pack(eq, eq);
++    const int best_dir = __builtin_ctzll(vec_extract(mask, 0)) >> 3;
++
++    *var = (costs[best_dir] - costs[best_dir ^ 4]) >> 10;
++    return best_dir;
++}

@@ -1,0 +1,294 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 04:37:09 -0600
+Subject: [PATCH 06/12] ppc: Use 6-tap vertical filters for regular and smooth
+ at 8 bpc
+
+Their outer taps are always zero. The vertical-only filters save two of
+eight multiplications and the 2D ones one of four vmsumshm per vector;
+the horizontal 8 bpc pass handles 4 taps per instruction and would still
+need two.
+
+checkasm on POWER9: 4-20% faster at every size, for example mct regular
+hv w64 1114 instead of 1267 and v w64 567 instead of 661.
+---
+ src/ppc/mc_vsx_tmpl.c | 166 +++++++++++++++++++++++++++---------------
+ 1 file changed, 108 insertions(+), 58 deletions(-)
+
+diff --git a/src/ppc/mc_vsx_tmpl.c b/src/ppc/mc_vsx_tmpl.c
+index 19b8da6a..d4ae98bc 100644
+--- a/src/ppc/mc_vsx_tmpl.c
++++ b/src/ppc/mc_vsx_tmpl.c
+@@ -101,6 +101,13 @@ static ALWAYS_INLINE i16x8 taps2(const int8_t *const f, const int k) {
+         dav1d_mc_subpel_filters[filter_type >> 2][(my) - 1] : \
+         dav1d_mc_subpel_filters[3 + ((filter_type >> 2) & 1)][(my) - 1]
+ 
++/* regular and smooth filters have 6 non-zero taps, sharp ones 8 and the ones
++ * for blocks of up to 4 samples 4, always the middle ones of the 8 */
++#define H_TAPS(w) \
++    ((w) <= 4 ? 4 : (filter_type & 3) == DAV1D_FILTER_8TAP_SHARP ? 8 : 6)
++#define V_TAPS(h) \
++    ((h) <= 4 ? 4 : (filter_type >> 2) == DAV1D_FILTER_8TAP_SHARP ? 8 : 6)
++
+ /* full-pel copy of rows of bw (2 to 256) bytes */
+ static void put_copy(uint8_t *dst, const ptrdiff_t dst_stride,
+                      const uint8_t *src, const ptrdiff_t src_stride,
+@@ -287,6 +294,16 @@ filter_h(uint8_t *dst, const ptrdiff_t dst_stride,
+     if (!--h) return; \
+ } while (0)
+ 
++/* 6 taps (1..6): row k lives in slot (k + 2) % 6 */
++#define V6_STEP(r0, r1, r2, r3, r4, r5) do { \
++    r5 = widen(load_px(sp, lw)); sp += src_stride; \
++    i16x8 a_ = vec_mladd(r0, f1, rnd), b_ = vec_mladd(r1, f2, zero); \
++    a_ = vec_mladd(r2, f3, a_); b_ = vec_mladd(r3, f4, b_); \
++    a_ = vec_mladd(r4, f5, a_); b_ = vec_mladd(r5, f6, b_); \
++    V_OUT(vec_add(a_, b_)); \
++    if (!--h) return; \
++} while (0)
++
+ /* 4 taps (2..5): row k lives in slot (k + 1) & 3 */
+ #define V4_STEP(r0, r1, r2, r3) do { \
+     r3 = widen(load_px(sp, lw)); sp += src_stride; \
+@@ -326,6 +343,28 @@ filter_v_strip(uint8_t *dst, const ptrdiff_t dst_stride,
+             V4_STEP(r2, r3, r0, r1);
+             V4_STEP(r3, r0, r1, r2);
+         }
++    } else if (taps == 6) {
++        const i16x8 f1 = vec_splats((int16_t) fv[1]);
++        const i16x8 f2 = vec_splats((int16_t) fv[2]);
++        const i16x8 f3 = vec_splats((int16_t) fv[3]);
++        const i16x8 f4 = vec_splats((int16_t) fv[4]);
++        const i16x8 f5 = vec_splats((int16_t) fv[5]);
++        const i16x8 f6 = vec_splats((int16_t) fv[6]);
++        const uint8_t *sp = src - 2 * src_stride;
++        i16x8 r0, r1, r2, r3, r4, r5;
++        r0 = widen(load_px(sp, lw)); sp += src_stride;
++        r1 = widen(load_px(sp, lw)); sp += src_stride;
++        r2 = widen(load_px(sp, lw)); sp += src_stride;
++        r3 = widen(load_px(sp, lw)); sp += src_stride;
++        r4 = widen(load_px(sp, lw)); sp += src_stride;
++        for (;;) {
++            V6_STEP(r0, r1, r2, r3, r4, r5);
++            V6_STEP(r1, r2, r3, r4, r5, r0);
++            V6_STEP(r2, r3, r4, r5, r0, r1);
++            V6_STEP(r3, r4, r5, r0, r1, r2);
++            V6_STEP(r4, r5, r0, r1, r2, r3);
++            V6_STEP(r5, r0, r1, r2, r3, r4);
++        }
+     } else {
+         const i16x8 f0 = vec_splats((int16_t) fv[0]);
+         const i16x8 f1 = vec_splats((int16_t) fv[1]);
+@@ -357,29 +396,31 @@ filter_v_strip(uint8_t *dst, const ptrdiff_t dst_stride,
+     }
+ }
+ 
++/* call STRIP(x, width, taps) for every strip, with constant taps and, for
++ * all but the narrowest blocks, a constant width */
++#define SPLIT_STRIPS() do { \
++    if (w <= 4) { \
++        if (vtaps == 4)      STRIP(0, w, 4); \
++        else if (vtaps == 6) STRIP(0, w, 6); \
++        else                 STRIP(0, w, 8); \
++    } else for (int x = 0; x < w; x += 8) { \
++        if (vtaps == 4)      STRIP(x, 8, 4); \
++        else if (vtaps == 6) STRIP(x, 8, 6); \
++        else                 STRIP(x, 8, 8); \
++    } \
++} while (0)
++
+ static ALWAYS_INLINE void
+ filter_v(uint8_t *const dst, const ptrdiff_t dst_stride,
+          int16_t *const tmp, const uint8_t *const src,
+          const ptrdiff_t src_stride, const int w, const int h,
+-         const int8_t *const fv, const int is_prep)
++         const int8_t *const fv, const int vtaps, const int is_prep)
+ {
+-    if (w <= 4) {
+-        if (h <= 4)
+-            filter_v_strip(dst, dst_stride, tmp, w, src, src_stride,
+-                           w, h, fv, is_prep, 4);
+-        else
+-            filter_v_strip(dst, dst_stride, tmp, w, src, src_stride,
+-                           w, h, fv, is_prep, 8);
+-        return;
+-    }
+-    for (int x = 0; x < w; x += 8) {
+-        if (h <= 4)
+-            filter_v_strip(dst + x, dst_stride, tmp + x, w, src + x,
+-                           src_stride, 8, h, fv, is_prep, 4);
+-        else
+-            filter_v_strip(dst + x, dst_stride, tmp + x, w, src + x,
+-                           src_stride, 8, h, fv, is_prep, 8);
+-    }
++#define STRIP(x, sw, taps) \
++    filter_v_strip(dst + (x), dst_stride, tmp + (x), w, src + (x), \
++                   src_stride, sw, h, fv, is_prep, taps)
++    SPLIT_STRIPS();
++#undef STRIP
+ }
+ 
+ /* ---------------------------------------------------------------------- */
+@@ -405,6 +446,17 @@ filter_v(uint8_t *const dst, const ptrdiff_t dst_stride,
+     if (!--h) return; \
+ } while (0)
+ 
++/* 6 taps (1..6): Q(k) lives in slot (k + 2) % 6, output y reads
++ * Q(y - 2), Q(y) and Q(y + 2) and creates the last one */
++#define HV6_STEP(a, b, c) do { \
++    const i16x8 m_ = hrow(sp, narrow, fha, fhb, hrnd, hsh); sp += src_stride; \
++    c##l = vec_mergeh(mp, m_); c##h = vec_mergel(mp, m_); mp = m_; \
++    const i32x4 l_ = vec_msum(a##l, p12, rnd), h_ = vec_msum(a##h, p12, rnd); \
++    const i32x4 l1_ = vec_msum(b##l, p34, l_), h1_ = vec_msum(b##h, p34, h_); \
++    HV_OUT(vec_msum(c##l, p56, l1_), vec_msum(c##h, p56, h1_)); \
++    if (!--h) return; \
++} while (0)
++
+ /* 4 taps (2..5): Q(k) lives in slot (k + 1) & 3, output y reads
+  * Q(y - 1) and Q(y + 1) and creates the latter */
+ #define HV4_STEP(a, c) do { \
+@@ -451,18 +503,31 @@ filter_hv_strip(uint8_t *dst, const ptrdiff_t dst_stride,
+         return; /* not reached, h <= 4 */
+     }
+ 
+-    const i16x8 p01 = taps2(fv, 0), p67 = taps2(fv, 6);
+-    const uint8_t *sp = src - 3 * src_stride;
+-    i16x8 q0l, q0h, q1l, q1h, q2l, q2h, q3l, q3h;
+-    i16x8 q4l, q4h, q5l, q5h, q6l, q6h, q7l, q7h;
++    const uint8_t *sp = src - (taps / 2 - 1) * src_stride;
++    i16x8 q0l, q0h, q1l, q1h, q2l, q2h, q3l, q3h, q4l, q4h, q5l, q5h;
+     i16x8 mp = hrow(sp, narrow, fha, fhb, hrnd, hsh); sp += src_stride;
+-#define HV8_INIT(q) do { \
++#define HV_INIT(q) do { \
+     const i16x8 m_ = hrow(sp, narrow, fha, fhb, hrnd, hsh); sp += src_stride; \
+     q##l = vec_mergeh(mp, m_); q##h = vec_mergel(mp, m_); mp = m_; \
+ } while (0)
+-    HV8_INIT(q0); HV8_INIT(q1); HV8_INIT(q2);
+-    HV8_INIT(q3); HV8_INIT(q4); HV8_INIT(q5);
+-#undef HV8_INIT
++    HV_INIT(q0); HV_INIT(q1); HV_INIT(q2); HV_INIT(q3);
++    if (taps == 6) {
++        const i16x8 p12 = taps2(fv, 1), p34 = taps2(fv, 3);
++        const i16x8 p56 = taps2(fv, 5);
++        for (;;) {
++            HV6_STEP(q0, q2, q4);
++            HV6_STEP(q1, q3, q5);
++            HV6_STEP(q2, q4, q0);
++            HV6_STEP(q3, q5, q1);
++            HV6_STEP(q4, q0, q2);
++            HV6_STEP(q5, q1, q3);
++        }
++    }
++
++    const i16x8 p01 = taps2(fv, 0), p67 = taps2(fv, 6);
++    i16x8 q6l, q6h, q7l, q7h;
++    HV_INIT(q4); HV_INIT(q5);
++#undef HV_INIT
+     for (;;) {
+         HV8_STEP(q0, q2, q4, q6);
+         HV8_STEP(q1, q3, q5, q7);
+@@ -479,25 +544,14 @@ static ALWAYS_INLINE void
+ filter_hv(uint8_t *const dst, const ptrdiff_t dst_stride,
+           int16_t *const tmp, const uint8_t *const src,
+           const ptrdiff_t src_stride, const int w, const int h,
+-          const int8_t *const fh, const int8_t *const fv, const int is_prep)
++          const int8_t *const fh, const int8_t *const fv,
++          const int vtaps, const int is_prep)
+ {
+-    if (w <= 4) {
+-        if (h <= 4)
+-            filter_hv_strip(dst, dst_stride, tmp, w, src, src_stride,
+-                            w, h, fh, fv, is_prep, 4);
+-        else
+-            filter_hv_strip(dst, dst_stride, tmp, w, src, src_stride,
+-                            w, h, fh, fv, is_prep, 8);
+-        return;
+-    }
+-    for (int x = 0; x < w; x += 8) {
+-        if (h <= 4)
+-            filter_hv_strip(dst + x, dst_stride, tmp + x, w, src + x,
+-                            src_stride, 8, h, fh, fv, is_prep, 4);
+-        else
+-            filter_hv_strip(dst + x, dst_stride, tmp + x, w, src + x,
+-                            src_stride, 8, h, fh, fv, is_prep, 8);
+-    }
++#define STRIP(x, sw, taps) \
++    filter_hv_strip(dst + (x), dst_stride, tmp + (x), w, src + (x), \
++                    src_stride, sw, h, fh, fv, is_prep, taps)
++    SPLIT_STRIPS();
++#undef STRIP
+ }
+ 
+ /* ---------------------------------------------------------------------- */
+@@ -548,11 +602,13 @@ put_8tap_vsx(uint8_t *const dst, const ptrdiff_t dst_stride,
+ 
+     if (fh) {
+         if (fv)
+-            filter_hv(dst, dst_stride, NULL, src, src_stride, w, h, fh, fv, 0);
++            filter_hv(dst, dst_stride, NULL, src, src_stride, w, h, fh, fv,
++                      V_TAPS(h), 0);
+         else
+             filter_h(dst, dst_stride, NULL, src, src_stride, w, h, fh, 0);
+     } else if (fv) {
+-        filter_v(dst, dst_stride, NULL, src, src_stride, w, h, fv, 0);
++        filter_v(dst, dst_stride, NULL, src, src_stride, w, h, fv,
++                 V_TAPS(h), 0);
+     } else {
+         put_copy(dst, dst_stride, src, src_stride, w, h);
+     }
+@@ -568,11 +624,12 @@ prep_8tap_vsx(int16_t *const tmp, const uint8_t *const src,
+ 
+     if (fh) {
+         if (fv)
+-            filter_hv(NULL, 0, tmp, src, src_stride, w, h, fh, fv, 1);
++            filter_hv(NULL, 0, tmp, src, src_stride, w, h, fh, fv,
++                      V_TAPS(h), 1);
+         else
+             filter_h(NULL, 0, tmp, src, src_stride, w, h, fh, 1);
+     } else if (fv) {
+-        filter_v(NULL, 0, tmp, src, src_stride, w, h, fv, 1);
++        filter_v(NULL, 0, tmp, src, src_stride, w, h, fv, V_TAPS(h), 1);
+     } else {
+         prep_copy(tmp, src, src_stride, w, h);
+     }
+@@ -854,8 +911,7 @@ static const u8x16 perm_p2 = {  4,  5,  6,  7,  6,  7,  8,  9,
+ 
+ /* An n-tap filter uses the middle n of the 8 taps, as n / 2 pairs that start
+  * at tap 4 - n / 2, and its first input is n / 2 - 1 samples before the
+- * output. Regular and smooth filters have 6 taps, sharp ones 8, and the ones
+- * for blocks of up to 4 samples 4. */
++ * output. */
+ #define TAP_PAIR(f, taps, k) taps2(f, 4 - (taps) / 2 + 2 * (k))
+ 
+ /* 8 outputs of a 6- or 8-tap horizontal filter */
+@@ -1173,12 +1229,6 @@ static void prep_copy(int16_t *tmp, const pixel *src,
+     } while (--h);
+ }
+ 
+-#define GET_TAPS() \
+-    const int htaps = w <= 4 ? 4 : \
+-        (filter_type & 3) == DAV1D_FILTER_8TAP_SHARP ? 8 : 6; \
+-    const int vtaps = h <= 4 ? 4 : \
+-        (filter_type >> 2) == DAV1D_FILTER_8TAP_SHARP ? 8 : 6
+-
+ /* htaps as a constant, so the filters are specialized for it */
+ #define FILTER_H(...) do { \
+     if (htaps == 4)      filter_h(__VA_ARGS__, w, h, fh, 4, is_prep, bitdepth_max); \
+@@ -1194,7 +1244,7 @@ put_8tap_vsx(pixel *const dst, ptrdiff_t dst_stride,
+ {
+     GET_H_FILTER(mx);
+     GET_V_FILTER(my);
+-    GET_TAPS();
++    const int htaps = H_TAPS(w), vtaps = V_TAPS(h);
+     const int is_prep = 0;
+ 
+     if (!fh && !fv) {
+@@ -1222,7 +1272,7 @@ prep_8tap_vsx(int16_t *const tmp, const pixel *const src,
+ {
+     GET_H_FILTER(mx);
+     GET_V_FILTER(my);
+-    GET_TAPS();
++    const int htaps = H_TAPS(w), vtaps = V_TAPS(h);
+     const int is_prep = 1;
+ 
+     src_stride = PXSTRIDE(src_stride);
