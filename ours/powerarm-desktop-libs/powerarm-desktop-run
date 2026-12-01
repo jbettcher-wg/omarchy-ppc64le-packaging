@@ -14,15 +14,34 @@ fi
 # The guest root these apps are tested in. A user's default may be another.
 export POWERARM_ROOTFS=${POWERARM_ROOTFS:-ArchLinuxARM-vk}
 
+guest=$POWERARM_ROOTFS
+[[ $guest == /* ]] || guest=${XDG_DATA_HOME:-$HOME/.local/share}/powerarm/RootFS/$guest
+
+stop() {
+  echo "$2" >&2
+  command -v notify-send >/dev/null && notify-send "${1##*/}" "$2" || true
+  exit 1
+}
+
 # POWERarm builds that root at the first login, which takes a few minutes. Until
 # then an arm64 program dies on the host's ppc64le loader without a useful error.
-if [[ $POWERARM_ROOTFS != /* &&
-  ! -d ${XDG_DATA_HOME:-$HOME/.local/share}/powerarm/RootFS/$POWERARM_ROOTFS/usr ]]; then
-  message="POWERarm is still setting up its arm64 system ($POWERARM_ROOTFS). Try again in a few minutes."
-  echo "$message" >&2
-  command -v notify-send >/dev/null && notify-send "${1##*/}" "$message" || true
-  exit 1
-fi
+[[ $POWERARM_ROOTFS == /* || -d $guest/usr ]] ||
+  stop "$1" "POWERarm is still setting up its arm64 system ($POWERARM_ROOTFS). Try again in a few minutes."
+
+# POWERarm looks in the guest before the host. If an older copy of the app is
+# there at the same path, the two versions' files get mixed and the app crashes
+# without saying why. Folders shared by many programs don't count.
+folder=$(dirname -- "$(readlink -f -- "$1")")
+folder=${folder%/bin}
+case $folder in
+'' | / | /usr | /usr/local | /opt) ;;
+*)
+  for root in "$guest" "$guest-overlay"; do
+    [[ ! -d $root$folder ]] ||
+      stop "$1" "Another copy of this app, in $root$folder, hides this one's files. Move or remove that folder, then try again."
+  done
+  ;;
+esac
 
 # The arm64 libraries the guest root lacks. Native programs an app starts skip
 # them, because the loader ignores a library built for another machine.
