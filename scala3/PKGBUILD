@@ -1,0 +1,34 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+#
+# Scala 3 from upstream's portable archive. It is Java only: upstream's
+# platform archives add a native scala-cli, which has no ppc64le build, and
+# this one carries scala-cli.jar instead. `scala` is the Scala CLI launcher
+# (run, repl, test, package), so there is no separate scala-cli package.
+
+pkgname=scala3
+pkgver=3.10.1
+pkgrel=1
+pkgdesc='Scala 3 compiler, REPL and Scala CLI (Java build)'
+arch=('any')
+url='https://www.scala-lang.org/'
+license=('Apache-2.0')
+depends=('bash' 'java-environment>=17')
+provides=("scala=$pkgver")
+conflicts=('scala')
+source=("https://github.com/scala/scala3/releases/download/$pkgver/scala3-$pkgver.tar.gz"
+        "LICENSE-$pkgver::https://raw.githubusercontent.com/scala/scala3/$pkgver/LICENSE")
+sha256sums=('02bffb7cb800138fc78f54a42fa802feac50918d2202f58d4cd781abf6e953c9'
+            'c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4')
+
+package() {
+  # The launchers find their jars relative to bin/, through the symlinks
+  install -d "$pkgdir/usr/share" "$pkgdir/usr/bin"
+  cp -a --no-preserve=ownership "scala3-$pkgver" "$pkgdir/usr/share/scala3"
+  rm -f "$pkgdir"/usr/share/scala3/bin/*.bat "$pkgdir"/usr/share/scala3/libexec/*.bat
+
+  local _cmd
+  for _cmd in scala scalac scaladoc; do
+    ln -s "/usr/share/scala3/bin/$_cmd" "$pkgdir/usr/bin/$_cmd"
+  done
+  install -Dm644 "$srcdir/LICENSE-$pkgver" "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
