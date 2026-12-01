@@ -17,8 +17,8 @@
 
 pkgname=fastppcx86
 # Pinned to the 'omarchy' branch of github.com/daedalao/fastppcx86.
-_commit=997e62df567e66e136ac3db96359780174e158c8
-pkgver=r15297.997e62df5
+_commit=78dd6cae88f8f2f15b825cc348719295a9973ece
+pkgver=r15298.78dd6cae8
 pkgrel=1
 pkgdesc='Fast 32-bit and 64-bit x86 emulation for 64-bit POWER'
 arch=('powerpc64le')
@@ -215,13 +215,7 @@ _fastppcx86_assert() {
   [[ " ${CXXFLAGS:-} " == *" -mcpu=power8 "* ]] && _expect=power8
   python3 -I "$srcdir/$pkgname/Scripts/fastppcx86/check-native-isa.py" "$srcdir/build" --expect="$_expect"
 
-  local _leaked64 _leaked32
-  _leaked64=$(llvm-nm -D --defined-only "$srcdir/build/Guest/libGL-guest.so" | grep -c 'fexfn_pack_' || true)
-  _leaked32=$(llvm-nm -D --defined-only "$srcdir/build/Guest_32/libGL-guest.so" | grep -c 'fexfn_pack_' || true)
-  if [[ $_leaked64 != 0 || $_leaked32 != 0 ]]; then
-    echo "==> Clang guest thunk symbol leak detected (64-bit=$_leaked64, 32-bit=$_leaked32)" >&2
-    return 1
-  fi
+  python3 -I "$srcdir/$pkgname/Scripts/fastppcx86/check-guest-thunks.py" "$srcdir/build/Guest" "$srcdir/build/Guest_32"
 }
 
 build() {
