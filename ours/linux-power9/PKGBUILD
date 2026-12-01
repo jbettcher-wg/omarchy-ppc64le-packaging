@@ -1,6 +1,6 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 # ppc64le: Omarchy ppc64le -- see README.md.  The POWER9 kernel: mainline
-# 7.3.5 plus eight patches this machine needs to keep its USB alive, keep
+# 7.3.5 plus nine patches this machine needs to keep its USB alive, keep
 # _TIF_RESTOREALL across interrupt exit work, hand the GPU correct DMA, and
 # build Rust drivers (nova-core) on powerpc with GCC.  Nothing here is
 # a fork: every patch is a separate file with a header saying what it fixes.
@@ -51,7 +51,7 @@ for _p in "${_extra[@]}"; do pkgname+=("$pkgbase-$_p"); done
 # the 4K package had already reached 7.2.2-21 under the old flow and
 # repo-publish.sh refuses a same-version rebuild with different contents.
 # Bump it for every change to this directory -- README.md, "Versioning".
-pkgrel=2
+pkgrel=4
 pkgdesc='Upstream Linux'
 url='https://www.kernel.org/'
 arch=(powerpc64le)
@@ -124,6 +124,13 @@ source=("https://cdn.kernel.org/pub/linux/kernel/v${_kernver%%.*}.x/linux-$_kern
         # amdgpu advertising 223GiB of GTT - trips RxeTceErr and EEH
         # fences the PE, taking every device behind that switch with it.
         0011-powerpc-powernv-pci-enable-tve0-64bit-dma-bypass-on-phb4.patch
+        # 0012: amdgpu marks the 7900 XTX "DMA32" on a two socket POWER9
+        # (44-bit DMA mask, second socket's RAM at 2^45), and TTM then
+        # limits system-RAM GPU memory to 2GiB for all processes together
+        # and swaps buffers out past that.  powerpc has no DMA32 zone, so
+        # the limit protects nothing here; without the zone, use the
+        # general page limit.
+        0012-drm-ttm-no-dma32-page-limit-without-zone-dma32.patch
         # Both configs are listed whatever _pagesize is, so the sums below
         # are one fixed list and the two builds share a source cache.
         config.4k
@@ -137,8 +144,9 @@ sha256sums=('8f293f83d54f0b7b9be56863ebc5e4ea79d73e530b4ae55c572be97ef39f0990'
             '71e86c5b38cb2171c021765c2cf976a61e1787a21f18894f5dcf5b58ddd31b59'
             '01a8bb6f4a50d07e1d3263d50bc47a0d0aa1b1e7b77e2b542f6a2cdd216a41a0'
             '7a8f8d3de7e95af5bf8761a0a361b25883190c03e7694f561f01fc9d5de0bdf8'
-            '4803264f9037d8826a32cb3c06f108902d04ccbc4a4ed6e4fe11ff0caba594ab'
-            '0e94db4cb16dd94e83e23ebbd8b3fbe52c8a3327649c2d304aa4cb74d65dcbfd')
+            '4ebbd5dc31946298b69c1790bf8d31be12a10c9a3778e2fcc5c3a08d98d0f27b'
+            'e88158001738224b75281c404c1b8bdd073e36ac03b9f66c851543c8764af166'
+            'e91e4194ccf839c06431857f2a9b077a8cf15a6c04c9b7a211d137253808d2cd')
 
 # Reproducible-ish build stamps.  The old flow inherited whatever the shell
 # had; name them so two builds of the same pkgrel differ only by timestamp.

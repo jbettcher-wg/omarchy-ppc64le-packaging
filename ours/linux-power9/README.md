@@ -9,7 +9,7 @@ this distro ships:
 | `64k` | `linux-power9-64k` | `7.3.5_64k` | `-headers` |
 
 Everything it is made of is a tracked file in this directory: mainline
-`linux-7.3.5.tar.xz` from kernel.org (by sha256), eight patches, and the two
+`linux-7.3.5.tar.xz` from kernel.org (by sha256), nine patches, and the two
 configs. Nothing is taken from a working tree any more.
 
 7.2.6 (pkgrel 1) moved from 7.2.2 and turned on **Rust** for the first time on
@@ -62,6 +62,7 @@ adds, so the order is load-bearing. `0002`, `0004` and `0006` are no longer in
 | `0009` | amdkfd: map a GPU's NUMA node to the dense CPU proximity domain instead of the raw, possibly sparse, node id. See the patch header and "0009: sparse NUMA and amdkfd" below. | upstreamable |
 | `0010` | amdgpu: keep the intra-page offset, and never grow `num_entries`, when building system-page PTEs with `PAGE_SIZE` > 4K. 64K kernels only. | upstreamable |
 | `0011` | powernv: allow the TVE#0 64-bit DMA bypass on PHB4 and take the TCE size from the PHB. See the patch header. | upstreamable |
+| `0012` | TTM: without `CONFIG_ZONE_DMA32`, do not hold a `USE_DMA32` device to the 2GiB DMA32 page limit. amdgpu sets that flag on a two socket POWER9 (44-bit DMA mask, RAM above it), which capped system-RAM GPU memory at 2GiB machine-wide and swapped buffers out past it. See the patch header. Added at pkgrel 3. | upstreamable |
 
 All seven 7.2.2 patches apply unchanged to 7.2.6 (0003 needs 0001 first, as listed).
 On 7.3.5, 0001, 0003, 0005, 0007, 0009, 0010 and 0011 apply as they are, with
@@ -97,6 +98,14 @@ all of which were off, were removed. New defaults that came on:
 built-in size), `RTW89_LEDS`, the split `CRYPTO_LIB_AES_*` modules, and
 `CRYPTO_LIB_GF128HASH` going from `m` to `y`. Newly offered drivers stayed off.
 
+At pkgrel 4 the configs went through `olddefconfig` again, then
+`scripts/config` for the webcam and USB audio options below, then
+`olddefconfig`. The first pass only wrote down what every build already did:
+the toolchain versions, and `BLK_DEV_INTEGRITY`, `DM_AUDIT`, `CRC64` and
+`CRC_T10DIF=y`, which `olddefconfig` turns on because of `DM_INTEGRITY` (the
+running -3 64K kernel's `/proc/config.gz` is identical to it). The second pass
+changes the same 58 lines in all four.
+
 Options in there that are not obvious and must survive any refresh:
 
 - **`CONFIG_HSA_AMD=y`** — `/dev/kfd`, which ROCm needs for GPU compute and
@@ -131,6 +140,11 @@ Options in there that are not obvious and must survive any refresh:
   `AQTION`; Wi-Fi `IWLWIFI/IWLMVM`, MediaTek `MT7921E/U MT7925E MT76x2U`,
   Qualcomm `ATH9K ATH10K_PCI ATH11K_PCI`, Realtek `RTW88_8822CE RTW89_8852BE`,
   Broadcom `BRCMFMAC` (PCIe and USB).
+- **USB webcams and USB audio, as modules** (pkgrel 4) -- `USB_VIDEO_CLASS`
+  with `MEDIA_SUPPORT`/`VIDEO_DEV`, and `SND_USB_AUDIO`, which most webcam
+  microphones, USB headsets and DACs use. `MEDIA_SUPPORT_FILTER=y` keeps only
+  the camera and USB parts of the media tree; TV, radio, SDR, PCI capture and
+  platform drivers stay off.
 
 The two configs differ only in the page-size block and what kconfig derives
 from it: `PPC_64K_PAGES`/`PAGE_SHIFT=16`, `ARCH_FORCE_MAX_ORDER` 12 → 8, the

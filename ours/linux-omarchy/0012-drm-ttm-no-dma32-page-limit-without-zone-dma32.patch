@@ -1,0 +1,45 @@
+Subject: [PATCH] drm/ttm: do not apply the 2GiB DMA32 page limit without ZONE_DMA32
+
+A driver that passes TTM_ALLOCATION_POOL_USE_DMA32 has every populated
+page counted against ttm_dma32_pages_limit, which ttm_global_init() sets
+to min(lowmem, 2GiB).  The limit exists so that TTM does not pin most of
+a 4GiB DMA32 zone.  On a kernel built without CONFIG_ZONE_DMA32 there is
+no such zone: GFP_DMA32 allocates from ZONE_NORMAL, so the flag changes
+nothing about where the pages come from, and the only effect left is the
+limit itself.
+
+amdgpu sets the flag from dma_addressing_limited().  On a two socket
+POWER9 that is true for every current Radeon: the card has a 44-bit DMA
+mask (gmc_v11_0_sw_init), the second socket's RAM starts at physical
+0x200000000000, and dma_iommu_get_required_mask() reports the 60-bit
+mask the TCE bypass would need.  The device is not actually limited, the
+PE's TCE window translates all of RAM:
+
+  pci 0003:03 : [PE# 00] Setting up window#0 0..7ffffffffff pg=10000
+  amdgpu 0003:03:00.0: dma_iommu_get_required_mask: returning bypass mask 0xfffffffffffffff
+  amdgpu 0003:03:00.0:  228789M of GTT memory ready.
+
+So a 447GiB host with a 24GiB card may hold 2GiB of system-RAM GPU
+memory in total, across all processes.  Past that every ttm_tt_populate()
+calls ttm_global_swapout() and buffer objects are swapped out and faulted
+back in a loop (threads sit in ttm_global_swapout / ttm_bo_vm_reserve).
+
+Use the general page limit when the kernel has no DMA32 zone.
+
+--- a/drivers/gpu/drm/ttm/ttm_device.c
++++ b/drivers/gpu/drm/ttm/ttm_device.c
+@@ -96,6 +96,14 @@
+ 		>> PAGE_SHIFT;
+ 	num_dma32 = min(num_dma32, 2UL << (30 - PAGE_SHIFT));
+ 
++	/*
++	 * Without ZONE_DMA32 a GFP_DMA32 allocation comes from the normal
++	 * zone, so there is no small zone to keep TTM from exhausting and
++	 * the 2GiB limit would only cap system-RAM GPU memory for nothing.
++	 */
++	if (!IS_ENABLED(CONFIG_ZONE_DMA32))
++		num_dma32 = num_pages;
++
+ 	ttm_pool_mgr_init(num_pages);
+ 	ttm_tt_mgr_init(num_pages, num_dma32);
+ 
