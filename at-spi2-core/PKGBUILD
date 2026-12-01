@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 # Maintainer: Fabian Bornschein <fabiscafe@archlinux.org>
 # Contributor: Ionut Biru <ibiru@archlinux.org>
@@ -8,11 +7,11 @@ pkgname=(
   at-spi2-core
   at-spi2-core-docs
 )
-pkgver=2.60.5
-pkgrel=1.1
+pkgver=2.62.2
+pkgrel=1
 pkgdesc="Protocol definitions and daemon for D-Bus at-spi"
 url="https://gitlab.gnome.org/GNOME/at-spi2-core"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 license=(LGPL-2.1-or-later)
 depends=(
   bash
@@ -43,7 +42,7 @@ checkdepends=(
   at-spi2-core
 )
 source=("git+https://gitlab.gnome.org/GNOME/at-spi2-core.git?signed#tag=$pkgver")
-b2sums=('31656c116d92f435d447d70f8433a4f3443c1bfb185cbc2e0c3d687180f542b08dadcd14598cdde4248d1a3cac2b79d2c7615be1adc0928dbf22d9d4d8f6fc39')
+b2sums=('2dea3cddb4e08b82f2c671e52b74e1371b451a296bdcf8056487b9596141daa43cfdc4f9964a4a885ce74270421e7cb285e69ac4963b54330ebff2ddb30a458e')
 validpgpkeys=(
   276BFDAFB36212F8DB095E2140823A056FD6D4B3 # Mike Gorse <mgorse@suse.com>
 )
@@ -84,7 +83,7 @@ package_at-spi2-core() {
     'atk<=2.38.0-2'
   )
 
-  meson install -C build --destdir "$pkgdir"
+  meson install -C build --no-rebuild --destdir "$pkgdir"
 
   mkdir -p doc/usr/share
   mv {"$pkgdir",doc}/usr/share/doc

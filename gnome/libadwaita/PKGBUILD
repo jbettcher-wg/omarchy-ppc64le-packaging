@@ -7,20 +7,20 @@ pkgname=(
   libadwaita-demos
   libadwaita-docs
 )
-pkgver=1.9.4
+pkgver=1.10.0
 pkgrel=1
 epoch=1
 pkgdesc="Building blocks for modern adaptive GNOME applications"
 url="https://gnome.pages.gitlab.gnome.org/libadwaita/"
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 license=(LGPL-2.1-or-later)
 depends=(
-  appstream
   fribidi
   glib2
   glibc
   graphene
   gtk4
+  ministream
   pango
 )
 makedepends=(
@@ -35,21 +35,16 @@ makedepends=(
 checkdepends=(weston)
 source=(
   "git+https://gitlab.gnome.org/GNOME/libadwaita.git#tag=${pkgver/[a-z]/.&}"
-  0001-tests-Make-pass-with-appstream-1.2.0.patch
 )
-b2sums=('8e044bc38270c2f8783893ab9bea7f75996b7850ceb3d1a54373d49defef6c6114c3f0317d037da051a33506db3a6ac38de07bd39a28794e1995facfbef3c8a1'
-        'e0cc42e0863acf12746a15800dc1ba867cdddf0af1f59eaa1220ff93a69204b402613479e4e2f012196fe71fb3aa1a1017fd969eda430aed3d0f8c3169e49566')
+b2sums=('1f7e461b2d0246d0945612c5420ec767e2374965f9bbff6ada9604e95dbe1060c707eb1f97d2d5a7fb6ed08c9afe11f1c2f7d70ab3250a60b340ed19adf05390')
 
 prepare() {
   cd $pkgname
-
-  # https://gitlab.gnome.org/GNOME/libadwaita/-/work_items/1161
-  git apply -3 ../0001-tests-Make-pass-with-appstream-1.2.0.patch
 }
 
 build() {
   local meson_options=(
-    -D gtk_doc=true
+    -D documentation=true
   )
 
   arch-meson $pkgname build "${meson_options[@]}"
@@ -83,7 +78,7 @@ package_libadwaita() {
   depends+=(libgtk-4.so)
   provides+=(libadwaita-1.so)
 
-  meson install -C build --destdir "$pkgdir"
+  meson install -C build --no-rebuild --destdir "$pkgdir"
 
   cd "$pkgdir"
 

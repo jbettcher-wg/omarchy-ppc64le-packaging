@@ -1,28 +1,39 @@
-# Maintainer: Mark Wagie <mark dot wagie at proton dot me>
+# Maintainer: Balló György <ballogyor+arch at gmail dot com>
+
 pkgname=gnome-online-accounts-gtk
-pkgver=3.50.10
+pkgver=3.50.13
 pkgrel=1
-pkgdesc="A GTK Frontend for GNOME Online Accounts"
-arch=('powerpc64le')
-url="https://github.com/xapp-project/gnome-online-accounts-gtk"
-license=('GPL-3.0-or-later')
-groups=('x-apps')
+pkgdesc='GTK frontend for GNOME Online Accounts'
+arch=(x86_64 powerpc64le)
+url='https://github.com/linuxmint/gnome-online-accounts-gtk'
+license=(GPL-3.0-or-later)
+groups=(x-apps)
 depends=(
-  'gnome-online-accounts'
-  'gtk4'
-  'libadwaita'
-  'libgoa'
-  'xapp-symbolic-icons'
+  glib2
+  glibc
+  gnome-online-accounts
+  gtk4
+  hicolor-icon-theme
+  libadwaita
+  libgoa
+  xapp-symbolic-icons
 )
-makedepends=('meson')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/$pkgver.tar.gz")
-sha256sums=('1335240713781c7f88d3d0a179cd275d309fd010cbd9d9048518560a75d774ac')
+makedepends=(
+  git
+  meson
+)
+source=("git+https://github.com/linuxmint/gnome-online-accounts-gtk.git#tag=$pkgver")
+b2sums=(947723679bd9faad2c270871cb629b04070a42acd9da3171275bd73020e1c2eaebca1a430e01fd04e5cbb951f194a14f54adc5449014c520d0efae3c557ef088)
+
+prepare() {
+  cd $pkgname
+}
 
 build() {
-  arch-meson "$pkgname-$pkgver" build
+  arch-meson $pkgname build
   meson compile -C build
 }
 
 package() {
-  meson install -C build --no-rebuild --destdir "$pkgdir"
+  meson install -C build --destdir "$pkgdir"
 }

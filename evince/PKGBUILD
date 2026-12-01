@@ -1,17 +1,3 @@
-# ppc64le: added powerpc64le to arch(), and pinned the C dialect to gnu17.
-#
-# Nothing architectural. gcc 16 defaults to C23, in which an empty parameter
-# list means (void) rather than "unspecified". texlive's kpathsea headers still
-# declare `extern char *getenv ();` in their no-<stdlib.h> fallback branch, so
-# evince's bundled DVI backend (backend/dvi/mdvi-lib) fails to compile with
-# "conflicting types for 'getenv'; have 'char *(void)'".
-#
-# gnu17 is what this code was written against. The alternative was
-# -D dvi=disabled, which would have silently dropped DVI viewing.
-#
-# An x86_64 build with gcc 16 would hit this identically -- it is a
-# compiler-generation issue, not a ppc64le one.
-#
 # Maintainer: Fabian Bornschein <fabiscafe@archlinux.org>
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 # Contributor: Jan de Groot <jgc@archlinux.org>
@@ -21,7 +7,7 @@ pkgname=(
   evince
   evince-lib-docs
 )
-pkgver=48.4
+pkgver=48.5
 pkgrel=1
 epoch=1
 pkgdesc="Document viewer (PDF, PostScript, XPS, djvu, dvi, tiff, cbr, cbz, cb7, cbt)"
@@ -71,7 +57,7 @@ makedepends=(
 source=(
   "git+https://gitlab.gnome.org/GNOME/evince.git?signed#tag=${pkgver/[a-z]/.&}"
 )
-b2sums=('8270950b1ee6ed489b2f018a29dde676303a8ac195aae810d09f6a6ff9d3f5f44292eadc4b4d5fe59d82c333f4bdb4e69c938a1e1ff92c808ea373dd7b1d161a')
+b2sums=('c968b1c0c3a1f541d3914953063005f49beb689a53b57a302d0662a88c714ce7d7119c615706abd6e1f8d98abaa591253f5fed4987489686290b02211695216d')
 validpgpkeys=(
   3289FDCF12AC2321BB41E9EF342B349ED9FE78F0 # Germán Poo-Caamaño <gpoo@gnome.org>
 )
@@ -83,6 +69,8 @@ prepare() {
 build() {
   local meson_options=(
     -D ps=enabled
+    # gcc 16 defaults to C23, and kpathsea's headers still declare
+    # `char *getenv ();`, so the DVI backend needs the older dialect.
     -D c_std=gnu17
   )
 

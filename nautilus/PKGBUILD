@@ -1,5 +1,3 @@
-# ppc64le: added powerpc64le to arch(). That was the only change needed.
-#
 # Maintainer: Fabian Bornschein <fabiscafe@archlinux.org>
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 # Contributor: Jan de Groot <jgc@archlinux.org>
@@ -10,8 +8,8 @@ pkgname=(
   libnautilus-extension
   libnautilus-extension-docs
 )
-pkgver=50.3
-pkgrel=2
+pkgver=51.2
+pkgrel=1
 pkgdesc="Default file manager for GNOME"
 url="https://apps.gnome.org/Nautilus/"
 arch=(x86_64 powerpc64le)
@@ -61,10 +59,12 @@ checkdepends=(
 )
 source=(
   "git+https://gitlab.gnome.org/GNOME/nautilus.git#tag=${pkgver/[a-z]/.&}"
+  "git+https://gitlab.gnome.org/GNOME/libgxdp.git#commit=528966b82cfb8c276319aa1436d424b949a274e0"
   0001-image-properties-make-the-tag-arrays-static.patch
 )
-b2sums=('1bf6f3862aa2bba55b387135f49e537a9444447d97998d0cd125ef6c285e31aa9c328a69dd691d640e651810082cee85309241376a7145270c7deba01028a1cc'
-        '26c902cc9acd270aa01b3a9d7cf458a82c5773208bd48876cb4bfc803cf7401f5ef169f2c19240a635448f22940af8c735373a484243c3f56bb1ad29413c56a6')
+b2sums=('261d337a8bae32bb6a005f57f874bd075a2644ceecf6de96afc0232ca00861a9e0b64c65b5de5953d9342fde06dec6620151a39aa55281672c3a640e896dcef6'
+        '16c53dd8c0a68a8e85924ac72a651e5c24077b4be561d64807a84e1e94b1e38085cf93bedd7ef9b298d1bd30f3eacafb10c8433a171aae8bc3137fa8199e6edf'
+        '3af9f3a3af3629a8411651281e313d5dec24f98432ab4a25f3c8a786fd4ff38a1132e2c773614ebfda88364e4f42018ce94d09dab6785d441ff8e06211f2af7c')
 validpgpkeys=(
   6B211753AC950672287226800538577822AE4B17 # António Fernandes <antoniof@gnome.org>
   550660707A6F40376B9B9F8D504A78811E6160CC # Corey Berla <corey@berla.me>
@@ -84,6 +84,9 @@ build() {
     -D selinux=false
   )
 
+  # Inject libgxdp
+  export MESON_PACKAGE_CACHE_DIR="$srcdir"
+
   arch-meson nautilus build "${meson_options[@]}"
   meson compile -C build
 }
@@ -99,7 +102,9 @@ check() (
   trap "kill $_w; wait" EXIT
 
   export NO_AT_BRIDGE=1 GTK_A11Y=none
-  meson test -C build --print-errorlogs
+
+  # Tracker tests cannot set up inner sandbox
+  meson test -C build --print-errorlogs --no-suite tracker
 )
 
 _pick() {
@@ -116,7 +121,7 @@ package_nautilus() {
   depends+=(libnautilus-extension.so)
   groups=(gnome)
 
-  meson install -C build --destdir "$pkgdir"
+  meson install -C build --no-rebuild --destdir "$pkgdir"
 
   cd "$pkgdir"
 
