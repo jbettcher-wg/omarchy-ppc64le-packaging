@@ -3,9 +3,9 @@
 
 pkgname=perl-async-interrupt
 pkgver=1.26
-pkgrel=8
+pkgrel=9
 pkgdesc='allow C/XS libraries to interrupt perl asynchronously'
-arch=(x86_64 powerpc64le powerpc)
+arch=(x86_64 powerpc64le)
 license=(PerlArtistic GPL)
 options=(!emptydirs)
 depends=('perl-canary-stability' 'perl-common-sense')
@@ -27,5 +27,4 @@ check() {
 package() {
   cd Async-Interrupt-$pkgver
   make install INSTALLDIRS=vendor DESTDIR="$pkgdir"
-  find "$pkgdir" -name .packlist -o -name perllocal.pod -delete
 }
