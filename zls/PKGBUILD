@@ -1,0 +1,62 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# Based on Arch's zls recipe, by the Arch Linux maintainers listed there.
+#
+# zls has to match the zig it runs with. Our zig is 0.16 and Arch went from
+# zls 0.15.1 straight to 0.17.0, so this is Arch's 0.15.1-1 recipe at 0.16.0
+# with that release's pinned dependencies (build.zig.zon). When zig moves to
+# 0.17, take Arch's recipe again.
+
+pkgname=zls
+pkgver=0.16.0
+pkgrel=1
+pkgdesc="A language server for Zig"
+arch=('x86_64' 'powerpc64le')
+url="https://github.com/zigtools/zls"
+license=('MIT')
+depends=('zig>=0.16' 'zig<0.17')
+_known_folders=d6d03830968cca6b7b9f24fd97ee348346a6905d
+_diffz=b39fe07e7fdbcf56e43ba2890b9f484f16969f90
+_lsp_kit=b886a2b0d5cee85ecbcc3089b863f7517cc9ff7f
+source=("${pkgname}-${pkgver}.tar.gz::https://github.com/zigtools/zls/archive/refs/tags/${pkgver}.tar.gz"
+        "known-folders-${_known_folders}.tar.gz::https://github.com/ziglibs/known-folders/archive/${_known_folders}.tar.gz"
+        "diffz-${_diffz}.tar.gz::https://github.com/ziglibs/diffz/archive/${_diffz}.tar.gz"
+        "lsp_kit-${_lsp_kit}.tar.gz::https://github.com/zigtools/lsp-kit/archive/${_lsp_kit}.tar.gz")
+noextract=("known-folders-${_known_folders}.tar.gz" "diffz-${_diffz}.tar.gz" "lsp_kit-${_lsp_kit}.tar.gz")
+sha256sums=('e7c5936f5b3a057ce851be0876e4e259b5c4d02f9aae038cd24a5d6b586b029f'
+            '969a38a43bfde75ad4a72b0ed639953788d4383f20a235fd7a7ec3a11f664896'
+            'df7454517b746d3782ec662da5c32d44578b02479b23ce59f066259591f2f343'
+            '11e34ecf050fc888dff416d6bbe4664183b85770bd86eb6ed0d3c632c1bb193b')
+
+prepare() {
+  # zig 0.16 only fetches from inside a project, and keeps each package as an
+  # archive in the global cache. build() finds it there by the hash in
+  # build.zig.zon, so it needs no network. (Arch's older recipe passed --system,
+  # which wants unpacked packages.)
+  cd "${pkgname}-${pkgver}"
+  local _dep
+  for _dep in "${noextract[@]}"; do
+    zig fetch --global-cache-dir ../zig-global-cache "../$_dep"
+  done
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  # -Dcpu=baseline keeps the code at the POWER8 floor; a bare native build
+  # would use the build machine's POWER9.
+  DESTDIR="build" zig build \
+    --summary all \
+    --global-cache-dir ../zig-global-cache \
+    --prefix /usr \
+    --release=safe \
+    --build-id=sha1 \
+    -Dtarget=native-linux.6.12-gnu.2.42 \
+    -Dcpu=baseline \
+    -Dpie=true
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  cp -a build/* "$pkgdir"
+  install -Dm 644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
+  install -Dm 644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}
