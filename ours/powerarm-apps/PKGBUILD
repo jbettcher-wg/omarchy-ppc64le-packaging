@@ -1,0 +1,61 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+#
+# Recipes for vendor desktop apps that publish arm64 builds but none for
+# ppc64le, and powerarm-app, which builds them on each machine. The vendors'
+# terms do not let anyone else share the apps, so this package holds only the
+# recipes, never the apps. powerarm-desktop-libs holds the libraries they need.
+#
+# The versions, links and checksums follow Omarchy's own recipes
+# (github.com/omacom/omarchy-pkgs, MIT), kept unchanged in omarchy/. To update,
+# run sync-omarchy.py. It stops if anything but a version, checksum or
+# Cursor's commit has changed there, or if an app needs something new. Then
+# build and publish this package.
+
+pkgname=powerarm-apps
+pkgver=20261130
+pkgrel=1
+pkgdesc='Recipes and build tool for vendor desktop apps under POWERarm'
+arch=('powerpc64le')
+url='https://github.com/jbettcher-wg/POWERarm'
+license=('MIT')
+depends=('bash' 'curl' 'fakeroot' 'file' 'libarchive' 'pacman' 'powerarm-desktop-libs' 'sudo')
+_apps=(visual-studio-code-bin google-chrome cursor-bin openai-codex-desktop)
+source=('powerarm-app'
+        'visual-studio-code-bin.PKGBUILD' 'visual-studio-code-bin.sh'
+        'google-chrome.PKGBUILD' 'google-chrome-stable.sh' 'eula_text.html'
+        'cursor-bin.PKGBUILD'
+        'openai-codex-desktop.PKGBUILD' 'chatgpt-launcher.sh')
+# All local, and committed with this recipe
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+
+build() {
+  # Every file a recipe lists must be here and match its checksum, or the app
+  # would fail to build on every machine
+  local app f sums i bad=0
+  for app in "${_apps[@]}"; do
+    while read -r f sums; do
+      i=$("${sums%%:*}sum" "$f" | cut -d' ' -f1) || { bad=1; continue; }
+      [[ $i == "${sums#*:}" ]] || { echo "$app.PKGBUILD: wrong checksum for $f" >&2; bad=1; }
+    done < <(
+      source "./$app.PKGBUILD"
+      [[ $pkgname == "$app" && $epoch == 1 ]] || echo "missing-name-or-epoch x:$app"
+      for i in "${!source[@]}"; do
+        [[ ${source[i]} == *://* ]] && continue
+        if [[ -n ${sha512sums[i]:-} ]]; then echo "${source[i]} sha512:${sha512sums[i]}"
+        else echo "${source[i]} sha256:${sha256sums[i]}"; fi
+      done
+    )
+  done
+  (( bad == 0 ))
+}
+
+package() {
+  install -Dm755 powerarm-app "$pkgdir/usr/bin/powerarm-app"
+  local app f d=$pkgdir/usr/share/powerarm-apps
+  for app in "${_apps[@]}"; do
+    install -Dm644 "$app.PKGBUILD" "$d/$app/PKGBUILD"
+    while read -r f; do
+      install -m644 "$f" "$d/$app/$f"
+    done < <(source "./$app.PKGBUILD"; printf '%s\n' "${source[@]}" | grep -v '://')
+  done
+}

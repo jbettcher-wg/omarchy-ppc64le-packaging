@@ -1,0 +1,157 @@
+#!/bin/bash
+#
+# powerarm-app: build and install vendor desktop apps that run under POWERarm
+#
+# VS Code, Cursor, ChatGPT and Chrome publish arm64 builds but none for
+# ppc64le, and their terms do not let anyone else share them. So each machine
+# downloads its own copy from the vendor, checks it against the recipe's
+# checksum, and builds its own package. An installed app changes only after
+# the new one has built completely. If anything fails, it stays as it is.
+
+set -uo pipefail
+
+recipes=${POWERARM_APPS_DIR:-/usr/share/powerarm-apps}
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/powerarm-apps
+
+usage() {
+  cat <<END
+Usage: powerarm-app COMMAND [APP...]
+
+  list                 show each app, its installed version and the available one
+  install APP...       download, build and install apps
+  update               update the installed apps that have a newer recipe
+  build APP DIRECTORY  build an app's package into DIRECTORY without installing it
+
+Apps: $(apps | tr '\n' ' ')
+END
+}
+
+die() {
+  echo "powerarm-app: $*" >&2
+  exit 1
+}
+
+apps() {
+  local dir
+  for dir in "$recipes"/*/; do
+    [[ -f $dir/PKGBUILD ]] && basename "$dir"
+  done
+}
+
+# [epoch:]pkgver-pkgrel, read without running the recipe
+recipe_version() {
+  local epoch pkgver pkgrel
+  epoch=$(sed -nE 's/^epoch=([0-9]+).*/\1/p' "$recipes/$1/PKGBUILD")
+  pkgver=$(sed -nE 's/^pkgver=([^ ]+).*/\1/p' "$recipes/$1/PKGBUILD")
+  pkgrel=$(sed -nE 's/^pkgrel=([^ ]+).*/\1/p' "$recipes/$1/PKGBUILD")
+  [[ -n $pkgver && -n $pkgrel ]] || return 1
+  echo "${epoch:+$epoch:}$pkgver-$pkgrel"
+}
+
+installed_version() {
+  local line
+  line=$(pacman -Q -- "$1" 2>/dev/null) || return 1
+  [[ ${line%% *} == "$1" ]] || return 1   # another package that provides it
+  echo "${line#* }"
+}
+
+check_app() {
+  [[ $1 =~ ^[a-z0-9-]+$ && -f $recipes/$1/PKGBUILD ]] || die "no recipe for '$1' (known: $(apps | tr '\n' ' '))"
+}
+
+# makepkg and fakeroot only work on the host, as a normal user
+check_host() {
+  (( EUID != 0 )) || die "run this as your normal user, not root"
+  [[ $(uname -m) == ppc64le ]] || die "run this in a normal terminal, not inside POWERarm's arm64 system"
+}
+
+# build_app APP DIRECTORY: leave exactly one package in DIRECTORY. The download
+# is kept until the build succeeds, so a retry picks up where it stopped.
+build_app() {
+  local app=$1 out=$2 work=$cache/$1
+  rm -rf -- "$work/build" || return 1
+  mkdir -p -- "$work/build" "$work/download" "$out" || return 1
+  cp -- "$recipes/$app"/* "$work/build/" || return 1
+  (
+    cd -- "$work/build" || exit 1
+    PKGDEST=$out SRCDEST=$work/download BUILDDIR=$work/build LOGDEST=$work/build PKGEXT=.pkg.tar \
+      makepkg --cleanbuild --force --syncdeps --needed --noconfirm
+  ) || return 1
+  rm -rf -- "$work"
+}
+
+install_app() {
+  local app=$1 out pkgs status=0
+  out=$(mktemp -d -- "${TMPDIR:-/var/tmp}/powerarm-app.XXXXXX") || return 1
+  if build_app "$app" "$out"; then
+    pkgs=("$out"/*.pkg.tar)
+    if (( ${#pkgs[@]} == 1 )) && [[ -f ${pkgs[0]} ]]; then
+      sudo pacman -U --noconfirm -- "${pkgs[0]}" || status=1
+    else
+      echo "powerarm-app: expected one package for $app, found ${#pkgs[@]}" >&2
+      status=1
+    fi
+  else
+    status=1
+  fi
+  rm -rf -- "$out"
+  return $status
+}
+
+list() {
+  local app
+  for app in $(apps); do
+    printf '%-24s installed %-22s available %s\n' "$app" "$(installed_version "$app" || echo no)" "$(recipe_version "$app")"
+  done
+}
+
+update() {
+  local app have want failed=()
+  for app in $(apps); do
+    have=$(installed_version "$app") || continue
+    if ! want=$(recipe_version "$app"); then
+      failed+=("$app")
+      continue
+    fi
+    (( $(vercmp "$want" "$have") > 0 )) || continue
+    echo "Updating $app from $have to $want"
+    install_app "$app" || failed+=("$app")
+  done
+  if (( ${#failed[@]} > 0 )); then
+    echo "powerarm-app: could not update ${failed[*]}. The installed version is unchanged." >&2
+    return 1
+  fi
+}
+
+command=${1:-}
+(( $# > 0 )) && shift
+
+case $command in
+list)
+  list
+  ;;
+install)
+  (( $# > 0 )) || die "install which app? (known: $(apps | tr '\n' ' '))"
+  check_host
+  for app in "$@"; do check_app "$app"; done
+  for app in "$@"; do install_app "$app" || die "could not install $app"; done
+  ;;
+update)
+  check_host
+  update
+  ;;
+build)
+  (( $# == 2 )) || die "usage: powerarm-app build APP DIRECTORY"
+  check_host
+  check_app "$1"
+  out=$(realpath -m -- "$2") || exit 1
+  build_app "$1" "$out" || die "could not build $1"
+  ;;
+-h | --help | help)
+  usage
+  ;;
+*)
+  usage >&2
+  exit 2
+  ;;
+esac
