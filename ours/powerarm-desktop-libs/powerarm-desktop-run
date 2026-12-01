@@ -36,9 +36,14 @@ folder=${folder%/bin}
 case $folder in
 '' | / | /usr | /usr/local | /opt) ;;
 *)
+  # Only a file that this app also has counts. Chrome creates an empty
+  # extensions folder here the first time it runs, and that hides nothing.
   for root in "$guest" "$guest-overlay"; do
-    [[ ! -d $root$folder ]] ||
-      stop "$1" "Another copy of this app, in $root$folder, hides this one's files. Move or remove that folder, then try again."
+    [[ -d $root$folder ]] || continue
+    while IFS= read -r -d '' file; do
+      [[ ! -e $folder/$file && ! -L $folder/$file ]] ||
+        stop "$1" "Old files in $root$folder are hiding this app's own files. Move or remove that folder, then try again."
+    done < <(find "$root$folder" ! -type d -printf '%P\0')
   done
   ;;
 esac
