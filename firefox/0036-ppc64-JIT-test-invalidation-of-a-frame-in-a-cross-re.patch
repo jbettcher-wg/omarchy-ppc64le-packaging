@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Tue, 1 Dec 2026 01:33:27 -0600
+Subject: [PATCH] ppc64 JIT: test invalidation of a frame in a cross-realm call
+
+Regression test for the PatchWrite_NearCall fix. Ion invalidation used to
+patch an OSI point with a 40-byte stanza. After the last OSI point that
+overwrote the constant pool flushed behind the epilogue. A frame returning
+from a cross-realm call then loaded its Realm* from the overwritten pool
+entry, stored it in cx->realm_, and crashed (SIGSEGV, si_code 3).
+
+The fix itself, a single bl, was our 0035 for Firefox 160.0.1-3.
+runlevel5's 161 series includes an equivalent change but not this test,
+so only the test is kept here.
+
+On 160.0.1 the unpatched optimised shell segfaulted on this test 3/3 on
+POWER9. It passed with MOZ_PPC64_FORCE_POWER8=1 and in the debug shell,
+whose OSI register checks move the pool.
+---
+ .../tests/ion/invalidate-osi-pool-realm.js    | 31 +++++++++++++++++++
+ 1 file changed, 31 insertions(+)
+ create mode 100644 js/src/jit-test/tests/ion/invalidate-osi-pool-realm.js
+
+diff --git a/js/src/jit-test/tests/ion/invalidate-osi-pool-realm.js b/js/src/jit-test/tests/ion/invalidate-osi-pool-realm.js
+new file mode 100644
+index 0000000..77fb54e
+--- /dev/null
++++ b/js/src/jit-test/tests/ion/invalidate-osi-pool-realm.js
+@@ -0,0 +1,31 @@
++// |jit-test| --fast-warmup; --no-threads
++// Ion frame invalidated while suspended in its last call, where the call is a
++// polymorphic (generic-stub) call to functions in another realm. The caller
++// restores its realm after the call from constants in the constant pool that
++// is flushed right after the function epilogue -- inside the window that
++// invalidation patches at the OSI point.
++var g = newGlobal({sameCompartmentAs: this});
++g.eval(`
++  var hook = null;
++  function f0(x) { if (hook) { var h = hook; hook = null; h(); } return x + 1; }
++  function f1(x) { return x + 1; }
++  function f2(x) { return x + 1; }
++  function f3(x) { return x + 1; }
++  function f4(x) { return x + 1; }
++  function f5(x) { return x + 1; }
++`);
++var fs = [g.f0, g.f1, g.f2, g.f3, g.f4, g.f5];
++function outer(f, x) { return f(x); }
++function check() {
++  if (Object.getPrototypeOf([]) !== Array.prototype) throw new Error("wrong realm");
++  if (!(new Error("x") instanceof Error)) throw new Error("wrong realm (Error)");
++}
++function warm() { for (var i = 0; i < 3000; i++) outer(fs[i % fs.length], i); }
++warm();
++for (var round = 0; round < 40; round++) {
++  g.hook = function () { gc(undefined, "shrinking"); };
++  var r = outer(g.f0, round);
++  if (r !== round + 1) throw new Error("bad result " + r);
++  check();
++  warm();
++}
