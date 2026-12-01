@@ -5,7 +5,7 @@ pkgbase=xorg-server
 pkgname=('xorg-server' 'xorg-server-xephyr' 'xorg-server-xvfb' 'xorg-server-xnest'
          'xorg-server-common' 'xorg-server-devel' 'xorg-server-src')
 pkgver=21.1.26
-pkgrel=1
+pkgrel=1.1
 arch=('x86_64' powerpc64le)
 license=('LicenseRef-Adobe-Display-PostScript'
          'BSD-3-Clause' 
@@ -43,6 +43,15 @@ sha512sums=('3480d0ebecf8a9ac9e756571dc2c4c53c4adcd82d96f0f5973d992d91c26c284934
             '672375cb5028ba9cda286e317d17bd8c9a9039483e7f79c21f223fd08ba07655729e9f59a082f4b8f5d8de45a77a9e9affce1002fb8c6657e26ef1a490654e49'
             'de5e2cb3c6825e6cf1f07ca0d52423e17f34d70ec7935e9dd24be5fb9883bf1e03b50ff584931bd3b41095c510ab2aa44d2573fd5feaebdcb59363b65607ff22')
 
+prepare() {
+  # bq builds with every pool package installed, so meson finds libbsd and links
+  # it. Arch's build doesn't, and our glibc has these functions. The sha1 option
+  # is set for the same reason: "auto" would choose libmd.
+  sed -i "s/dependency('libbsd-overlay', required: false)/dependency('', required: false)/" \
+    ${pkgbase}/meson.build
+  grep -q "^libbsd_dep = dependency('', required: false)" ${pkgbase}/meson.build
+}
+
 build() {
   # Since pacman 5.0.2-2, hardened flags are now enabled in makepkg.conf
   # With them, modules fail to load with undefined symbol.
@@ -68,6 +77,7 @@ build() {
     -D glamor=true \
     -D udev=true \
     -D dtrace=false \
+    -D sha1=libnettle \
     -D systemd_logind=true \
     -D suid_wrapper=true \
     -D linux_acpi=false \

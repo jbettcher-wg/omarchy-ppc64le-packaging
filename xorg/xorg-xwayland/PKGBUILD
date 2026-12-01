@@ -2,7 +2,7 @@
 
 pkgname=xorg-xwayland
 pkgver=24.1.15
-pkgrel=1
+pkgrel=1.1
 arch=('x86_64' powerpc64le)
 license=(
     LicenseRef-Adobe-Display-PostScript
@@ -42,6 +42,15 @@ validpgpkeys=('67DC86F2623FC5FD4BB5225D14706DBE1E4B4540') # "Olivier Fourdan <fo
 validpgpkeys+=('3C2C43D9447D5938EF4551EBE23B7E70B467F0BF') # Peter Hutterer (Who-T) <office@who-t.net>
 
 
+prepare() {
+  # bq builds with every pool package installed, so meson finds libbsd and links
+  # it. Arch's build doesn't, and our glibc has these functions. The sha1 option
+  # is set for the same reason: "auto" would choose libmd.
+  sed -i "s/dependency('libbsd-overlay', required: false)/dependency('', required: false)/" \
+    xwayland-$pkgver/meson.build
+  grep -q "^libbsd_dep = dependency('', required: false)" xwayland-$pkgver/meson.build
+}
+
 build() {
   arch-meson xwayland-$pkgver build \
     -D ipv6=true \
@@ -51,6 +60,7 @@ build() {
     -D dri3=true \
     -D glamor=true \
     -D libdecor=true \
+    -D sha1=libnettle \
     -D xkb_dir=/usr/share/X11/xkb \
     -D xkb_output_dir=/var/lib/xkb
 

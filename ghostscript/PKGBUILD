@@ -2,7 +2,7 @@
 
 pkgname=ghostscript
 pkgver=10.08.0
-pkgrel=1
+pkgrel=1.1
 pkgdesc="An interpreter for the PostScript language"
 url="https://www.ghostscript.com/"
 arch=('x86_64' powerpc64le)
@@ -81,7 +81,10 @@ build() {
   # see also https://bugs.ghostscript.com/show_bug.cgi?id=708608
   export CFLAGS="$CFLAGS -std=gnu17"
 
+  # bq builds with every pool package installed, so without this configure links
+  # the Tesseract and Leptonica libraries, which Arch leaves out and depends=() lacks.
   ./configure --prefix=/usr \
+              --without-tesseract \
               --with-ijs \
               --with-jbig2dec \
               --with-x \
