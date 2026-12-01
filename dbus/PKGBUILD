@@ -10,7 +10,7 @@ pkgname=(
   dbus-docs
 )
 pkgver=1.16.4
-pkgrel=1
+pkgrel=1.1
 pkgdesc="Freedesktop.org message bus system"
 url="https://www.freedesktop.org/wiki/Software/dbus/"
 arch=(x86_64 powerpc64le)
@@ -64,6 +64,11 @@ build() {
     -D launchd=disabled
     -D relocation=disabled
     -D selinux=disabled
+    # Left empty, meson takes the build's TMPDIR, and session.conf and
+    # dbus-cleanup-sockets ship that path. Arch's chroot has no TMPDIR and
+    # gets /tmp; bq's is its own build folder, so dbus-run-session failed on
+    # every machine without that folder.
+    -D session_socket_dir=/tmp
     -D x11_autolaunch=disabled
   )
 
@@ -100,6 +105,8 @@ package_dbus() {
   replaces=(libdbus)
 
   meson install -C build --destdir "$pkgdir"
+
+  grep -qF '<listen>unix:tmpdir=/tmp</listen>' "$pkgdir/usr/share/dbus-1/session.conf"
 
   _pick unit "$pkgdir"/usr/lib/systemd/{system,user}/dbus.service
   _pick docs "$pkgdir"/usr/share/doc
