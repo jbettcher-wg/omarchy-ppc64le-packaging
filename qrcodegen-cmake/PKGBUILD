@@ -1,14 +1,12 @@
-# ppc64le: added powerpc64le to arch(). That was the only change needed.
-#
 # Maintainer: tytan652 <tytan652 at tytanium dot xyz>
 
 pkgbase=qrcodegen-cmake
 pkgname=(qrcodegen-cmake qrcodegencpp-cmake)
 pkgver=1.8.0
 _cmakepkgver=$pkgver-cmake3
-pkgrel=4
+pkgrel=5
 pkgdesc="High-quality C and C++ QR Code generator library with CMake and pkgconfig"
-arch=("x86_64" "powerpc64le")
+arch=("x86_64" powerpc64le)
 url="https://github.com/nayuki/QR-Code-generator"
 license=("MIT")
 depends=(glibc)
@@ -53,7 +51,7 @@ package_qrcodegen-cmake() {
 
 package_qrcodegencpp-cmake() {
   pkgdesc="High-quality C++ QR Code generator library with CMake and pkgconfig"
-  depends+=(gcc-libs)
+  depends+=(libstdc++ libgcc)
   provides=(qrcodegencpp)
   conflicts=(qrcodegencpp)
 

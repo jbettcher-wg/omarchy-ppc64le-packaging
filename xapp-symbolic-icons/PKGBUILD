@@ -1,31 +1,26 @@
-# Maintainer: Pablo Lezaeta Reyes (JotaRandom) <prflr88@gmail.com>
-# Contributor: Mark Wagie (yochananmarqos) <mark.wagie@proton.me>
+# Maintainer:
 
 pkgname=xapp-symbolic-icons
-pkgver=1.0.5
+pkgver=1.1.2
 pkgrel=1
-pkgdesc="A set of symbolic icons for GTK applications and projects"
-arch=('any')
-url="https://github.com/xapp-project/xapp-symbolic-icons"
-license=('GPL-3.0-only' 'LGPL-3.0-only')
-provides=('xsi-symbolic-icons')
-depends=(
-  'hicolor-icon-theme'
-  'python'
-)
+pkgdesc='A set of symbolic icons for GTK applications and projects'
+arch=(any)
+url='https://github.com/xapp-project/xapp-symbolic-icons'
+license=(LGPL-3.0-only)
+depends=(hicolor-icon-theme)
 makedepends=(
-  'git'
-  'meson'
+  git
+  meson
 )
-
-source=("git+https://github.com/xapp-project/xapp-symbolic-icons.git#tag=${pkgver}")
-sha256sums=('6a9c1c4ed65648c32121658d180762551feea4562794599f66cccde73bef8415')
+optdepends=('python: for xsi-replace-adwaita-symbolic command')
+source=("git+https://github.com/xapp-project/xapp-symbolic-icons#tag=$pkgver")
+b2sums=(66216e5a5a38d69f1cae346fd4de82d4f269160fe63c577c63c18cffbee5594f04f44b61cea9eb374ab63a5e25c23ae17f82b62ea6c3b4d2313996ae3c6fa182)
 
 build() {
-  arch-meson "$pkgname" build
+  arch-meson $pkgname build
   meson compile -C build
 }
 
-package() {
-  meson install -C build --no-rebuild --destdir "$pkgdir"
+package(){
+  meson install -C build --destdir="$pkgdir"
 }

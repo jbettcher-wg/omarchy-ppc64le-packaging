@@ -1,7 +1,7 @@
 # Maintainer: George Rawlinson <grawlinson@archlinux.org>
 
 pkgname=python-python-discovery
-pkgver=1.9.5
+pkgver=1.9.9
 pkgrel=1
 pkgdesc='Python interpreter discovery'
 arch=(any)
@@ -18,6 +18,7 @@ makedepends=(
   python-hatchling
   python-hatch-vcs
   python-hatch-fancy-pypi-readme
+  python-python-sbom
 )
 checkdepends=(
   python-pytest
@@ -28,10 +29,10 @@ source=(
   "$pkgname::git+https://github.com/tox-dev/python-discovery#tag=$pkgver"
   no-vermin.patch
 )
-sha512sums=('d260867e4c08d66014563ec26e9a794c9702e5b88797548f0faf20cb2f810013d951372a2519e8a2379c5b094d6f859611c4dcffcb1635a167eeff3731b19296'
-            'c9057e2e74dde6819b2f43cf6f29c6f0903da9f12784fc1e84fc24b972a8d114fb55c60630f65106cee1e2c02e043ddfff08f5729c98d3e35a32c0b83ec184cd')
-b2sums=('a9e4e65076d6e78ed868c6d346ddfb1ac4802e15c92670e5ae242a5980a83eabaccc3924a263537e3b845491f9941bbfaeeecea2141ff3b621d343b749e37355'
-        'e23fac44ff0fe6dc0eb4f19da9bef5410c0e4d03b2992d2f79eba45a4b69c81173c11feb13e84d8d440938b67aa65f3ada6fe6583f627f828a83fa70863ec507')
+sha512sums=('9311ae807fb7867317a63323e3eb5e32b48efabd150ca6c370703a318658ac41427c4b26cac25cc9b6e0764a6985df12a1520c2e4a3dee20358330412107208f'
+            '068c7ae0cd754733fbfa2dc79c418bd53e8260e029e59d399ad5751466efa091aee81c74bb6802fc39574f49c65002bd9dca8b30f825e23fb47479043d386152')
+b2sums=('50847df344471059709e65092e99cc66abed745b0c77eea2d59b0228f00f04ccb112976aefd733bf7f8771854bbe2a14a4f8a8b082445ff035145b98d5f3d5ae'
+        '629feb031a435c2e80047ba3c42cdec099f2b446810d4bab99867a0b017828730b78bdc4341eb70407cbbf30aaa7d1cabb6dbbbb399b9488827c7b1904ae2573')
 
 prepare() {
   cd "$pkgname"

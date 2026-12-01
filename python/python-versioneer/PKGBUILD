@@ -1,8 +1,8 @@
 # Maintainer: George Rawlinson <grawlinson@archlinux.org>
 
 pkgname=python-versioneer
-pkgver=0.29
-pkgrel=5
+pkgver=0.30
+pkgrel=1
 pkgdesc='A tool for managing a recorded version number in setuptools-based python projects'
 arch=(any)
 url='https://github.com/python-versioneer/python-versioneer'
@@ -15,8 +15,8 @@ makedepends=(
   python-wheel
 )
 source=("$pkgname::git+$url#tag=$pkgver")
-sha512sums=('d161b7eadacb4b4b9cabc63d8073ead23b0b1f7b59b3bfad7b2099a899c1fef61d5da645dca328a0643c73cf174eeaa078dd9de67dafba13f9d8ec598fa6e6e3')
-b2sums=('eaa8095cad7d2ecb5330383334c9905223e32e69c5347dd6142ed9fef806acdd3991e487236e3115a097e7a76af94aedeb87ed2031a540ce9da91723385d2061')
+sha512sums=('5c1b75aacdf718ff3ed8d716f56467a3a1527c54017314ceec2c1557f06f59ae75597f0f07932a1df2d3b722fa87024a98c1748abe7f0da74b87fd38cc6cd33f')
+b2sums=('3b360f3250fc2401860e90c000535120136d0568d4d06d816d18380917f1c5381b41c37a45d7a112acd89333a499444de11cd514331935a76ccb26efbf6039fd')
 
 build() {
   cd "$pkgname"

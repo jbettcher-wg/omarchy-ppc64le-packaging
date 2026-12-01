@@ -8,7 +8,7 @@
 
 pkgbase=mupdf
 pkgname=('libmupdf' 'mupdf' 'mupdf-gl' 'mupdf-tools' 'python-mupdf')
-pkgver=1.28.6
+pkgver=1.28.7
 pkgrel=1
 pkgdesc="Lightweight PDF and XPS viewer"
 url="https://mupdf.com"
@@ -28,7 +28,7 @@ source=("git+https://github.com/ArtifexSoftware/mupdf.git#tag=${pkgver}"
         "${pkgbase}-1.28.0-system-cmark-gfm.patch"
         "${pkgbase}-1.28.0-fix-build-with-recent-clang.patch"
         "${pkgbase}-1.28.3-autovenv-system-site-packages.patch")
-sha256sums=('a3c22e90a2df1b3d16327bbe875ee724fce48de83ff1980a47444df76aad3a6b'
+sha256sums=('a86b04dbe5c988f2d4435fbce778a8cf0ebf185ba5201afe17bbe23d6db5174f'
             'SKIP'
             'SKIP'
             'SKIP'

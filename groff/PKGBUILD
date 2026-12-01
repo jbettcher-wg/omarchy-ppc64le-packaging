@@ -49,14 +49,10 @@ prepare() {
 
 build() {
   cd "${pkgname}"
-  # Omarchy for POWER: build without TeX, as Arch's clean chroot does. The
-  # DVI/PDF manuals need a working TeX, and a stray `tex` on a builder (the
-  # POWER9 sysroot had one) makes configure try them and fail without it.
   ./configure \
     --prefix=/usr \
     --with-x \
-    --with-appresdir=/usr/share/X11/app-defaults \
-    ac_cv_prog_PROG_TEX=missing
+    --with-appresdir=/usr/share/X11/app-defaults
   make
 }
 

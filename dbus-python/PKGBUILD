@@ -6,10 +6,10 @@ pkgname=(
   python-dbus
   python-dbus-docs
 )
-pkgver=1.4.0
-pkgrel=2
+pkgver=1.5.1
+pkgrel=1
 pkgdesc='Python bindings for D-Bus'
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 url='https://www.freedesktop.org/wiki/Software/dbus/'
 license=(MIT)
 depends=(
@@ -30,7 +30,7 @@ makedepends=(
 )
 optdepends=('python-gobject: D-Bus services via PyGI')
 source=("git+https://gitlab.freedesktop.org/dbus/$pkgbase.git?signed#tag=$pkgbase-$pkgver")
-b2sums=(4c00d07dd483748243eb8e4bb7fbf9eba29b1e039c5ee9dd1ac3b3adab9a64290e617b40155269898ef5ac389ca6893ab16ec5237b23e9e8d21cdf41d4e0f267)
+b2sums=(9f4d26d932cf169fd8368f4eb24b00862c4d093b0ab59815be71d074326aa3d44f48de866dd008ee4075be7c389377170351ef82c6eb3bbba947b2cbef21887f)
 validpgpkeys=(DA98F25C0871C49A59EAFF2C4DE8FF2A63C7CC90) # Simon McVittie <smcv@pseudorandom.co.uk>
 
 build() {
@@ -61,10 +61,6 @@ package_python-dbus() {
   )
 
   meson install -C build --destdir "$pkgdir"
-
-  # Compile Python bytecode
-  python -m compileall -d /usr/lib "$pkgdir/usr/lib"
-  python -O -m compileall -d /usr/lib "$pkgdir/usr/lib"
 
   # Install egg-info and license
   install -Dm644 -t "$pkgdir$(python -c 'import site; print(site.getsitepackages()[0])')/dbus_python.egg-info/" PKG-INFO

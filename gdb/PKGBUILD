@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Maintainer: Anatol Pomozov <anatol.pomozov@gmail.com>
 # Maintainer: Christian Heusel <gromit@archlinux.org>
@@ -9,10 +8,10 @@ pkgbase=gdb
 # gdb-common is a package that contains files common for all cross compiled versions
 # of gdb (for arm/avr/...)
 pkgname=(gdb gdb-common)
-pkgver=17.2
-pkgrel=1
+pkgver=18.1
+pkgrel=2
 pkgdesc='The GNU Debugger'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url='https://www.gnu.org/software/gdb/'
 license=(GPL-3.0-or-later LGPL-3.0-or-later)
 makedepends=(
@@ -33,20 +32,24 @@ makedepends=(
   xz
   zstd
 )
-source=(https://ftp.gnu.org/gnu/gdb/${pkgname}-${pkgver}.tar.xz{,.sig})
-sha1sums=('4a4db2ba512fc30b4ff9129df5efa8524df3588f'
-          'SKIP')
-b2sums=('3c6c893e1d26d534918fb07b64f2e5b368825a64f888171f07443c5ebed456e7c26ed223d78bf304ee5f145c6f3c08c790c993c7b955d168e2fd8e656c6e1e9a'
-        'SKIP')
+source=(https://ftp.gnu.org/gnu/gdb/${pkgname}-${pkgver}.tar.xz{,.sig}
+        gdb-18.1-fix-crashes.patch)
+sha1sums=('129db232e869bc23c37fef6be54710728e8f7e39'
+          'SKIP'
+          '00a01dd414efe60621506c6b79d7f7f7ec2d67c8')
+b2sums=('9cf68cd96ecd1b2f51235f80f30d4024eadea7e11fe8af1cde0103176c622b770d79fde2205739fad8fe314ffecddd450626976e1897b04899027d0d88f30e1d'
+        'SKIP'
+        'b9bf66a9d1c956c3f490a92f362f0dfa2ce03668417d28f3fb8a54a67c628690d3252fcaf7c17248d9d9791409548b28d89815ba006ec9d3540cb916d129f813')
 validpgpkeys=('F40ADB902B24264AA42E50BF92EDB04BFF325CF3') # Joel Brobecker
+
+prepare() {
+  cd gdb-$pkgver
+  # fix crashes whenusing debuginfod https://sourceware.org/bugzilla/show_bug.cgi?id=34707
+  patch -p1 -i ../gdb-18.1-fix-crashes.patch
+}
 
 build() {
   cd gdb-$pkgver
-
-  case "${CARCH}" in
-    powerpc*) ;;
-    *) configure_args=(--enable-targets=all) ;;
-  esac
 
   mkdir -p build && cd build
   ../configure \
@@ -54,12 +57,13 @@ build() {
     --disable-nls \
     --enable-source-highlight \
     --enable-tui \
+    --enable-targets=all \
     --enable-languages=all \
     --enable-multilib \
     --enable-interwork \
     --with-system-readline \
     --with-python=/usr/bin/python \
-    --with-system-gdbinit=/etc/gdb/gdbinit ${configure_args[@]}
+    --with-system-gdbinit=/etc/gdb/gdbinit
   make
 }
 

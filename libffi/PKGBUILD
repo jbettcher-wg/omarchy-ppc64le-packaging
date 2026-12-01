@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: David Runge <dvzrv@archlinux.org>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Contributor: Bartłomiej Piotrowski <bpiotrowski@archlinux.org>
@@ -6,10 +5,10 @@
 # Contributor: Jan de Groot <jgc@archlinux.org>
 
 pkgname=libffi
-pkgver=3.7.1
+pkgver=3.8.1
 pkgrel=1
 pkgdesc='Portable foreign function interface library'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url='https://sourceware.org/libffi/'
 _url="https://github.com/libffi/libffi"
 license=(MIT)
@@ -17,8 +16,8 @@ depends=(glibc)
 checkdepends=(dejagnu)
 provides=(libffi.so)
 source=($pkgname-$pkgver.tar.gz::$_url/archive/refs/tags/v$pkgver.tar.gz)
-sha256sums=('df80a3ff1d3421ac2ae0e368575f82f30383f932481ecf2dd1d5f7f88c92f547')
-b2sums=('c7527bf092321198065151f12f8651b0ae1266dbea5d3cced9dc164c5e89a1d1d6e4d34649ab6feb574a7756f7628f495a3832b1a4913c12095c95c913443952')
+sha256sums=('d20879cd35dae11feb1d6637e37630a65ca1a10c27eeb8236b77762f9ef003d0')
+b2sums=('3e4db0370c3fbe0dba7795f09a58dcccd2975e8c154fd85712804f39095df98aa61f1fd1fbb3d957a91f34d25d2404552383aa52039e35681d17db62b1be1790')
 
 prepare() {
   cd $pkgname-$pkgver
@@ -42,10 +41,6 @@ build() {
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc64*) return 0 ;;
-  esac
-
   make -C $pkgname-$pkgver check
 }
 

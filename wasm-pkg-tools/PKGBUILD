@@ -1,7 +1,7 @@
 # Maintainer: Frederik Schwan <freswa at archlinux.org>
 
 pkgname=wasm-pkg-tools
-pkgver=0.16.2
+pkgver=0.16.3
 pkgrel=1
 pkgdesc="Tools to package up Wasm Components"
 url="https://github.com/bytecodealliance/wasm-pkg-tools"
@@ -17,8 +17,8 @@ makedepends=(
 )
 options=(!lto)
 source=("git+https://github.com/bytecodealliance/wasm-pkg-tools.git#tag=v${pkgver}")
-sha256sums=('f5aa42cab50d0f793ae5da4a7524426928feadcb8545790c7b5a606294df22b7')
-b2sums=('0bab33b11971ef7a708e4c907651540162d53ebade7bb4cabea05518366dd86f9e0fe780808ec26cc2d5a4df6e132bbc7c1a21904c6c94ebfe79ad6f62ecde9b')
+sha256sums=('e8efa6cab70e8372132d577b1713db86b8015ec75c5b1746d873e3d75ad5ec34')
+b2sums=('418fbaea878682da7e407e3529b8e505cc1fee0e729b6cf661d1aa4d2bbcdefc071f7733cdba0b7e9b3acc0852e787bebf7daabc0a146903fa6fd3ee79ce0465')
 
 prepare() {
   cd ${pkgname}

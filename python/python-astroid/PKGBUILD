@@ -6,7 +6,7 @@
 
 _pyname=astroid
 pkgname=python-$_pyname
-pkgver=4.3.4
+pkgver=4.4.0
 pkgrel=1
 pkgdesc='A common base representation of python source code'
 arch=(any)
@@ -28,7 +28,7 @@ conflicts=(python-logilab-astng)
 _archive="$_pyname-$pkgver"
 source=("$url/archive/v$pkgver/$_archive.tar.gz"
         "astroid-4.2.0-pkg_resources-removal.patch")
-sha256sums=('8cd3fb0e084c89d69688d3aa4a1abcaf22c84a8167ebb06895bf5f335779a4f5'
+sha256sums=('a223815cba610601ea31df68da142f1639057971ef5d9a727eff7db612248314'
             'ac45d2fb054f9b911866192e1a4843786fb8f1eff8d869c4d0f1dccde54465b4')
 
 prepare() {

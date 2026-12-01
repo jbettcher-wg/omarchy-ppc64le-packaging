@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Contributor: Llewelyn Trahaearn <WoefulDerelict at GMail dot com>
 # Contributor: Maxime Gauduin <alucryd at archlinux dot org>
@@ -10,12 +9,12 @@ pkgbase=libdbusmenu
 pkgname=("${pkgbase}-glib" "${pkgbase}-gtk3")
 _pkgver=18.10.20180917~bzr492+repack1
 pkgver=${_pkgver%~*}
-pkgrel=1
+pkgrel=2
 pkgdesc='Library for passing menus over DBus'
 url='https://launchpad.net/libdbusmenu'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 license=('LGPL-2.1-only OR LGPL-3.0-only')
-makedepends=('gnome-common' 'glib2-devel' 'gobject-introspection' 'gtk3' 'intltool' 'vala')
+makedepends=('glib2-devel' 'gobject-introspection' 'gtk3' 'intltool' 'vala')
 options=('!emptydirs')
 source=(https://deb.debian.org/debian/pool/main/libd/libdbusmenu/libdbusmenu_${_pkgver}.orig.tar.xz
         libdbusmenu-gtk-doc-1-32.patch)
@@ -29,7 +28,7 @@ prepare() {
   # Fix build of documentation
   patch -Np1 -i ../libdbusmenu-gtk-doc-1-32.patch
 
-  NOCONFIGURE=1 ./autogen.sh
+  autoreconf -fiv
 }
 
 build() {

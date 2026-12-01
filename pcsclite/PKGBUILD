@@ -1,14 +1,13 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Alad Wenter <alad@archlinux.org>
 # Maintainer: Christian Hesse <mail@eworm.de>
 # Contributor: Giovanni Scafora <giovanni@archlinux.org>
 # Contributor: Daniel Plaza <daniel.plaza.espi@gmail.com>
 
 pkgname=pcsclite
-pkgver=2.4.1
+pkgver=2.5.4
 pkgrel=1
 pkgdesc="PC/SC Architecture smartcard middleware library"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://pcsclite.apdu.fr/'
 # https://salsa.debian.org/rousseau/PCSC/-/blob/2.0.3/COPYING
 license=(
@@ -42,9 +41,9 @@ backup=(
 )
 validpgpkeys=('F5E11B9FFE911146F41D953D78A1B4DFE8F9C57E') # Ludovic Rousseau <rousseau@debian.org>
 source=(
-  "git+https://github.com/LudovicRousseau/PCSC.git#tag=${pkgver}?signed"
+  "git+https://github.com/LudovicRousseau/PCSC.git?signed#tag=${pkgver}"
 )
-sha256sums=('0347f8dbc250f465dfaf2a9c58779f47fd193fbcf73e6ef64bdc3b47bd069f7a')
+sha256sums=('ca20712dfd41f1384a2a933c34b00f69001ed2a7271e93398c5906fa557301ec')
 
 build() {
   local meson_options=(

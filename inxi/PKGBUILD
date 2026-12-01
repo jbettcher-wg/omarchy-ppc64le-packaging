@@ -1,11 +1,3 @@
-# ppc64le: no change to the build at all -- inxi is arch=any Perl.
-#
-# The only edit is b2sums. Codeberg generates `archive/<tag>.tar.gz` on demand
-# and does not produce it byte-for-byte reproducibly, so the hash Arch recorded
-# no longer matches what the server serves today. Content verified: the tarball
-# unpacks to the expected inxi/ tree at the right version. This is a packaging
-# artefact of the forge, not a portability issue, and not upstreamable.
-
 # Maintainer: Campbell Jones <arch at serebit dot com>
 # Contributor: Fabio 'Lolix' Loli <fabio.loli@disroot.org> -> https://github.com/FabioLolix
 # Contributor: Stefano Capitani <stefanoatmanjarodotorg>
@@ -14,7 +6,7 @@
 pkgname=inxi
 _pkgver=3.3.41-1
 pkgver=${_pkgver//-/.}
-pkgrel=1
+pkgrel=2
 pkgdesc="Full featured CLI system information tool"
 arch=(any)
 url="https://smxi.org/docs/inxi.htm"
@@ -56,7 +48,7 @@ optdepends=(
     "xorg-xrandr: xrandr: -G (X) monitors(s) resolution; -Ga monitor data"
 )
 source=("$pkgname-$pkgver.tar.gz::https://codeberg.org/smxi/$pkgname/archive/${_pkgver}.tar.gz")
-b2sums=('97e4d419b9b55ec713a6dfabfbadd58ec2b1332402c778882f9fe7635ab78578e2316c26c7304faa47cf416b8d549c886a288c9f6777ce685bc4b98771613571')
+b2sums=('5052a1812bd6ff4aa86128ec763490b1c781aa0105e543f3d6ed4b4729daa3720b54bb1c44267fe489a777ff290a22c4f43c974c9004984988f513d153965b27')
 
 package() {
     cd "$pkgname"

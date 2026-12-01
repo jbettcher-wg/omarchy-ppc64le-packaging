@@ -1,24 +1,21 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Eric Bélanger <eric@archlinux.org>
 # Maintainer: Thomas Bächler <thomas@archlinux.org>
 
 pkgbase=lvm2
 pkgdesc='Device mapper and Logical Volume Manager'
 pkgname=('lvm2' 'device-mapper')
-pkgver=2.03.41
+pkgver=2.03.44
 pkgrel=1
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://sourceware.org/lvm2/'
 license=('GPL-2.0-only' 'LGPL-2.1-only')
 makedepends=('git' 'systemd' 'libaio' 'thin-provisioning-tools')
 validpgpkeys=('88437EF5C077BD113D3B7224228191C1567E2C17'  # Alasdair G Kergon <agk@redhat.com>
               'D501A478440AE2FD130A1BE8B9112431E509039F') # Marian Csontos <marian.csontos@gmail.com>
 source=("git+https://gitlab.com/lvmteam/lvm2.git?signed#tag=v${pkgver//./_}")
-sha256sums=('7ad3899acacc53697fcc6bf9e8f93e0017f22cddeea0db60c77fcab6ddc5959e')
+sha256sums=('4dd89400d5089ca6ee7b3f421736629f08da4edc5d7ac2d34fb1fe029f134758')
 
 _backports=(
-  # makefiles: add an empty target install_lvm2
-  '78132bdcbf2e184609d86b5bf720314d2daf419c'
 )
 
 prepare() {

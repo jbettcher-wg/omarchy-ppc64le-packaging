@@ -1,13 +1,11 @@
-# ppc64le: added powerpc64le to arch(). That was the only change needed.
-#
 # Maintainer: Peter Jung <ptr1337@archlinux.org>
 # Contributor: dec05eba <dec05eba@protonmail.com>
 
 pkgname=gpu-screen-recorder
-pkgver=6.1.0
-pkgrel=2
+pkgver=6.2.0
+pkgrel=1
 pkgdesc='A shadowplay-like screen recorder for Linux. The fastest screen recorder for Linux'
-arch=('x86_64' 'powerpc64le')
+arch=('x86_64' powerpc64le)
 url="https://git.dec05eba.com/gpu-screen-recorder"
 license=('GPL-3.0-only')
 install=gpu-screen-recorder.install
@@ -36,7 +34,6 @@ depends=(
   libpipewire
   dbus
   libjpeg-turbo
-  ffmpeg
 )
 optdepends=(
     'nvidia-utils: Required to record your screen on NVIDIA'
@@ -48,7 +45,7 @@ optdepends=(
     'linux-firmware-intel: Required to record your screen on Intel Skylake or later iGPUs'
 )
 source=(git+https://repo.dec05eba.com/gpu-screen-recorder#tag=$pkgver)
-sha512sums=('9521851495e85884a53d71351b3ebf30b8013d036846dbd3b427b49df0752c9e9afa952fdc0683c8fe791ef12ad294f92f1bb98de01b778f21fd4ab81980bd9b')
+sha512sums=('2d11aafaa3875cd0725fcb0ce244602beba67c945636acf41c2ddad06a1bd6fbefdc3afd9307fe01d3662d3c6510a1f46bcae03852491d6c9423bc5ea32f6b9e')
 
 build() {
   cd "$srcdir"/$pkgname

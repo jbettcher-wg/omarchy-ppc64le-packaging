@@ -1,43 +1,35 @@
-# ppc64le: unchanged from the AUR recipe apart from this header and the shared
-# ELF path guard.  arch=(any) was already correct and is not a claim that needed
-# relaxing: the package is a POSIX shell script plus an scdoc man page and a
-# desktop-entry spec fragment.  `make` here only renders documentation and
-# copies files -- no compiler is invoked, and the built package contains no ELF
-# at all (the path guard below reports 0 ELF files, which is the assertion).
-#
-# Nothing was added to arch=().  Matches the version Omarchy publishes
-# (xdg-terminal-exec-0.14.3-1-any).
-#
-# checkdepends=(bats) is left as upstream has it; tools/build.sh passes
-# --nocheck, and bats is in Arch POWER (base-any) if you want to run check().
-#
-# Maintainer: Max Gautier <mg@max.gautier.name>
+# Maintainer: Robin Candau <antiz@archlinux.org>
+# Contributor: Max Gautier <mg@max.gautier.name>
+
 pkgname=xdg-terminal-exec
-pkgver=0.14.3
+pkgver=0.14.4
 pkgrel=1
-pkgdesc="Proposed standard to launching desktop apps with Terminal=true"
-arch=(any)
-url="https://gitlab.freedesktop.org/Vladimir-csp/$pkgname"
+pkgdesc="Proposal for XDG Default Terminal Execution Specification and shell-based reference implementation"
+url="https://github.com/Vladimir-csp/xdg-terminal-exec"
+arch=('any')
+license=('GPL-3.0-or-later')
+depends=('bash')
 makedepends=('scdoc')
 checkdepends=('bats')
-license=('GPL-3.0-or-later')
-source=("${pkgname}-${pkgver}::$url/-/archive/v${pkgver}/${pkgname}-v${pkgver}.tar.gz")
-sha256sums=('bfa291f6ad70fc61abd0b45510b799cb24c1c11f0b5cdc7b7538169688f1df79')
-b2sums=('3ca3f4996fdbb11e98dfd84aceae3ac576c1652497e8a97627065de9b92df6f4b508afd4667e0a64b26d94850acbdbd10014cd60f5969cb3178a19682ca4ff51')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('10e079032396a386dabcec5627893db17dc3c76c12318b3719d78f3b70aa7ef4')
 
-check() {
-    cd "$pkgname-v$pkgver"
-    bats "test/"
+prepare() {
+	cd "${pkgname}-${pkgver}"
+	make clean
 }
 
 build() {
-    make -C "$pkgname-v$pkgver"
+	cd "${pkgname}-${pkgver}"
+	make
+}
+
+check() {
+	cd "${pkgname}-${pkgver}"
+	make test
 }
 
 package() {
-    make -C "$pkgname-v$pkgver" prefix="$pkgdir/usr" install
-
-    # Fail the build if any shipped ELF records a build-tree path
-    # (tools/elf-pathguard.sh -- house policy, applied to every recipe here).
-    "${ELF_PATHGUARD:-$startdir/../../tools/elf-pathguard.sh}" "$pkgdir"
+	cd "${pkgname}-${pkgver}"
+	make prefix=/usr DESTDIR="${pkgdir}" install
 }

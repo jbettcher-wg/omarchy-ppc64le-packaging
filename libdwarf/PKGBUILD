@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: George Rawlinson <grawlinson@archlinux.org>
 # Contributor: Massimiliano Torromeo <massimiliano.torromeo@gmail.com>
 # Contributor: Alain Kalker <a.c.kalker@gmail.com>
@@ -6,20 +5,20 @@
 
 pkgname=libdwarf
 epoch=1
-pkgver=2.3.1
+pkgver=2.3.3
 pkgrel=1
 pkgdesc='A library for handling DWARF Debugging Information Format'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url='https://www.prevanders.net/dwarf.html'
-license=('LGPL-2.1-only' 'GPL-2.0-only' 'BSD-2-Clause' 'BSD-3-Clause' 'LicenseRef-libdwarf-public-domain')
-depends=('glibc' 'elfutils' 'zlib' 'zstd')
-makedepends=('git' 'meson')
-checkdepends=('python')
-provides=('libdwarf.so')
-options=('staticlibs')
+license=(LGPL-2.1-only GPL-2.0-only BSD-2-Clause BSD-3-Clause LicenseRef-libdwarf-public-domain)
+depends=(glibc elfutils zlib zstd)
+makedepends=(git meson)
+checkdepends=(python)
+provides=(libdwarf.so)
+options=(staticlibs)
 source=("$pkgname::git+https://github.com/davea42/libdwarf-code#tag=libdwarf-$pkgver")
-sha512sums=('4450004a3f6dd7db380e0874935727c34cd54478aa78d77f637cea59dfe524d0b22ffb0735da3bf770bc98e5645ce49c8d236d10dfc63f4639a0a8c3b0ad8c1b')
-b2sums=('50f3776623fcf55f944e1390ccd85c3c10458f1e0b29bca05f55dec211013949d0ada9e45de5babdd607b28c9ece1f31d3b8ccf89a0528ae22ce16870fc7e619')
+sha512sums=('a73193fc0e225f62f30fc14578529388dcc9164acebfaf521b0772d627b2124d2be43f586d784b4929692007d3a3581bc0bac0f5080de78066a7d65facdf6953')
+b2sums=('1a51014b55373ab5b9add5afa8c9faba448a20731ce81607cb2daef47bcde1257ce58e5dc56da99ccbce70efb787b38f7694e7b87b44660e3aff096a7f12d7d1')
 
 build() {
   CFLAGS+=' -ffat-lto-objects'
