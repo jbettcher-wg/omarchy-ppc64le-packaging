@@ -19,6 +19,11 @@ sleeve on POWER", bb2372aca "Refuse to run migrations inside a POWERarm
 guest" and 5840011c3 "omarchy-pkg-add: an unavailable package is 'not
 installed', not 'no build'") with:
 
+Also, from ppc64le-native-dev, which is merged into that branch: 693205f08
+(development environments from native packages), 47a1b4813 and 7c4c554e7
+(VS Code, Cursor, ChatGPT and Chrome built on each machine, with an omarchy
+update step) and 41021f959 (kernel headers with the Xbox driver). All with:
+
     git diff v4.5.0..ppc64le-platform -- bin/
 
 Paths are upstream's git paths. The PKGBUILD applies it with
@@ -35,6 +40,42 @@ index e5d1a8087..baadbfa42 100755
 +  export POWERARM_HOSTSHELL="${POWERARM_HOSTSHELL:-1}"
 +fi
  exec "$agent_binary" "$@"
+diff --git a/bin/omarchy-dev-env-packages b/bin/omarchy-dev-env-packages
+new file mode 100755
+index 000000000..96d39f421
+--- /dev/null
++++ b/bin/omarchy-dev-env-packages
+@@ -0,0 +1,30 @@
++#!/bin/bash
++
++# omarchy:summary=Print the native packages that provide a development environment on this platform, one per line, or nothing where mise provides it
++# omarchy:args=<ruby|bun|go|php|laravel|symfony|python|elixir|phoenix|java|zig|dotnet|clojure|scala>
++# omarchy:hidden=true
++
++# mise installs most languages from prebuilt x86_64 and aarch64 downloads. The
++# POWER repositories carry native builds instead. Node, Rust and OCaml publish
++# ppc64le builds of their own, so they install the same way everywhere.
++omarchy-hw-ppc64le || exit 0
++
++case ${1:-} in
++ruby) packages=(base-devel libyaml ruby rubygems ruby-bundler ruby-erb) ;;
++bun) packages=(bun) ;;
++go) packages=(go) ;;
++php | laravel) packages=(php php-sqlite composer) ;;
++symfony) packages=(php php-sqlite composer symfony-cli) ;;
++python) packages=(python) ;;
++elixir | phoenix) packages=(erlang elixir) ;;
++java) packages=(jdk-openjdk) ;;
++zig) packages=(zig zls) ;;
++dotnet) packages=(dotnet-sdk aspnet-runtime) ;;
++clojure) packages=(jdk-openjdk clojure rlwrap) ;;
++scala) packages=(jdk-openjdk scala3) ;;
++*) packages=() ;;
++esac
++
++if (( ${#packages[@]} > 0 )); then
++  printf '%s\n' "${packages[@]}"
++fi
 diff --git a/bin/omarchy-hw-platform b/bin/omarchy-hw-platform
 index d912986b1..f8a02cfff 100755
 --- a/bin/omarchy-hw-platform
@@ -200,6 +241,233 @@ index 000000000..eb9dd2ea0
 +[[ $dir != "${BASH_SOURCE[0]}" ]] || dir=.
 +platform=$("$dir/omarchy-hw-platform") || exit 1
 +[[ $platform == "ppc64le-power9" ]]
+diff --git a/bin/omarchy-install-browser b/bin/omarchy-install-browser
+index 196e89ccc..8b84aaeec 100755
+--- a/bin/omarchy-install-browser
++++ b/bin/omarchy-install-browser
+@@ -56,7 +56,12 @@ chromium)
+   ;;
+ chrome)
+   echo "Installing Chrome..."
+-  omarchy-pkg-aur-add google-chrome || exit 1
++  # The AUR package has no POWER build, and omarchy-pkg-add does
++  if omarchy-hw-ppc64le 2>/dev/null; then
++    omarchy-pkg-add google-chrome || exit 1
++  else
++    omarchy-pkg-aur-add google-chrome || exit 1
++  fi
+ 
+   setup_chromium_policy_directory /etc/opt/chrome/policies/managed
+   copy_chromium_flags ~/.config/chrome-flags.conf
+diff --git a/bin/omarchy-install-dev-env b/bin/omarchy-install-dev-env
+index 3bfb9e608..56eeb8561 100755
+--- a/bin/omarchy-install-dev-env
++++ b/bin/omarchy-install-dev-env
+@@ -11,11 +11,41 @@ if [[ -z $1 ]]; then
+   exit 1
+ fi
+ 
+-install_php() {
+-  mise tool-alias set php github:nunomaduro/static-php-builds
+-  mise use --global php@latest
++# The environment's native packages, on a platform that has them (POWER).
++mapfile -t native_packages < <(omarchy-dev-env-packages "$1")
+ 
+-  mise x php -- composer global config bin-dir "$HOME/.local/bin"
++# Install the native packages, or the named tools with mise.
++install_tools() {
++  if (( ${#native_packages[@]} > 0 )); then
++    omarchy-pkg-add "${native_packages[@]}" || exit 1
++  else
++    local tool
++    for tool in "$@"; do
++      mise use --global "$tool"
++    done
++  fi
++}
++
++# Run a command from the environment: with mise, or straight from PATH when the
++# packages are native.
++run_with() {
++  local tool="$1"
++  shift
++
++  if (( ${#native_packages[@]} > 0 )); then
++    "$@"
++  else
++    mise x "$tool" -- "$@"
++  fi
++}
++
++install_php() {
++  if (( ${#native_packages[@]} == 0 )); then
++    mise tool-alias set php github:nunomaduro/static-php-builds
++  fi
++  install_tools php@latest
++
++  run_with php composer global config bin-dir "$HOME/.local/bin"
+ }
+ 
+ install_node() {
+@@ -32,12 +62,21 @@ install_node() {
+ case "$1" in
+ ruby)
+   echo -e "Installing Ruby on Rails...\n"
+-  omarchy-pkg-add libyaml
+-  mise settings add ruby.compile false
+-  mise settings add idiomatic_version_file_enable_tools ruby
+-  mise use --global ruby@latest
+-  echo "gem: --no-document" >~/.gemrc
+-  mise x ruby -- gem install rails --no-document
++  if (( ${#native_packages[@]} > 0 )); then
++    install_tools
++    echo "gem: --no-document" >~/.gemrc
++    # The system gem directory belongs to pacman, so Rails goes in the user's,
++    # with its commands in a directory that is on PATH.
++    mkdir -p "$HOME/.local/bin"
++    gem install --user-install --bindir "$HOME/.local/bin" rails --no-document
++  else
++    omarchy-pkg-add libyaml
++    mise settings add ruby.compile false
++    mise settings add idiomatic_version_file_enable_tools ruby
++    mise use --global ruby@latest
++    echo "gem: --no-document" >~/.gemrc
++    mise x ruby -- gem install rails --no-document
++  fi
+   echo -e "\nYou can now run: rails new myproject"
+   ;;
+ node)
+@@ -45,7 +84,7 @@ node)
+   ;;
+ bun)
+   echo -e "Installing Bun...\n"
+-  mise use -g bun@latest
++  install_tools bun@latest
+   ;;
+ deno)
+   echo -e "Installing Deno...\n"
+@@ -53,7 +92,7 @@ deno)
+   ;;
+ go)
+   echo -e "Installing Go...\n"
+-  mise use --global go@latest
++  install_tools go@latest
+   ;;
+ php)
+   echo -e "Installing PHP...\n"
+@@ -63,7 +102,7 @@ laravel)
+   echo -e "Installing PHP and Laravel...\n"
+   install_php
+   install_node
+-  mise x php -- composer global require laravel/installer
++  run_with php composer global require laravel/installer
+   echo -e "\nYou can now run: laravel new myproject"
+   ;;
+ symfony)
+@@ -74,7 +113,7 @@ symfony)
+   ;;
+ python)
+   echo -e "Installing Python...\n"
+-  mise use --global python@latest
++  install_tools python@latest
+   echo -e "\nInstalling uv...\n"
+   # Omarchy declares uv as a default tool. A user who removed the preinstalls,
+   # like one without Omarchy's declarations, selects it in their own config.
+@@ -86,20 +125,18 @@ python)
+   ;;
+ elixir)
+   echo -e "Installing Elixir...\n"
+-  mise use --global erlang@latest
+-  mise use --global elixir@latest
+-  mise x elixir -- mix local.hex --force
++  install_tools erlang@latest elixir@latest
++  run_with elixir mix local.hex --force
+   ;;
+ phoenix)
+   echo -e "Installing Phoenix Framework...\n"
+   # Ensure Erlang/Elixir first
+-  mise use --global erlang@latest
+-  mise use --global elixir@latest
++  install_tools erlang@latest elixir@latest
+   # Hex & Rebar
+-  mise x elixir -- mix local.hex --force
+-  mise x elixir -- mix local.rebar --force
++  run_with elixir mix local.hex --force
++  run_with elixir mix local.rebar --force
+   # Phoenix project (phx_new)
+-  mise x elixir -- mix archive.install hex phx_new --force
++  run_with elixir mix archive.install hex phx_new --force
+   echo -e "\nYou can now run: mix phx.new my_app"
+   ;;
+ rust)
+@@ -111,12 +148,11 @@ rust)
+   ;;
+ java)
+   echo -e "Installing Java...\n"
+-  mise use --global java@latest
++  install_tools java@latest
+   ;;
+ zig)
+   echo -e "Installing Zig...\n"
+-  mise use --global zig@latest
+-  mise use -g zls@latest
++  install_tools zig@latest zls@latest
+   ;;
+ ocaml)
+   echo -e "Installing OCaml...\n"
+@@ -127,17 +163,17 @@ ocaml)
+   ;;
+ dotnet)
+   echo -e "Installing .NET...\n"
+-  mise use --global dotnet@latest
++  install_tools dotnet@latest
+   ;;
+ clojure)
+   echo -e "Installing Clojure...\n"
+-  omarchy-pkg-add rlwrap
+-  mise use --global clojure@latest
++  if (( ${#native_packages[@]} == 0 )); then
++    omarchy-pkg-add rlwrap
++  fi
++  install_tools clojure@latest
+   ;;
+ scala)
+   echo -e "Installing Scala...\n"
+-  mise use --global java@latest
+-  mise use --global scala@latest
+-  mise use --global scala-cli@latest
++  install_tools java@latest scala@latest scala-cli@latest
+   ;;
+ esac
+diff --git a/bin/omarchy-install-editor-vscode b/bin/omarchy-install-editor-vscode
+index 2705fc107..8fec588e7 100755
+--- a/bin/omarchy-install-editor-vscode
++++ b/bin/omarchy-install-editor-vscode
+@@ -3,11 +3,12 @@
+ # omarchy:summary=Install VS Code and configure Omarchy defaults for secrets, updates, and theme
+ 
+ echo "Installing VSCode..."
+-omarchy-pkg-add visual-studio-code-bin
++omarchy-pkg-add visual-studio-code-bin || exit 1
+ 
+ mkdir -p ~/.vscode ~/.config/Code/User
+ 
+-cat > ~/.vscode/argv.json << 'EOF'
++# Someone who already used VS Code keeps their own settings
++[[ -e ~/.vscode/argv.json ]] || cat > ~/.vscode/argv.json << 'EOF'
+ // This configuration file allows you to pass permanent command line arguments to VS Code.
+ // Only a subset of arguments is currently supported to reduce the likelihood of breaking
+ // the installation.
+@@ -21,7 +22,8 @@ cat > ~/.vscode/argv.json << 'EOF'
+ EOF
+ 
+ # Ensure VSC's own auto-update feature is turned off
+-printf '{\n  "update.mode": "none"\n}\n' > ~/.config/Code/User/settings.json
++[[ -e ~/.config/Code/User/settings.json ]] ||
++  printf '{\n  "update.mode": "none"\n}\n' > ~/.config/Code/User/settings.json
+ 
+ # Apply Omarchy theme to VSCode
+ omarchy-theme-set-vscode
 diff --git a/bin/omarchy-install-gaming-steam b/bin/omarchy-install-gaming-steam
 index 6837878b9..4c98186d1 100755
 --- a/bin/omarchy-install-gaming-steam
@@ -341,6 +609,31 @@ index 6837878b9..4c98186d1 100755
  # Install the lib32 drivers first. Steam depends on the virtual package
  # lib32-vulkan-driver, and omarchy-pkg-add runs pacman with --noconfirm, which
  # resolves an unsatisfied virtual dependency to the first provider without
+diff --git a/bin/omarchy-install-gaming-xbox-controllers b/bin/omarchy-install-gaming-xbox-controllers
+index e9f8c2b4e..aa49a165f 100755
+--- a/bin/omarchy-install-gaming-xbox-controllers
++++ b/bin/omarchy-install-gaming-xbox-controllers
+@@ -9,8 +9,19 @@ set -e
+ 
+ echo "Installing Xbox controller Bluetooth support..."
+ 
++# DKMS builds xpadneo for every installed kernel, and needs each one's headers.
++# On POWER those are separate packages that nothing else installs.
++packages=(xpadneo-dkms)
++if omarchy-hw-ppc64le 2>/dev/null; then
++  for pkgbase in /usr/lib/modules/*/pkgbase; do
++    [[ -r $pkgbase ]] || continue
++    headers="$(<"$pkgbase")-headers"
++    pacman -Si -- "$headers" &>/dev/null && packages+=("$headers")
++  done
++fi
++
+ # Install xpadneo to ensure controllers work out of the box
+-omarchy-pkg-add xpadneo-dkms
++omarchy-pkg-add "${packages[@]}"
+ 
+ # Prevent xpad/xpadneo driver conflict
+ echo blacklist xpad | sudo tee /etc/modprobe.d/blacklist-xpad.conf >/dev/null
 diff --git a/bin/omarchy-migrate b/bin/omarchy-migrate
 index e64aae32d..748a29c14 100755
 --- a/bin/omarchy-migrate
@@ -370,10 +663,10 @@ index e64aae32d..748a29c14 100755
    local lock_file=/var/lib/pacman/db.lck
  
 diff --git a/bin/omarchy-pkg-add b/bin/omarchy-pkg-add
-index 1f5e40913..3243577a3 100755
+index 1f5e40913..337838708 100755
 --- a/bin/omarchy-pkg-add
 +++ b/bin/omarchy-pkg-add
-@@ -5,6 +5,41 @@
+@@ -5,6 +5,61 @@
  # omarchy:examples=omarchy pkg add jq ripgrep
  # omarchy:requires-sudo=true
  
@@ -409,6 +702,26 @@ index 1f5e40913..3243577a3 100755
 +    fi
 +  done
 +  set -- "${available[@]}"
++  (($#)) || exit 0
++fi
++
++# These apps' licences do not let us share them, so there is no package to
++# install. On POWER, each machine builds its own from the vendor's arm64
++# download, with powerarm-app, which comes with Omarchy there. Elsewhere they
++# are ordinary packages.
++if omarchy-hw-ppc64le 2>/dev/null; then
++  packages=()
++  for pkg in "$@"; do
++    case $pkg in
++    cursor-bin | google-chrome | openai-codex-desktop | visual-studio-code-bin)
++      if omarchy-pkg-missing "$pkg"; then
++        powerarm-app install "$pkg" || exit 1
++      fi
++      ;;
++    *) packages+=("$pkg") ;;
++    esac
++  done
++  set -- "${packages[@]}"
 +  (($#)) || exit 0
 +fi
 +
@@ -487,6 +800,110 @@ index 18d35d448..4a2528b01 100755
  installed=()
  declare -A installed_exact=()
  declare -A selected=()
+diff --git a/bin/omarchy-remove-dev-env b/bin/omarchy-remove-dev-env
+index f91b0ab26..3f082132f 100755
+--- a/bin/omarchy-remove-dev-env
++++ b/bin/omarchy-remove-dev-env
+@@ -9,18 +9,73 @@ if [[ -z $1 ]]; then
+   exit 1
+ fi
+ 
++# Remove the environment's native packages, on a platform that has them
++# (POWER). Other software can need them too, so keep every Omarchy default and
++# everything that a package staying installed requires.
++remove_native_packages() {
++  local pkg dependent changed
++  local -A defaults=() removing=()
++
++  mapfile -t candidates < <(omarchy-dev-env-packages "$1")
++  if (( ${#candidates[@]} == 0 )); then
++    return 0
++  fi
++
++  mapfile -t default_packages < <(omarchy-pkg-defaults)
++  if (( ${#default_packages[@]} == 0 )); then
++    echo "Could not read Omarchy's default packages, so no native packages were removed." >&2
++    return 1
++  fi
++  for pkg in "${default_packages[@]}"; do
++    defaults[$pkg]=1
++  done
++
++  for pkg in "${candidates[@]}"; do
++    # base-devel builds AUR packages as well as gems.
++    if [[ -z ${defaults[$pkg]:-} && $pkg != "base-devel" ]] && pacman -Qq -- "$pkg" &>/dev/null; then
++      removing[$pkg]=1
++    fi
++  done
++
++  # Dropping one package can leave another still needed, so repeat until none changes.
++  changed=1
++  while (( changed )); do
++    changed=0
++    for pkg in "${!removing[@]}"; do
++      for dependent in $(LC_ALL=C pacman -Qi -- "$pkg" | sed -n 's/^Required By *: //p'); do
++        if [[ $dependent != "None" && -z ${removing[$dependent]:-} ]]; then
++          echo "Keeping $pkg: $dependent needs it"
++          unset "removing[$pkg]"
++          changed=1
++          break
++        fi
++      done
++    done
++  done
++
++  if (( ${#removing[@]} > 0 )); then
++    omarchy-pkg-drop "${!removing[@]}"
++  fi
++}
++
+ remove_php() {
+   mise uninstall php --all
+   mise rm -g php
+   mise tool-alias unset php
+ 
+-  # PHP from before it moved to mise
+-  omarchy-pkg-drop php composer php-sqlite xdebug
++  # PHP from before it moved to mise. Where PHP is native,
++  # remove_native_packages decides what can go.
++  if [[ -z $(omarchy-dev-env-packages php) ]]; then
++    omarchy-pkg-drop php composer php-sqlite xdebug
++  fi
+ }
+ 
+ case "$1" in
+ ruby)
+   echo -e "Removing Ruby...\n"
++  if [[ -n $(omarchy-dev-env-packages ruby) && -x $HOME/.local/bin/rails ]]; then
++    gem uninstall rails --all --executables --ignore-dependencies --user-install --bindir "$HOME/.local/bin" || true
++  fi
+   mise uninstall ruby --all
+   mise rm -g ruby
+   rm -f ~/.gemrc
+@@ -51,7 +106,11 @@ php)
+   ;;
+ laravel)
+   echo -e "Removing Laravel...\n"
+-  mise x php -- composer global remove laravel/installer 2>/dev/null || true
++  if [[ -n $(omarchy-dev-env-packages laravel) ]]; then
++    composer global remove laravel/installer 2>/dev/null || true
++  else
++    mise x php -- composer global remove laravel/installer 2>/dev/null || true
++  fi
+ 
+   rm -f "$HOME/.local/bin/laravel" "$HOME/.config/composer/vendor/bin/laravel"
+   ;;
+@@ -127,4 +186,10 @@ scala)
+   ;;
+ esac
+ 
++# Laravel and Symfony sit on top of PHP, which stays, as it does with mise.
++case "$1" in
++laravel | symfony) ;;
++*) remove_native_packages "$1" ;;
++esac
++
+ echo -e "\nDone!"
 diff --git a/bin/omarchy-remove-gaming-steam b/bin/omarchy-remove-gaming-steam
 index 16a2570a8..0114153bc 100755
 --- a/bin/omarchy-remove-gaming-steam
@@ -535,7 +952,7 @@ index 16a2570a8..0114153bc 100755
  rm -rf \
    "$HOME/.steam" \
 diff --git a/bin/omarchy-update b/bin/omarchy-update
-index 8fdef4d65..5fafeb0c2 100755
+index 8fdef4d65..e0005b48e 100755
 --- a/bin/omarchy-update
 +++ b/bin/omarchy-update
 @@ -8,6 +8,19 @@
@@ -558,3 +975,41 @@ index 8fdef4d65..5fafeb0c2 100755
  update_stay_awake_stopped=0
  sudo_keepalive_pid=""
  
+@@ -124,6 +137,11 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
+   mise_updated=1
+   omarchy-update-mise || mise_updated=0
+ 
++  # An app that fails to build keeps its installed version, so it must not stop
++  # the steps below either.
++  powerarm_apps_updated=1
++  omarchy-update-powerarm-apps || powerarm_apps_updated=0
++
+   # AUR packages build against the upgraded system, so they go after it, and
+   # share the update's one authorization like every step before them.
+   omarchy-update-aur-pkgs
+@@ -146,6 +164,10 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
+     echo -e "\e[33m\nSome mise tools could not be updated. Review the errors above and run 'omarchy update mise' to retry.\e[0m" >&2
+   fi
+ 
++  if (( powerarm_apps_updated == 0 )); then
++    echo -e "\e[33m\nSome apps could not be updated and are still on their installed version. Review the errors above and run 'omarchy update powerarm-apps' to retry.\e[0m" >&2
++  fi
++
+   if (( boot_verified )); then
+     "$OMARCHY_PATH/bin/omarchy-update-restart" --reboot-only
+   else
+diff --git a/bin/omarchy-update-powerarm-apps b/bin/omarchy-update-powerarm-apps
+new file mode 100755
+index 000000000..84bb00738
+--- /dev/null
++++ b/bin/omarchy-update-powerarm-apps
+@@ -0,0 +1,9 @@
++#!/bin/bash
++
++# omarchy:summary=Update the vendor apps that a POWER machine builds for itself
++
++# powerarm-apps brings new recipes with the system packages. Each app changes
++# only once its new version has downloaded, matched its checksum and built.
++if omarchy-cmd-present powerarm-app; then
++  powerarm-app update
++fi

@@ -49,7 +49,7 @@ pkgname=omarchy
 pkgver=4.5.0
 # pkgrel above upstream's marks this as locally modified: upstream's own build
 # is 4.5.0-3 (_upstream_rel below).
-pkgrel=15
+pkgrel=16
 pkgdesc='Beautiful, modern, and opinionated Arch Linux by DHH (ppc64le: limine and update-guard removed)'
 arch=(any)
 url='https://github.com/basecamp/omarchy'
@@ -102,6 +102,10 @@ depends=(
   fakeroot
   pacman-contrib
   ttf-jetbrains-mono-nerd-basic
+  # Builds VS Code, Cursor, ChatGPT and Chrome on each machine when they are
+  # picked from the menu, because we may not host them. Small: their libraries
+  # come with the first app.
+  powerarm-apps
 )
 
 optdepends=(
@@ -130,15 +134,17 @@ source=("https://pkgs.omarchy.org/stable/${_upstream_arch}/${_srcpkg}"
         omarchy-pkg-aur-precheck
         0001-agent-distro-package.patch
         0002-ppc64le-platform-bin.patch
-        0003-ppc64le-platform-install.patch)
+        0003-ppc64le-platform-install.patch
+        0004-ppc64le-platform-shell.patch)
 noextract=("${_srcpkg}")
 # The first from %SHA256SUM% in the upstream omarchy.db, not computed from a
 # local copy.
 sha256sums=('bfe75d086c8b5c919280372afdd72e8cc7b0f66745f052d826b5a588fdad33eb'
             '46a884384a9fc4e4cf787e91a4db0c7b5fe691312b5c9ae04690915bc0d7743b'
             '4dbcc6e5b77bd530d5493bc7523ef346a8c4d3653c5e2c93581bae43afbc2a8b'
-            '4072dc9a742280a59bd24e69b8d328a98f47e12468895c2b58ef5ada32573acc'
-            'f2eb73db7cf30b42d8e1ead6685b72ce1a2bac032dc929de27279268f4f1168d')
+            '0a592def8122df8b92d0a286cc6f5ff42b42e92c1cd118086cd5dd291d4a0063'
+            'a9806a1ce7e28557e8ebe5f4d6c12760254ca2ad419578e5e0dce5714b4c8c6a'
+            '21606c31777051b62b2ae499cafb2598d8c48284ab7bf9e6a239921405e8678e')
 
 _unpack() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "$1" \
@@ -247,11 +253,14 @@ package() {
   # it the x86 package set, and the pacman helpers have no template for it.
   patch -p1 -d "${pkgdir}/usr" < "${srcdir}/0002-ppc64le-platform-bin.patch"
   patch -p1 -d "${pkgdir}/usr/share/omarchy" < "${srcdir}/0003-ppc64le-platform-install.patch"
-  # The two family predicates and the POWERarm guest check are new files.
+  patch -p1 -d "${pkgdir}/usr/share/omarchy" < "${srcdir}/0004-ppc64le-platform-shell.patch"
+  # The two family predicates, the POWERarm guest check, and the native
+  # language and vendor app helpers are new files.
   # patch(1) honours the git mode line, but say it rather than rely on it, and
   # give them the absolute usr/share/omarchy/bin symlink every other command has.
   local _hw
-  for _hw in omarchy-hw-ppc64le omarchy-hw-ppc64le-power9 omarchy-hw-powerarm-guest; do
+  for _hw in omarchy-hw-ppc64le omarchy-hw-ppc64le-power9 omarchy-hw-powerarm-guest \
+             omarchy-dev-env-packages omarchy-update-powerarm-apps; do
     chmod 755 "${pkgdir}/usr/bin/${_hw}"
     ln -sf "/usr/bin/${_hw}" "${pkgdir}/usr/share/omarchy/bin/${_hw}"
   done
@@ -283,6 +292,16 @@ package() {
   # POWERarm's and take x86 and aarch64 from them (4.5.0-11).
   grep -qx 'qemu-user-static-binfmt' "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le-unavailable.packages" ||
     { echo "omarchy: qemu-user-static-binfmt is not kept off POWER" >&2; return 1; }
+  # RetroArch's installer asks for every core at once, so the ones we have not
+  # built must be skipped, and the ones we have must not be.
+  local _core
+  for _core in libretro-mame libretro-dolphin libretro-uae-git; do
+    grep -qx "$_core" "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le-unavailable.packages" ||
+      { echo "omarchy: $_core is not built, but is not listed as unavailable" >&2; return 1; }
+  done
+  ! grep -qxE 'retroarch|libretro-(gambatte|mgba|snes9x|bsnes|picodrive|fbneo-git|core-info)' \
+    "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le-unavailable.packages" ||
+    { echo "omarchy: a RetroArch package we ship is listed as unavailable" >&2; return 1; }
   # platform-ppc64le.toml disables mise's bun in favour of our native ppc64le
   # build, so every POWER install and upgrade must install /usr/bin/bun.
   grep -qx 'bun' "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le.packages" ||
@@ -291,8 +310,27 @@ package() {
     { echo "omarchy: fastppcx86 is missing from omarchy-ppc64le.packages" >&2; return 1; }
   [ -f "${pkgdir}/usr/share/omarchy/migrations/1796025600.sh" ] ||
     { echo "omarchy: the POWER native-bun + mise HostShell migration is missing" >&2; return 1; }
+  # The vendor apps are built on each machine. A patch regenerated from a stale
+  # branch must not send them back to pacman and the AUR, or drop their updates,
+  # native languages, the Xbox driver's headers or the user's VS Code settings.
+  local _want
+  for _want in 'omarchy-pkg-add:powerarm-app install "$pkg" || exit 1' \
+               'omarchy-install-browser:omarchy-pkg-add google-chrome || exit 1' \
+               'omarchy-update:omarchy-update-powerarm-apps || powerarm_apps_updated=0' \
+               'omarchy-install-dev-env:omarchy-dev-env-packages' \
+               'omarchy-install-gaming-xbox-controllers:/usr/lib/modules/*/pkgbase' \
+               'omarchy-install-editor-vscode:[[ -e ~/.config/Code/User/settings.json ]] ||'; do
+    grep -qF -- "${_want#*:}" "${pkgdir}/usr/bin/${_want%%:*}" ||
+      { echo "omarchy: ${_want%%:*} lost its POWER change (${_want#*:})" >&2; return 1; }
+  done
+  grep -qF 'omarchy-hw-ppc64le' "${pkgdir}/usr/share/omarchy/shell/plugins/menu/MenuModel.js" ||
+    { echo "omarchy: the menu's guards cannot ask about POWER" >&2; return 1; }
   local _f
-  for _f in usr/bin/omarchy-hw-platform usr/bin/omarchy-hw-ppc64le \
+  for _f in usr/bin/omarchy-dev-env-packages usr/bin/omarchy-update-powerarm-apps \
+            usr/bin/omarchy-install-dev-env usr/bin/omarchy-remove-dev-env \
+            usr/bin/omarchy-install-browser usr/bin/omarchy-install-editor-vscode \
+            usr/bin/omarchy-install-gaming-xbox-controllers \
+            usr/bin/omarchy-hw-platform usr/bin/omarchy-hw-ppc64le \
             usr/bin/omarchy-hw-ppc64le-power9 usr/bin/omarchy-pkg-defaults \
             usr/bin/omarchy-default-agent usr/bin/omarchy-migrate \
             usr/bin/omarchy-hw-powerarm-guest usr/bin/omarchy-agent-account-exec \

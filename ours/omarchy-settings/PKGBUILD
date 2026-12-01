@@ -42,7 +42,7 @@ pkgname=omarchy-settings
 pkgver=4.5.0
 # pkgrel above upstream's marks this as locally modified: upstream's own build
 # is 4.5.0-3 (_upstream_rel below).
-pkgrel=7
+pkgrel=8
 pkgdesc='Omarchy user defaults, /etc/skel content, fonts, plymouth theme, and support helpers (ppc64le: no destructive /etc overrides, no mkinitcpio drop-in)'
 arch=(any)
 url='https://github.com/basecamp/omarchy'
@@ -132,7 +132,7 @@ source=("https://pkgs.omarchy.org/stable/${_upstream_arch}/${_srcpkg}"
 noextract=("${_srcpkg}")
 sha256sums=('14a4f0cae0717df80fe2c08e7a3b0ba37b3935f09b31904d94c25b6baa141a87'
             'SKIP'
-            '98f3e96f504a47993770e78a6bb06ec8589100b3f90fddff1fbc0fdf7d19bc9c'
+            'd881b2872190a45c856a3fed2375b15381b69633eeb70357a7d762ae39251d47'
             'cc86cdad01112e74cf377ed1d8c9c675dd13fa653ccd051bf32d90774639f5b1')
 
 _unpack() {
@@ -266,9 +266,10 @@ package() {
     #
     # Three lists mention browsers: install.browser.*, setup.default.browser.*
     # and remove.browser.*. The install ones are what do harm: they offer
-    # google-chrome, microsoft-edge-stable-bin, brave-bin, brave-origin-bin and
-    # zen-browser-bin, every one an x86-64 binary package with no ppc64le build,
-    # so the menu invites an install that cannot succeed. Dropping the matching
+    # microsoft-edge-stable-bin, brave-bin, brave-origin-bin and zen-browser-bin,
+    # AUR packages we have no POWER build for, so the menu invites an install that
+    # cannot succeed. Chrome stays: its arm64 build runs under POWERarm, and
+    # omarchy-pkg-add builds it on each machine (4.5.0-8). Dropping the matching
     # setup.default.browser.* entries is tidiness rather than a fix: those are
     # already gated on `when: omarchy-cmd-present <binary>`, and remove.* on
     # `omarchy-pkg-present`, so neither appears unless the browser is somehow
@@ -276,8 +277,8 @@ package() {
     # is no longer offered in Install makes no sense.
     #
     # Chromium is not in the install list upstream either -- it comes from our own
-    # repo -- so afterwards Install offers Firefox alone, and Default Browser
-    # offers Chromium and Firefox.
+    # repo -- so afterwards Install offers Firefox and Chrome, and Default Browser
+    # offers those and Chromium.
     #
     # Each entry is one line ending in "}," and the parent keys do not enumerate
     # their children (they are found by key prefix), so deleting whole lines
@@ -289,18 +290,19 @@ package() {
     # Revisit when the webkit work lands: Brave and the other Chromium forks
     # become candidates then, and this block is where to re-add them.
     local _b _k
-    for _b in chrome brave brave-origin edge zen; do
+    for _b in brave brave-origin edge zen; do
       sed -i -E "/\"(setup\.default\.browser|install\.browser|remove\.browser)\.${_b}\":/d" "$_menu"
     done
-    for _b in chrome brave brave-origin edge zen; do
+    for _b in brave brave-origin edge zen; do
       ! grep -q "browser\.${_b}\"" "$_menu" ||
         { echo "omarchy-settings: browser cull left $_b behind in the menu" >&2; return 1; }
     done
-    for _b in chromium firefox; do
+    for _b in chromium firefox chrome; do
       grep -q "setup\.default\.browser\.${_b}\"" "$_menu" ||
         { echo "omarchy-settings: browser cull removed $_b, which must stay" >&2; return 1; }
     done
-    for _k in 'install\.browser\.firefox' 'remove\.browser\.firefox' 'update\.channel\.edge'; do
+    for _k in 'install\.browser\.firefox' 'remove\.browser\.firefox' 'install\.browser\.chrome' \
+              'remove\.browser\.chrome' 'update\.channel\.edge'; do
       grep -q "\"$_k\"" "$_menu" ||
         { echo "omarchy-settings: browser cull removed $_k, which must stay" >&2; return 1; }
     done

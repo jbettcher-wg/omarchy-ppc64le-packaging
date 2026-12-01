@@ -16,6 +16,9 @@ sleeve on POWER", 63b58bfc5 "Install Superwhisper on POWER", bf3ec9bb5
 "Install fcitx5-mozc on POWER", dca5f5d7b "Install LocalSend on POWER" and
 b936c463e "Keep qemu-user-static-binfmt off POWER") with:
 
+Also, from ppc64le-native-dev, which is merged into that branch: 354fd7f76
+(skip the RetroArch cores that are not built yet). All with:
+
     git diff v4.5.0..ppc64le-platform -- install/ migrations/
 
 Paths are upstream's git paths. The PKGBUILD applies it with
@@ -80,10 +83,10 @@ index 000000000..a88564046
 +omarchy-nx-gzip
 diff --git a/install/omarchy-ppc64le-unavailable.packages b/install/omarchy-ppc64le-unavailable.packages
 new file mode 100644
-index 000000000..0511c8407
+index 000000000..c5a5fa451
 --- /dev/null
 +++ b/install/omarchy-ppc64le-unavailable.packages
-@@ -0,0 +1,24 @@
+@@ -0,0 +1,59 @@
 +# Packages a POWER system does not get. Most have no ppc64le build: they build
 +# for x86_64 and aarch64 but not for POWER. One, at the end, has a build but
 +# would break the platform. omarchy-pkg-defaults leaves them all out of every
@@ -99,6 +102,41 @@ index 000000000..0511c8407
 +# it would leave no disk usage tool at all. On POWER that name is a
 +# transitional package that installs disktree built from source.
 +mise-bin
++
++# RetroArch cores not built for ppc64le yet. omarchy-install-gaming-retroarch
++# asks for every core in one go, so a single missing one would stop them all.
++# Remove each from here once both pools can install it.
++libretro-beetle-psx
++libretro-beetle-psx-hw
++libretro-blastem
++libretro-bsnes-hd
++libretro-cap32-git
++libretro-desmume
++libretro-dolphin
++libretro-flycast
++libretro-kronos
++libretro-mame
++libretro-melonds
++libretro-mesen
++libretro-mesen-s
++libretro-mupen64plus-next
++libretro-parallel-n64
++libretro-play
++libretro-ppsspp
++libretro-sameboy
++libretro-scummvm
++libretro-uae-git
++libretro-vice-x128-git
++libretro-vice-x64-git
++libretro-vice-x64dtv-git
++libretro-vice-x64sc-git
++libretro-vice-xcbm2-git
++libretro-vice-xcbm5x0-git
++libretro-vice-xpet-git
++libretro-vice-xplus4-git
++libretro-vice-xscpu64-git
++libretro-vice-xvic-git
++libretro-yabause
 +
 +# Has a ppc64le build, but must not be installed here. Its binfmt.d files
 +# register qemu for aarch64, x86_64 and i386 (and 30 other targets), and

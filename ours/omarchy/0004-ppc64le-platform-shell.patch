@@ -1,0 +1,26 @@
+Subject: [PATCH] ppc64le platform: let the menu's guards ask about POWER
+
+The menu checks its "when" conditions in one Bash process, with a few of
+them built in. Add omarchy-hw-ppc64le to those, so the POWER rows do not
+start a process each.
+
+Generated from the ppc64le-platform branch (61aa97c60 on ppc64le-native-dev,
+which is merged into it) with:
+
+    git diff v4.5.0..ppc64le-platform -- shell/
+
+Paths are upstream's git paths. The PKGBUILD applies it with
+patch -p1 -d "$pkgdir/usr/share/omarchy".
+diff --git a/shell/plugins/menu/MenuModel.js b/shell/plugins/menu/MenuModel.js
+index c6c75f254..ebe159e5c 100644
+--- a/shell/plugins/menu/MenuModel.js
++++ b/shell/plugins/menu/MenuModel.js
+@@ -517,6 +517,8 @@ function guardHelpers() {
+     + 'omarchy-pkg-missing() { local p; for p in "$@"; do __omarchy_pkg_has "$p" || return 0; done; return 1; }\n'
+     + 'omarchy-cmd-present() { local c; for c in "$@"; do command -v "$c" &>/dev/null || return 1; done; return 0; }\n'
+     + 'omarchy-cmd-missing() { local c; for c in "$@"; do command -v "$c" &>/dev/null || return 0; done; return 1; }\n'
++    // Many rows ask this one, and bash already knows the answer.
++    + 'omarchy-hw-ppc64le() { [[ $HOSTTYPE == "powerpc64le" ]]; }\n'
+ }
+ 
+ // Substitute the captured answer into the expression rather than shadowing
