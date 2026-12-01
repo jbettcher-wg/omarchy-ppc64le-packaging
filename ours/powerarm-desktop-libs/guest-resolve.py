@@ -52,9 +52,11 @@ VENDOR_SKIP = re.compile(r"/libqt[56]_shim\.so$")
 FLOOR = (
     "glibc", "gcc-libs", "libgcc", "libstdc++", "libgomp", "libatomic",  # loader and C/C++ ABI
     "vulkan-icd-loader", "libglvnd", "mesa", "libdrm", "wayland",        # thunked or GPU-bound
-    "libxshmfence", "alsa-lib",
+    "libxshmfence",
 )
-FLOOR_OPTIONAL = {"alsa-lib"}    # thunked when present; nothing here needs it
+# Not alsa-lib. superwhisper-bin leaves it to the guest because it never loads
+# it, but the standard guest has none, and all four apps link to libasound.
+FLOOR_OPTIONAL = set()
 
 
 def die(msg):
