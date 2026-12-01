@@ -1,11 +1,10 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Evangelos Foutras <foutrelis@archlinux.org>
 
 pkgname=7zip
-pkgver=26.02
-pkgrel=2
+pkgver=26.06
+pkgrel=1
 pkgdesc='File archiver for extremely high compression'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 aarch64 powerpc64le)
 url='https://www.7-zip.org'
 license=('LGPL-2.1-or-later AND LicenseRef-UnRAR AND BSD-3-Clause AND BSD-2-Clause')
 depends=(
@@ -18,9 +17,9 @@ makedepends_x86_64=(uasm)
 provides=(p7zip)
 conflicts=(p7zip)
 replaces=(p7zip)
-source=(https://7-zip.org/a/7z${pkgver//./}-src.tar.xz)
-sha512sums=('85449360904b295cb47a86597cca5e6623f4119e4e5ad3491d67bea8cd416bad68c4bfb69b9ec521ccee6e431a080d9e8aa8f5eecb69d8305c66973048e56a16')
-b2sums=('26fb72ffef65c316ff97959981e4f8eb4dbbd5ac09900d3c6ab880347ff23cc781f4b4196f138e8c558afa5c1fd738feebc73299f6be70d9787dfc9ffa9afc69')
+source=("https://github.com/ip7z/7zip/releases/download/${pkgver}/7z${pkgver//./}-src.tar.xz")
+sha512sums=('fba4d4b8630d2501fd53a1709231623a1a5d365128eb084ca8ab9aa9f9e04dccf8d97bc47ef50e63a7cf1281e677c43c47c2ee70a706dc67d3def9cfb1761bea')
+b2sums=('23c75453953028bdb175c5f7cec92b19d6008b97905aa9a7c0adf90ad4479cc787d8ac5abbf72bb2c449bbf4cbb78c26363bb7b3fc32bf7889a484e9f8bc4343')
 
 build() {
   local _platform_flags=()
@@ -28,9 +27,6 @@ build() {
   case $CARCH in
     x86_64)
       _platform_flags=(PLATFORM=x64 IS_X64=1 MY_ASM=uasm USE_ASM=1)
-      ;;
-    i686)
-      _platform_flags=(PLATFORM=x86 IS_X86=1 MY_ASM=uasm USE_ASM=1)
       ;;
     aarch64)
       _platform_flags=(PLATFORM=arm64 IS_ARM64=1 USE_ASM=1)
