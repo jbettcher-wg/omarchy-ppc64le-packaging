@@ -1,0 +1,28 @@
+# Maintainer: Maxime Gauduin <alucryd@archlinux.org>
+# Contributor: Lauri Niskanen <ape@ape3000.com>
+
+pkgname=libretro-gambatte
+pkgver=20261023.110651.g7809bb68ee96
+pkgrel=1
+pkgdesc='Nintendo Game Boy/Game Boy Color core'
+arch=(x86_64 powerpc64le)
+url=https://github.com/libretro/gambatte-libretro
+license=(GPL-2.0-only)
+groups=(libretro)
+depends=(
+  glibc
+  libretro-core-info
+  libstdc++
+)
+makedepends=(git)
+source=(libretro-gambatte::git+https://github.com/libretro/gambatte-libretro.git#commit=${pkgver##*.g})
+sha256sums=('86e844fce731bd8d86ab646eedd800406ae8b0964228136186917b7462fe49e5')
+
+build() {
+  make -C libretro-gambatte -f Makefile.libretro
+}
+
+package() {
+  install -Dm 644 libretro-gambatte/gambatte_libretro.so -t "${pkgdir}"/usr/lib/libretro/
+}
+

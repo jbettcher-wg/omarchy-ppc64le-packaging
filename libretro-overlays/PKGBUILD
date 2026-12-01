@@ -1,0 +1,22 @@
+# Maintainer: Maxime Gauduin <alucryd@archlinux.org>
+
+pkgname=libretro-overlays
+pkgver=20261015.024946.g84250057ec47
+pkgrel=1
+pkgdesc='Collection of overlays for libretro'
+arch=(any)
+url=https://github.com/libretro/common-overlays
+license=(CC-BY-4.0)
+groups=(libretro)
+depends=(
+  bash
+  python
+  python-pillow
+)
+makedepends=(git)
+source=(libretro-overlays::git+https://github.com/libretro/common-overlays.git#commit=${pkgver##*.g})
+b2sums=('533213579992d92409d1cb22ce49929097e35cd0c0c9f5dcfb90e62e922a82e4211726e189d9852b7cfe822684ff53713e6647fa3d45c983eb989cd041c74ea5')
+
+package() {
+  make DESTDIR="${pkgdir}" install -C libretro-overlays
+}

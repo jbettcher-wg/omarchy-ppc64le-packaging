@@ -1,0 +1,45 @@
+# Maintainer: Maxime Gauduin <alucryd@archlinux.org>
+
+pkgbase=retroarch-assets
+pkgname=(
+  retroarch-assets-glui
+  retroarch-assets-ozone
+  retroarch-assets-xmb
+)
+pkgver=20261001.174016.gd9f969054dc7
+pkgrel=1
+epoch=1
+pkgdesc='UI/UX assets for RetroArch'
+arch=(any)
+url=http://www.libretro.com/
+license=(CC-BY-4.0)
+groups=(libretro)
+depends=(retroarch)
+makedepends=(git)
+source=(git+https://github.com/libretro/retroarch-assets.git#commit=${pkgver##*.g})
+b2sums=('37343f7601af5b93d38a8a3fa9f15ab3c2cb8b443446ee0a0f5303c61ea63f1af882965656f69d59e3a77cb9892a5cd9f2498f656e6aec6892a9d2fc990ff802')
+
+package_retroarch-assets-glui() {
+  depends+=(retroarch-assets-xmb)
+  pkgdesc="GLUI ${pkgdesc}"
+  cd retroarch-assets
+
+  install -dm 755 "${pkgdir}"/usr/share/retroarch/assets
+  cp -dr --no-preserve=ownership glui "${pkgdir}"/usr/share/retroarch/assets/
+}
+
+package_retroarch-assets-ozone() {
+  depends+=(retroarch-assets-xmb)
+  pkgdesc="Ozone ${pkgdesc}"
+  cd retroarch-assets
+
+  install -dm 755 "${pkgdir}"/usr/share/retroarch/assets
+  cp -dr --no-preserve=ownership ozone "${pkgdir}"/usr/share/retroarch/assets/
+}
+
+package_retroarch-assets-xmb() {
+  cd retroarch-assets
+  pkgdesc="XMB ${pkgdesc}"
+  install -dm 755 "${pkgdir}"/usr/share/retroarch/assets
+  cp -dr --no-preserve=ownership xmb "${pkgdir}"/usr/share/retroarch/assets/
+}

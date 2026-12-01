@@ -1,0 +1,110 @@
+From 2589c36a717476f5180e6bec9dba32b06aedb4b6 Mon Sep 17 00:00:00 2001
+From: libretroadmin <>
+Date: Tue, 7 Jul 2026 04:02:58 +0000
+Subject: [PATCH] menu_setting: zero-initialize the setting constructors'
+ result struct
+
+Every constructor declared the result on the stack and assigned
+fields individually, so any field a given kind never sets - the ui
+type for most of them - carried indeterminate bytes into the list.
+Harmless at runtime by luck, but the settings-dump battery compares
+those bytes, and they stayed accidentally stable until a label
+table insertion shifted the stack layout.
+---
+ menu/menu_setting.c | 20 ++++++++++----------
+ 1 file changed, 10 insertions(+), 10 deletions(-)
+
+diff --git a/menu/menu_setting.c b/menu/menu_setting.c
+index 8f97a3bcd361..c37f7f8b2d84 100644
+--- a/menu/menu_setting.c
++++ b/menu/menu_setting.c
+@@ -1362,7 +1362,7 @@ static rarch_setting_t setting_action_setting(const char* name,
+       const char *parent_group,
+       bool dont_use_enum_idx)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = ST_ACTION;
+@@ -1424,7 +1424,7 @@ static rarch_setting_t setting_group_setting(
+       enum setting_type type, const char* name,
+       const char *parent_group)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = type;
+@@ -1493,7 +1493,7 @@ static rarch_setting_t setting_float_setting(const char* name,
+       change_handler_t change_handler, change_handler_t read_handler,
+       bool dont_use_enum_idx)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = ST_FLOAT;
+@@ -1567,7 +1567,7 @@ static rarch_setting_t setting_uint_setting(const char* name,
+       change_handler_t change_handler, change_handler_t read_handler,
+       bool dont_use_enum_idx)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = ST_UINT;
+@@ -1643,7 +1643,7 @@ static rarch_setting_t setting_size_setting(const char* name,
+       change_handler_t change_handler, change_handler_t read_handler,
+       bool dont_use_enum_idx, get_string_representation_t string_representation_handler)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = ST_SIZE;
+@@ -1718,7 +1718,7 @@ static rarch_setting_t setting_bind_setting(const char* name,
+       const char *parent_group,
+       bool dont_use_enum_idx)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = ST_BIND;
+@@ -1839,7 +1839,7 @@ static rarch_setting_t setting_string_setting(enum setting_type type,
+       change_handler_t read_handler,
+       bool dont_use_enum_idx)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = type;
+@@ -1961,7 +1961,7 @@ static rarch_setting_t setting_subgroup_setting(enum setting_type type,
+       const char* name, const char *parent_name, const char *parent_group,
+       bool dont_use_enum_idx)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = type;
+@@ -2034,7 +2034,7 @@ static rarch_setting_t setting_bool_setting(const char* name,
+       change_handler_t change_handler, change_handler_t read_handler,
+       bool dont_use_enum_idx)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = ST_BOOL;
+@@ -2108,7 +2108,7 @@ static rarch_setting_t setting_int_setting(const char* name,
+       change_handler_t change_handler, change_handler_t read_handler,
+       bool dont_use_enum_idx)
+ {
+-   rarch_setting_t result;
++   rarch_setting_t result = {0};
+ 
+    result.enum_idx                  = MSG_UNKNOWN;
+    result.type                      = ST_INT;

@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 30 Nov 2026 18:51:23 -0600
+Subject: [PATCH] drc: align tcache_default to 64k on powerpc linux
+
+powerpc64 kernels commonly use 64k pages. With tcache_default only 4k
+aligned, mprotect() fails with EINVAL on them, so the translation cache
+never becomes executable. The first SH2 block that runs then crashes:
+
+  mprotect(0x7fffa25eb000, 4194304) failed: 22
+  drc_cmn_init: 0x7fffa25eb000, 4194304 bytes: -1
+  Segmentation fault
+
+So any 32X game crashes with the dynarec enabled, which is the default.
+Mega Drive games never run SH2 code and are not affected. Use the 64k
+alignment ARM already gets.
+---
+ cpu/drc/cmn.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/cpu/drc/cmn.c b/cpu/drc/cmn.c
+index 65ffd043..e2a6440e 100644
+--- a/cpu/drc/cmn.c
++++ b/cpu/drc/cmn.c
+@@ -10,7 +10,8 @@
+ #include <pico/pico_int.h>
+ #include "cmn.h"
+ 
+-#if defined(__linux__) && (defined(__aarch64__) || defined(__VFP_FP__))
++#if defined(__linux__) && (defined(__aarch64__) || defined(__VFP_FP__) || \
++    defined(__powerpc__))
+ // might be running on a 64k-page kernel
+ #define PICO_PAGE_ALIGN 65536
+ #else

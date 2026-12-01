@@ -1,0 +1,33 @@
+# Maintainer: Maxime Gauduin <alucryd@archlinux.org>
+
+pkgname=libretro-beetle-supergrafx
+pkgver=20261006.014627.g9c11dcd213a7
+pkgrel=1
+pkgdesc='NEC SuperGrafx core'
+arch=(x86_64 powerpc64le)
+url=https://github.com/libretro/beetle-supergrafx-libretro
+license=(GPL-2.0-only)
+groups=(libretro)
+depends=(
+  glibc
+  libgcc
+  libretro-core-info
+  libstdc++
+  zlib
+)
+makedepends=(git)
+source=(libretro-beetle-supergrafx::git+https://github.com/libretro/beetle-supergrafx-libretro.git#commit=${pkgver##*.g})
+b2sums=('0a8f72e5e87b948607f4652b3bb058ad18b64fde41d71e75f883ec6267d61a897c1ef6dcac1f382d0de9bed64ae8be0f906a946524489cd028434e0b0c89a064')
+
+build() {
+  make \
+    SYSTEM_LIBCHDR=0 \
+    SYSTEM_ZLIB=1 \
+    -C libretro-beetle-supergrafx
+}
+
+package() {
+  install -Dm 644 libretro-beetle-supergrafx/mednafen_supergrafx_libretro.so -t "${pkgdir}"/usr/lib/libretro/
+}
+
+# vim: ts=2 sw=2 et:
