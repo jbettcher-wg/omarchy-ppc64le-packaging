@@ -1,0 +1,36 @@
+#!/bin/bash
+#
+# powerarm-desktop-run PROGRAM [ARGS...]
+# Run a vendor's arm64 Chromium or Electron app under POWERarm. The packages
+# for VS Code, Cursor, ChatGPT and Chrome all start through this.
+
+set -euo pipefail
+
+if (( $# == 0 )); then
+  echo "usage: powerarm-desktop-run PROGRAM [ARGS...]" >&2
+  exit 2
+fi
+
+# The guest root these apps are tested in. A user's default may be another.
+export POWERARM_ROOTFS=${POWERARM_ROOTFS:-ArchLinuxARM-vk}
+
+# POWERarm builds that root at the first login, which takes a few minutes. Until
+# then an arm64 program dies on the host's ppc64le loader without a useful error.
+if [[ $POWERARM_ROOTFS != /* &&
+  ! -d ${XDG_DATA_HOME:-$HOME/.local/share}/powerarm/RootFS/$POWERARM_ROOTFS/usr ]]; then
+  message="POWERarm is still setting up its arm64 system ($POWERARM_ROOTFS). Try again in a few minutes."
+  echo "$message" >&2
+  command -v notify-send >/dev/null && notify-send "${1##*/}" "$message" || true
+  exit 1
+fi
+
+# The arm64 libraries the guest root lacks. Native programs an app starts skip
+# them, because the loader ignores a library built for another machine.
+export LD_LIBRARY_PATH=/usr/lib/powerarm/desktop${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}
+
+program=$1
+shift
+
+# POWERarm cannot run Chromium's sandbox yet (item 16 in its HANDOVER.md).
+# Every app gets the flag here, so this is the one line to remove once it can.
+exec "$program" --no-sandbox "$@"
