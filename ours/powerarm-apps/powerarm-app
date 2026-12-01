@@ -65,17 +65,34 @@ check_host() {
   [[ $(uname -m) == ppc64le ]] || die "run this in a normal terminal, not inside POWERarm's arm64 system"
 }
 
+# Install what an app's package needs, the shared arm64 libraries included.
+# makepkg --syncdeps would do this, but with "sudo -k", which asks for the
+# password again even when it was just entered.
+install_depends() {
+  local missing
+  missing=$(
+    set +u
+    source "$recipes/$1/PKGBUILD" || exit 1
+    pacman -T -- "${depends[@]}" "${makedepends[@]}"
+    (( $? == 0 || $? == 127 ))   # 127: some are missing, and printed
+  ) || return 1
+  [[ -n $missing ]] || return 0
+  # shellcheck disable=SC2086 # one dependency per word
+  sudo pacman -S --needed --noconfirm --asdeps -- $missing
+}
+
 # build_app APP DIRECTORY: leave exactly one package in DIRECTORY. The download
 # is kept until the build succeeds, so a retry picks up where it stopped.
 build_app() {
   local app=$1 out=$2 work=$cache/$1
+  install_depends "$app" || return 1
   rm -rf -- "$work/build" || return 1
   mkdir -p -- "$work/build" "$work/download" "$out" || return 1
   cp -- "$recipes/$app"/* "$work/build/" || return 1
   (
     cd -- "$work/build" || exit 1
     PKGDEST=$out SRCDEST=$work/download BUILDDIR=$work/build LOGDEST=$work/build PKGEXT=.pkg.tar \
-      makepkg --cleanbuild --force --syncdeps --needed --noconfirm
+      makepkg --cleanbuild --force --noconfirm
   ) || return 1
   rm -rf -- "$work"
 }

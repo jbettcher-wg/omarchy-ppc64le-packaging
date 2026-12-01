@@ -13,12 +13,14 @@
 
 pkgname=powerarm-apps
 pkgver=20261130
-pkgrel=1
+pkgrel=2
 pkgdesc='Recipes and build tool for vendor desktop apps under POWERarm'
 arch=('powerpc64le')
 url='https://github.com/jbettcher-wg/POWERarm'
 license=('MIT')
-depends=('bash' 'curl' 'fakeroot' 'file' 'libarchive' 'pacman' 'powerarm-desktop-libs' 'sudo')
+# Not powerarm-desktop-libs: every Omarchy install gets this package, and the
+# libraries are large. Each app depends on them, so they come with the first app.
+depends=('bash' 'curl' 'fakeroot' 'file' 'libarchive' 'pacman' 'sudo')
 _apps=(visual-studio-code-bin google-chrome cursor-bin openai-codex-desktop)
 source=('powerarm-app'
         'visual-studio-code-bin.PKGBUILD' 'visual-studio-code-bin.sh'
