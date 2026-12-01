@@ -1,16 +1,15 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
-# Contributor: Evangelos Foutras <foutrelis@archlinux.org>
 # Maintainer: Christian Heusel <gromit@archlinux.org>
+# Contributor: Evangelos Foutras <foutrelis@archlinux.org>
 # Contributor: Anatol Pomozov <anatol.pomozov@gmail.com>
 # Contributor: Gustavo Alvarez <sl1pkn07@gmail.com>
 # Contributor: Alexandre Bique <bique.alexandre@gmail.com>
 
 pkgname=re2
-pkgrel=5
+pkgrel=6
 epoch=2
 pkgver=2025.11.05
 pkgdesc="Fast, safe, thread-friendly regular expression engine"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url="https://github.com/google/re2"
 license=('BSD-3-Clause')
 depends=(
@@ -25,10 +24,6 @@ source=("$pkgname::git+https://github.com/google/re2.git#tag=${pkgver//./-}")
 sha256sums=('13cb4ba61567d496fc8ed0bc31369e81bbe9ef34ce8c7dffe5219093a576e385')
 
 build() {
-  case "${CARCH}" in
-    powerpc) export CXXFLAGS+=' -latomic' ;;
-  esac
-
   local cmake_options=(
     -B build
     -S $pkgname
@@ -43,10 +38,6 @@ build() {
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc) return 0 ;;
-  esac
-
   local excluded_tests=""
   local ctest_flags=(
     --test-dir build
