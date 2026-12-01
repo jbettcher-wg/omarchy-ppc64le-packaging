@@ -201,10 +201,10 @@ index 000000000..eb9dd2ea0
 +platform=$("$dir/omarchy-hw-platform") || exit 1
 +[[ $platform == "ppc64le-power9" ]]
 diff --git a/bin/omarchy-install-gaming-steam b/bin/omarchy-install-gaming-steam
-index 6837878b9..18822e97e 100755
+index 6837878b9..4c98186d1 100755
 --- a/bin/omarchy-install-gaming-steam
 +++ b/bin/omarchy-install-gaming-steam
-@@ -5,8 +5,116 @@
+@@ -5,8 +5,136 @@
  
  set -e
  
@@ -263,6 +263,26 @@ index 6837878b9..18822e97e 100755
 +  elif [[ ! -d "$OVERLAY_DIR" || ! -x "$OVERLAY_DIR/usr/bin/pacman" ]]; then
 +    FEXRootFSFetcher overlay "$ROOTFS_NAME" --force -y
 +  else
++    if [[ ! -f "$ROOTFS_DIR/etc/ld.so.cache" ]]; then
++      echo "  • Building base dynamic linker cache..."
++      XDG_RUNTIME_DIR="$PACMAN_RUNTIME_DIR" FEX_PORTABLE=1 FEX_ROOTFS="$ROOTFS_DIR" \
++        FEX_ROOTFSOVERLAY=off FEX_APP_CONFIG="$NO_THUNKS_JSON" FEX_SILENTLOG=1 \
++        unshare -r FEX /usr/bin/ldconfig -X -C "$PACMAN_RUNTIME_DIR/ld.so.cache"
++      install -Dm644 "$PACMAN_RUNTIME_DIR/ld.so.cache" "$ROOTFS_DIR/etc/ld.so.cache"
++      rm -f "$PACMAN_RUNTIME_DIR/ld.so.cache"
++    fi
++    if [[ -d "$OVERLAY_DIR/etc/pacman.d" ]]; then
++      mkdir -p "$OVERLAY_DIR/etc/pacman.d/hooks"
++      for _hook in \
++        20-systemd-sysusers.hook 21-systemd-tmpfiles.hook 25-systemd-binfmt.hook \
++        25-systemd-catalog.hook 25-systemd-hwdb.hook 25-systemd-sysctl.hook \
++        30-systemd-daemon-reload-system.hook 30-systemd-daemon-reload-user.hook \
++        35-systemd-enqueue-marked.hook 35-systemd-udev-reload.hook \
++        35-systemd-update.hook 36-systemd-modules-load.hook 60-depmod.hook dbus-reload.hook; do
++        [[ -L "$OVERLAY_DIR/etc/pacman.d/hooks/$_hook" || -e "$OVERLAY_DIR/etc/pacman.d/hooks/$_hook" ]] || \
++          ln -s /dev/null "$OVERLAY_DIR/etc/pacman.d/hooks/$_hook"
++      done
++    fi
 +    printf '  \033[32m✓\033[0m %s is ready\n' "$ROOTFS_NAME"
 +  fi
 +
