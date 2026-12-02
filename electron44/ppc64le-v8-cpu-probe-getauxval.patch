@@ -1,0 +1,100 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: [PATCH] v8: ppc: probe CPU features via getauxval(AT_HWCAP2) and compiler target
+
+UPSTREAMABLE PORTABILITY AND SANDBOX FIX.
+
+1. CPU::DetectFeatures() in src/base/cpu/cpu-ppc.cc opened /proc/self/auxv via
+   fopen() and matched AT_PLATFORM strings. Inside Chromium's chrooted renderer
+   sandbox /proc/self/auxv cannot be opened, so every renderer tab fell back to
+   part_ = -1 (PPC_9_PLUS = 0, PPC_10_PLUS = 0, unknown cache line sizes). Use
+   getauxval(AT_HWCAP2) (PPC_FEATURE2_ARCH_3_00 / PPC_FEATURE2_ARCH_3_1) plus
+   AT_ICACHEBSIZE / AT_DCACHEBSIZE, consulting AT_PLATFORM only to distinguish
+   Power11 from Power10 when ISA 3.1 is enabled in HWCAP2.
+2. Teach CpuFeaturesImpliedByCompiler() about _ARCH_PWR9 / _ARCH_PWR10 so
+   mksnapshot generates builtins matching the target baseline (_power8_compat=1
+   builds with -mcpu=power8 where neither macro is defined, keeping snapshot
+   builtins 100% ISA 2.07 POWER8-legal).
+
+diff --git i/v8/src/base/cpu/cpu-ppc.cc w/v8/src/base/cpu/cpu-ppc.cc
+index 8691fa7..b76fd60 100644
+--- i/v8/src/base/cpu/cpu-ppc.cc
++++ w/v8/src/base/cpu/cpu-ppc.cc
+@@ -40,40 +40,32 @@ namespace v8::base {
+ void CPU::DetectFeatures() {
+ #ifndef USE_SIMULATOR
+ #if V8_OS_LINUX
+-  // Read processor info from /proc/self/auxv.
+-  char* auxv_cpu_type = nullptr;
+-  FILE* fp = base::Fopen("/proc/self/auxv", "r");
+-  if (fp != nullptr) {
+-    Elf64_auxv_t entry;
+-    for (;;) {
+-      size_t n = fread(&entry, sizeof(entry), 1, fp);
+-      if (n == 0 || entry.a_type == AT_NULL) {
+-        break;
+-      }
+-      switch (entry.a_type) {
+-        case AT_PLATFORM:
+-          auxv_cpu_type = reinterpret_cast<char*>(entry.a_un.a_val);
+-          break;
+-        case AT_ICACHEBSIZE:
+-          icache_line_size_ = entry.a_un.a_val;
+-          break;
+-        case AT_DCACHEBSIZE:
+-          dcache_line_size_ = entry.a_un.a_val;
+-          break;
+-      }
+-    }
+-    base::Fclose(fp);
+-  }
++#ifndef PPC_FEATURE2_ARCH_3_00
++#define PPC_FEATURE2_ARCH_3_00 0x00800000
++#endif
++#ifndef PPC_FEATURE2_ARCH_3_1
++#define PPC_FEATURE2_ARCH_3_1 0x00040000
++#endif
++  // Query the in-process auxiliary vector via getauxval() rather than opening
++  // /proc/self/auxv, which fails inside Chromium's chrooted renderer sandbox
++  // and leaves every renderer process with zero detected CPU features.
++  const unsigned long hwcap2 = getauxval(AT_HWCAP2);
++  const char* auxv_cpu_type =
++      reinterpret_cast<const char*>(getauxval(AT_PLATFORM));
++  const unsigned long icache = getauxval(AT_ICACHEBSIZE);
++  const unsigned long dcache = getauxval(AT_DCACHEBSIZE);
++  if (icache != 0) icache_line_size_ = static_cast<int>(icache);
++  if (dcache != 0) dcache_line_size_ = static_cast<int>(dcache);
+ 
+   part_ = -1;
+-  if (auxv_cpu_type) {
+-    if (strcmp(auxv_cpu_type, "power11") == 0) {
++  if ((hwcap2 & PPC_FEATURE2_ARCH_3_1) != 0) {
++    if (auxv_cpu_type != nullptr && strcmp(auxv_cpu_type, "power11") == 0) {
+       part_ = kPPCPower11;
+-    } else if (strcmp(auxv_cpu_type, "power10") == 0) {
++    } else {
+       part_ = kPPCPower10;
+-    } else if (strcmp(auxv_cpu_type, "power9") == 0) {
+-      part_ = kPPCPower9;
+     }
++  } else if ((hwcap2 & PPC_FEATURE2_ARCH_3_00) != 0) {
++    part_ = kPPCPower9;
+   }
+ 
+ #elif V8_OS_AIX
+diff --git i/v8/src/codegen/ppc/assembler-ppc.cc w/v8/src/codegen/ppc/assembler-ppc.cc
+index 7bae42e..e303e7a 100644
+--- i/v8/src/codegen/ppc/assembler-ppc.cc
++++ w/v8/src/codegen/ppc/assembler-ppc.cc
+@@ -54,6 +54,12 @@ namespace internal {
+ // Get the CPU features enabled by the build.
+ static CpuFeatureSet CpuFeaturesImpliedByCompiler() {
+   CpuFeatureSet answer;
++#if defined(_ARCH_PWR10)
++  answer.Add(PPC_10_PLUS);
++  answer.Add(PPC_9_PLUS);
++#elif defined(_ARCH_PWR9)
++  answer.Add(PPC_9_PLUS);
++#endif
+   return answer;
+ }
+ 

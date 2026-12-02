@@ -1,0 +1,62 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: [PATCH] v8: regexp: ppc64: allow large offsets in position checks
+
+UPSTREAMABLE CRASH FIX (not specific to our other patches).
+
+CheckPosition(), CheckAtStart() and CheckNotAtStart() add the character
+offset to the current position with addi, whose immediate is a signed 16-bit
+value. cp_offset may be anything from kMinCPOffset to kMaxCPOffset (about
++-32767 characters), and two-byte subjects double it, so the byte offset can
+be as low as -65536. Assembler::addi() then fails its range CHECK and the
+renderer dies with SIGTRAP while it compiles the regular expression.
+
+Reproducer (any page; 16383 works, 16384 crashes):
+
+  const l = '一'.repeat(16384);
+  new RegExp('(?<=[xy]' + l + ')[cd]').exec('--x' + l + 'd--');
+
+Seen in our 158.0.8127.88-1 and -2 (without and with regexp-codegen). The
+addi is upstream's own code, which our patches leave alone. V8's interpreter
+(--regexp-interpret-all) returns the right answer, 16387. Only CheckPosition()
+is known to be reachable this way. The other two functions have the same
+unchecked addi.
+
+Use AddS64(), which emits the same single addi when the value fits and
+otherwise loads it into a scratch register. s390 already uses AddS64() in
+CheckPosition(), and arm64 uses a macro Add(). None of the three callers holds
+a scratch register at that point, so the two that the regexp assembler has
+left ({ip, r11}) are enough.
+
+--- i/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc
++++ w/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc
+@@ -220,8 +220,8 @@
+ 
+ void RegExpMacroAssemblerPPC::CheckAtStart(int cp_offset, Label* on_at_start) {
+   __ LoadU64(r4, MemOperand(frame_pointer(), kStringStartMinusOneOffset));
+-  __ addi(r3, current_input_offset(),
+-          Operand(-char_size() + cp_offset * char_size()));
++  __ AddS64(r3, current_input_offset(),
++            Operand(-char_size() + cp_offset * char_size()));
+   __ CmpS64(r3, r4);
+   BranchOrBacktrack(eq, on_at_start);
+ }
+@@ -229,8 +229,8 @@
+ void RegExpMacroAssemblerPPC::CheckNotAtStart(int cp_offset,
+                                               Label* on_not_at_start) {
+   __ LoadU64(r4, MemOperand(frame_pointer(), kStringStartMinusOneOffset));
+-  __ addi(r3, current_input_offset(),
+-          Operand(-char_size() + cp_offset * char_size()));
++  __ AddS64(r3, current_input_offset(),
++            Operand(-char_size() + cp_offset * char_size()));
+   __ CmpS64(r3, r4);
+   BranchOrBacktrack(ne, on_not_at_start);
+ }
+@@ -1882,7 +1882,7 @@
+     BranchOrBacktrack(ge, on_outside_input);
+   } else {
+     __ LoadU64(r4, MemOperand(frame_pointer(), kStringStartMinusOneOffset));
+-    __ addi(r3, current_input_offset(), Operand(cp_offset * char_size()));
++    __ AddS64(r3, current_input_offset(), Operand(cp_offset * char_size()));
+     __ CmpS64(r3, r4);
+     BranchOrBacktrack(le, on_outside_input);
+   }

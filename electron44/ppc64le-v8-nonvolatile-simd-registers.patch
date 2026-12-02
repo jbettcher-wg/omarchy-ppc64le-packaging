@@ -1,0 +1,64 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 do not allocate the nonvolatile vector registers v20-v31
+
+Fixes a renderer crash that Microsoft Teams hits when it sets up call audio.
+Any page can hit it. This is an upstream V8 bug, still in V8 main on
+2026-12-01, and is worth sending there. It is not caused by our patches.
+
+ELFv2 makes v20-v31 nonvolatile: a callee must preserve all 128 bits. V8
+hands them out to generated code (ALLOCATABLE_SIMD128_REGISTERS), but the
+code C++ uses to call generated code, JSEntry (Generate_JSEntryVariant) and
+the frames compiled with C linkage, saves and restores only r14-r31 and
+d14-d31. TurboFan code that needs enough live vectors uses v20-v31 and
+returns to C++ with them changed. Liftoff only uses v0-v12, so a module
+runs fine until the function tiers up.
+
+What breaks depends on what the C++ compiler kept there. In Chromium's
+ThreadControllerWithMessagePumpImpl::DoWork (identified from its code and
+call chain, since the build has no symbols), clang zeroes v31 before the
+loop and uses it on every pass to clear a few stack slots, including the
+flag that says whether one of them holds a scoped_refptr. After a task
+changed v31, the next pass filled those slots with the changed value, and
+the cleanup after the task released the garbage as a pointer.
+
+Seen in the wild 2026-12-01 on chromium 158.0.8127.88-2: two Teams page
+processes crashed on their Realtime AudioWorklet threads, both on the same
+lwarx (ChromeMain+0xa1b4418). In both core dumps v31 held
+0x40b430c223ce024feebb24c427e024e3, and the same 16 bytes filled the slots
+at 368, 384 and 400(r31) that v31 is used to clear.
+
+Reproduced without Teams: an AudioWorklet runs a wasm function that keeps N
+v128 values live, with default V8 flags. N = 48 crashes on the same
+instruction, with v31 and the slots holding the wasm code's values. N = 8
+never crashes, and N = 48 with --liftoff-only never crashes. C++ functions
+between the loop and JSEntry that save v31 themselves can hide the bug.
+
+Fix: take v20-v31 out of the list. This covers every entry from C++ at
+once, leaves the entry frame layouts (which the unwinder relies on) alone,
+and adds nothing to calls from C++ into JS. Saving the 12 registers would
+cost 24 vector loads and stores on each of those calls. The cost is that
+TurboFan has 17 vector registers instead of 29, so code with more live
+vectors than that spills. Nothing else in the ppc64 port names v20-v31,
+and wasm's SIMD parameters and results use v1-v8.
+
+ISA-neutral, and the same on both lanes.
+
+diff --git a/v8/src/codegen/ppc/register-ppc.h b/v8/src/codegen/ppc/register-ppc.h
+--- a/v8/src/codegen/ppc/register-ppc.h
++++ b/v8/src/codegen/ppc/register-ppc.h
+@@ -64,11 +64,13 @@ namespace internal {
+   V(v16) V(v17) V(v18) V(v19) V(v20) V(v21) V(v22) V(v23) \
+   V(v24) V(v25) V(v26) V(v27) V(v28) V(v29) V(v30) V(v31)
+ 
++// v20-v31 are nonvolatile in the PPC64 ABIs, and JSEntry and the other C++
++// entries into generated code save only r14-r31 and d14-d31, so v20-v31 must
++// stay out of this list.
+ #define ALLOCATABLE_SIMD128_REGISTERS(V)                  \
+   V(v0)  V(v1)  V(v2)  V(v3)  V(v4)  V(v5)  V(v6)  V(v7)  \
+   V(v8)  V(v9)  V(v10) V(v11) V(v12)                      \
+-  V(v16) V(v17) V(v18) V(v19) V(v20) V(v21) V(v22) V(v23) \
+-  V(v24) V(v25) V(v26) V(v27) V(v28) V(v29) V(v30) V(v31)
++  V(v16) V(v17) V(v18) V(v19)
+ 
+ #define C_REGISTERS(V)                                            \
+   V(cr0)  V(cr1)  V(cr2)  V(cr3)  V(cr4)  V(cr5)  V(cr6)  V(cr7)  \
