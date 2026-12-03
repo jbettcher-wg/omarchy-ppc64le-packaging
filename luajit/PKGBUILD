@@ -21,8 +21,8 @@
 pkgname=luajit
 _srcdir=luajit-ppc64le
 _branch=ppc64le-modern
-pkgver=2.1.1788641781
-pkgrel=3
+pkgver=2.1.1796318845
+pkgrel=1
 # Arch POWER's base repo ships its own luajit as 1:2.1.0+<date>. That epoch
 # outranks any version without one, so ours (2.1.1788641781, no epoch) only
 # won because our repo is listed first: with [base] ahead of it, or our pool
@@ -45,26 +45,17 @@ provides=(libluajit-5.1.so)
 # `git show -s --format=%ct`, and without it (and without a .relver file) the
 # build silently emits a binary that references luaJIT_version_2_1_ROLLING and
 # dies at startup with an undefined symbol.
-_commit=6c8168d7f1406fece00820b964ac0102eb47335d
+_commit=d2ed5275f1b063449f81e13c3e557824577373a7
 source=("${_srcdir}::git+https://github.com/jbettcher-wg/luajit-ppc64le.git#commit=${_commit}"
-        nvcr-probe.c
-        0002-PPC64-Pass-ipairs_aux-s-hash-part-key-to-lj_tab_geti.patch)
+        nvcr-probe.c)
 sha256sums=('SKIP'
-            'SKIP'
-            '66cbc071e2d12c2ba0cc159956e902eb92a71136d40b5a968f81da82c19f1d8c')
+            'SKIP')
 
 pkgver() {
   cd "${_srcdir}"
   # Upstream's rolling scheme, same shape as Arch x86_64's: 2.1.<relver>,
   # where <relver> is the committer timestamp of HEAD.
   printf '2.1.%s' "$(git show -s --format=%ct HEAD)"
-}
-
-prepare() {
-  cd "${_srcdir}"
-  # d2ed5275 on ppc64le-modern, not on GitHub yet. Applied as a patch so
-  # _commit, and with it pkgver, stay put; drop it once _commit moves past it.
-  patch -Np1 -i "$srcdir/0002-PPC64-Pass-ipairs_aux-s-hash-part-key-to-lj_tab_geti.patch"
 }
 
 build() {
@@ -96,8 +87,8 @@ build() {
 
   # bq runs makepkg with --nocheck, so this regression test lives here, not
   # in check(). ipairs must reach integer keys stored in a table's hash part
-  # (0002): without the fix this loop runs zero times, and snacks.nvim's
-  # dashboard loses its header.
+  # (fork commit d2ed5275): without the fix this loop runs zero times, and
+  # snacks.nvim's dashboard loses its header.
   mkdir -p "$srcdir/ljbuild"
   ln -sf "$PWD/src/libluajit.so" "$srcdir/ljbuild/libluajit-5.1.so.2"
   LD_LIBRARY_PATH="$srcdir/ljbuild" src/luajit -e '
