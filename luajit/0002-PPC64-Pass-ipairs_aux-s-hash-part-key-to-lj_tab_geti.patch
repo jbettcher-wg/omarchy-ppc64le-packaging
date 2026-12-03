@@ -1,0 +1,49 @@
+From d2ed5275f1b063449f81e13c3e557824577373a7 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Thu, 3 Dec 2026 11:27:09 -0600
+Subject: [PATCH] PPC64: Pass ipairs_aux's hash-part key to lj_tab_getinth
+ untagged
+
+When the next index is past the array part, ipairs_aux calls
+lj_tab_getinth(GCtab *t, int32_t key). The key was passed with `mr CARG2,
+TMP2`, but by then TMP2 had already been re-tagged (`add TMP2, TMP2,
+TISNUM`) to store the new control value. ELFv2 makes the caller extend a
+32-bit argument, so GCC uses the register as it is: lj_tab_getinth converted
+the tagged 64-bit value to a double, hashed the wrong key, found nothing, and
+ipairs stopped early.
+
+Any table whose integer keys live in the hash part iterates as empty under
+ipairs while # and rawget see the elements. The common case is a table
+created with a named field and then given t[1]:
+
+  local t = { width = 0 }; t[1] = "x"
+  for _ in ipairs(t) do ... end   -- never runs; #t == 1
+
+snacks.nvim builds its dashboard rows exactly like that, so Neovim's LazyVim
+dashboard came up without its header, its startup line, or the "New File"
+key letter.
+
+Pass the index sign-extended and untagged (extsw), as the int32_t parameter
+requires. The array-part path is unchanged. Compiled traces do their own
+lookup and were never affected; with the JIT on, the bug still showed because
+loops this short run in the interpreter.
+---
+ src/vm_ppc64.dasc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/vm_ppc64.dasc b/src/vm_ppc64.dasc
+index 3180d741..89129d6e 100644
+--- a/src/vm_ppc64.dasc
++++ b/src/vm_ppc64.dasc
+@@ -1485,7 +1485,7 @@ static void build_subroutines(BuildCtx *ctx)
+   |  cmpldi TMP0, 0
+   |   li RD, (0+1)*8
+   |  beq ->fff_res
+-  |   mr CARG2, TMP2
++  |   extsw CARG2, TMP2		// Untagged index, sign-extended for the int32_t (ELFv2).
+   |  bl extern lj_tab_getinth		// (GCtab *t, int32_t key)
+   |  // Returns cTValue * or NULL.
+   |  cmpldi CRET1, 0
+-- 
+2.56.1
+
