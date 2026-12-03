@@ -4,7 +4,7 @@
 
 pkgname=x265
 pkgver=4.3
-pkgrel=1
+pkgrel=1.1
 pkgdesc='Open Source H265/HEVC video encoder'
 arch=(x86_64 powerpc64le)
 url=https://www.x265.org/
@@ -79,6 +79,15 @@ build() {
   ln -sr build-10/libx265.a build/libx265_main10.a
   ln -sr build-12/libx265.a build/libx265_main12.a
   cmake --build build
+
+  # ENABLE_LIBNUMA defaults to ON and links libnuma whenever it is found.
+  # Arch's chroot has no numactl and depends lists none, so a libx265 that
+  # needs libnuma.so.1 breaks every link against it (ffmpeg's configure
+  # reports "x265 not found") on a system without numactl.
+  if grep -qx 'NUMA_V2:INTERNAL=1' build*/CMakeCache.txt; then
+    error "libx265 was linked to libnuma, which depends does not list"
+    return 1
+  fi
 }
 
 package() {
