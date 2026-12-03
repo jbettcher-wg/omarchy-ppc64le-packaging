@@ -21,6 +21,9 @@ makedepends=(
 )
 # nasm assembles x265's x86 kernels only.
 makedepends_x86_64=(nasm)
+# POWER: these are NUMA machines (an AC922 has two sockets), so x265's thread
+# pool should place its workers by node. Arch's x86_64 package goes without.
+depends_powerpc64le=(numactl)
 provides=(libx265.so)
 source=(
   "git+https://github.com/Multicorewareinc/x265.git#tag=${pkgver}"
@@ -80,14 +83,19 @@ build() {
   ln -sr build-12/libx265.a build/libx265_main12.a
   cmake --build build
 
-  # ENABLE_LIBNUMA defaults to ON and links libnuma whenever it is found.
-  # Arch's chroot has no numactl and depends lists none, so a libx265 that
-  # needs libnuma.so.1 breaks every link against it (ffmpeg's configure
-  # reports "x265 not found") on a system without numactl.
-  if grep -qx 'NUMA_V2:INTERNAL=1' build*/CMakeCache.txt; then
-    error "libx265 was linked to libnuma, which depends does not list"
-    return 1
-  fi
+  # ENABLE_LIBNUMA defaults to ON and links libnuma whenever CMake finds it,
+  # so whether it did depends on the build root. Make it match depends: with
+  # libnuma on powerpc64le, without it elsewhere. 4.3-1 linked libnuma with
+  # no numactl in depends, and every link against it failed in clean roots
+  # (ffmpeg's configure reported "x265 not found").
+  local _cache _want=0
+  if [[ $CARCH == powerpc64le ]]; then _want=1; fi
+  for _cache in build-10 build-12 build; do
+    if [[ $(grep -cx 'NUMA_V2:INTERNAL=1' "$_cache/CMakeCache.txt" || true) != "$_want" ]]; then
+      error "$_cache: libnuma use does not match depends (want $_want)"
+      return 1
+    fi
+  done
 }
 
 package() {
