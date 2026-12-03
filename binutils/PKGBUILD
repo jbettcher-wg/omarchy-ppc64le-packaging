@@ -8,7 +8,7 @@
 pkgname=binutils
 pkgver=2.47
 _commit=6ce87bbc521cf46eaee9a1f7ef61cee2cdfb3e32
-pkgrel=4
+pkgrel=4.1
 pkgdesc='A set of programs to assemble and manipulate binary and object files'
 arch=(x86_64 powerpc64le)
 url='https://www.gnu.org/software/binutils/'
@@ -123,6 +123,14 @@ build() {
     --with-system-zlib
 
   make -O tooldir=/usr
+
+  # configure links readelf to msgpack-c whenever it finds it (--with-msgpack
+  # defaults to auto). Arch's chroot has no msgpack-c and depends lists none,
+  # so a readelf that needs it does not start on a system without it.
+  if grep -qx '#define HAVE_MSGPACK 1' binutils/config.h; then
+    error "readelf was linked to msgpack-c, which depends does not list"
+    return 1
+  fi
 
   # Extract the FSF All Permissive License
   # <https://www.gnu.org/prep/maintain/html_node/License-Notices-for-Other-Files.html>
