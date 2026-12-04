@@ -4,7 +4,7 @@
 
 pkgname=google-glog
 pkgver=0.7.1
-pkgrel=2
+pkgrel=2.1
 pkgdesc="Logging library for C++"
 arch=(x86_64 powerpc64le)
 license=(BSD-3-Clause)
@@ -30,6 +30,16 @@ build() {
     -W no-dev \
     -DWITH_PKGCONFIG=ON
   cmake --build build
+
+  # glog picks up libunwind whenever the build root has it; depends does
+  # not list it (0.7.1-2 linked it from bq's old shared sysroot)
+  local _lib
+  _lib=$(find build -maxdepth 1 -name 'libglog.so.*.*' -type f -print -quit)
+  [[ -n $_lib ]] || { error "no libglog built under build/"; return 1; }
+  if readelf -d "$_lib" | grep -q 'NEEDED.*\[libunwind'; then
+    error "$_lib links libunwind, which depends does not list"
+    return 1
+  fi
 }
 
 check() {
