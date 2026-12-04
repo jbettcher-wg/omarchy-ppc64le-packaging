@@ -9,7 +9,7 @@ pkgname=(
   openal-examples
 )
 pkgver=1.25.2
-pkgrel=2
+pkgrel=2.1
 pkgdesc="Cross-platform 3D audio library, software implementation"
 url="https://github.com/kcat/openal-soft"
 arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
@@ -35,11 +35,15 @@ makedepends=(
   qt6-base
   sdl3
 )
-source=("git+https://github.com/kcat/openal-soft#tag=$pkgver")
-b2sums=('59ac97507c3fc01ebfeadd2d5fe53310e3a7eeaebcef3eb7de505530e9f3042e3921eabfec996f4ae91b76e4abd8c36a4aaf1730eec12227e21124c3df44f999')
+source=("git+https://github.com/kcat/openal-soft#tag=$pkgver"
+        0001-keep-wundef-a-warning-for-cxx-so-the-std-module-builds.patch)
+b2sums=('59ac97507c3fc01ebfeadd2d5fe53310e3a7eeaebcef3eb7de505530e9f3042e3921eabfec996f4ae91b76e4abd8c36a4aaf1730eec12227e21124c3df44f999'
+        'd7c3e226dd31e7e867de943f4cf1f8b1ad69b7f5418aee6f5255bd7ac6291fef3578aa650b3ff2aa2b3a6e415fcdbdab7a00b1f0255c1480d99cdd45885bc6ef')
 
 prepare() {
   cd openal-soft
+  # CMake 4.5 builds libstdc++'s std module with openal's flags
+  patch -Np1 -i ../0001-keep-wundef-a-warning-for-cxx-so-the-std-module-builds.patch
 }
 
 build() {

@@ -1,0 +1,52 @@
+From 50d289cb5b690e3cd3bd7d9137fe26ad24dc719c Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Fri, 4 Dec 2026 02:20:54 -0600
+Subject: [PATCH] Keep -Wundef a warning for C++, so the std module builds
+
+CMake 4.5 makes `import std` available to every C++20 target that scans
+for modules, and builds the standard library's std module with the
+consuming target's compile options.  alsoft.common passes its C_FLAGS
+PUBLIC, so the synthesized std module gets -Werror=undef, and with GCC 16
+the build stops before any OpenAL source is compiled:
+
+  /usr/include/c++/16/bits/std.compat.cc:356:5: error:
+  '__cpp_lib_math_special_functions' is not defined, evaluates to '0'
+  [-Werror=undef]
+
+libstdc++'s std.cc and std.compat.cc test __cpp_lib_* macros with #if,
+and those for later standards are undefined under -std=gnu++20.  The file
+is compiled as the main source, so the usual system-header exemption does
+not apply.  With -Werror=undef, `g++ -std=gnu++20 -fmodules-ts` on
+bits/std.cc reports 57 errors; with -Wundef it builds std.gcm and
+std.compat.gcm.
+
+Keep -Werror=undef for C, and use -Wundef for C++.  OpenAL's own C++ still
+gets the warning.
+---
+ CMakeLists.txt | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index c925aa8..84573d9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -404,9 +404,13 @@ else()
+     if(ALSOFT_WERROR)
+         list(APPEND C_FLAGS -Werror)
+     else()
+-        list(APPEND C_FLAGS -Werror=undef -Werror=format-security
+-            $<$<COMPILE_LANGUAGE:C>:-Werror=implicit -Werror=incompatible-pointer-types
+-                -Werror=int-conversion>)
++        # -Wundef stays a warning for C++: CMake 4.5 builds the standard
++        # library's std module with these flags, and libstdc++'s std.cc
++        # tests undefined __cpp_lib_* macros.
++        list(APPEND C_FLAGS -Werror=format-security
++            $<$<COMPILE_LANGUAGE:C>:-Werror=undef -Werror=implicit -Werror=incompatible-pointer-types
++                -Werror=int-conversion>
++            $<$<COMPILE_LANGUAGE:CXX>:-Wundef>)
+         if(HAVE_WFUNCTION_EFFECTS)
+             list(APPEND C_FLAGS $<$<COMPILE_LANGUAGE:CXX>:-Werror=function-effects>)
+         endif()
+-- 
+2.56.1
+
