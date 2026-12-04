@@ -2,7 +2,7 @@
 
 pkgname=gd
 pkgver=2.3.3
-pkgrel=9
+pkgrel=9.1
 pkgdesc="Library for the dynamic creation of images by programmers"
 arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
 url="https://libgd.github.io/"
@@ -45,6 +45,20 @@ build() {
     --prefix=/usr \
     --disable-rpath
   make
+
+  # configure links libtiff, libraqm and libimagequant whenever it finds them.
+  # Arch's chroot has none of them and depends lists none, so Arch's gd goes
+  # without. 2.3.3-9 was built in the shared sysroot and linked all three, so
+  # every program linking -lgd (nginx's configure test, perl-gd) failed in a
+  # clean root without them.
+  local _lib
+  for _lib in src/.libs/libgd.so.*.*; do
+    [[ -f $_lib ]] || { error "no libgd built at $_lib"; return 1; }
+    if readelf -d "$_lib" | grep -qE 'NEEDED.*\[lib(tiff|raqm|imagequant)\.so'; then
+      error "$_lib links a library that depends does not list"
+      return 1
+    fi
+  done
 }
 
 check() {
