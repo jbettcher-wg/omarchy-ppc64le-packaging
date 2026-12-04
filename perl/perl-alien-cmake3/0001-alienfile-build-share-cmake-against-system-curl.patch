@@ -1,0 +1,46 @@
+From 74a1cf3d974e05f0c8786cd332151936a616e97b Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Fri, 4 Dec 2026 00:32:15 -0600
+Subject: [PATCH] Build the share cmake against the system curl
+
+Alien::cmake3 accepts only a cmake whose major version is 3.  Arch and
+Arch POWER ship cmake 4, so the probe reports "TOO NEW" and the alien
+falls back to a share install.  On x86_64 and aarch64 that share install
+is Kitware's binary release.  Every other platform, ppc64le included,
+builds cmake 3.31 from source.
+
+That source build fails against OpenSSL 4, in cmake's bundled curl:
+
+  Utilities/cmcurl/lib/vtls/openssl.c:477:11: error: invalid use of
+  incomplete typedef 'ASN1_INTEGER' {aka 'struct asn1_string_st'}
+
+OpenSSL 4 made ASN1_INTEGER and ASN1_BIT_STRING opaque, and curl 8.x as
+bundled in cmake 3.31.12 still reads their fields.  The system curl is
+current and builds against OpenSSL 4.  It is always present here,
+because cmake itself depends on it.
+
+Pass --system-curl to cmake's bootstrap in the source build.  The
+binary-release platforms do not take this branch and are unchanged.
+---
+ alienfile | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/alienfile b/alienfile
+index 2563670..7c20464 100644
+--- a/alienfile
++++ b/alienfile
+@@ -162,7 +162,10 @@ share {
+     # autoconf compat script.
+     plugin 'Build::Autoconf' => ( with_pic => 0 );
+     build [
+-      '%{configure}',
++      # cmake 3.31's bundled curl does not build against OpenSSL 4
++      # (ASN1_INTEGER and ASN1_BIT_STRING are opaque there).  The system
++      # curl does, and it is already present wherever cmake is.
++      '%{configure} --system-curl',
+       '%{make}',
+       '%{make} install',
+         sub { shift->runtime_prop->{style} = 'source' },
+-- 
+2.56.1
+

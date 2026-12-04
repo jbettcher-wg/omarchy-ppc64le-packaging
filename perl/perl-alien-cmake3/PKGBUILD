@@ -2,21 +2,42 @@
 
 pkgname=perl-alien-cmake3
 pkgver=0.10
-pkgrel=4
+pkgrel=4.1
 pkgdesc="Find or download or build cmake 3 or better"
 arch=('any')
 license=('PerlArtistic')
 url="https://metacpan.org/release/Alien-cmake3"
 depends=('cmake' 'perl-alien-build')
+# the share cmake built from source links the system curl (0001)
+depends_powerpc64le=(curl)
 makedepends=('perl-html-parser' 'perl-sort-versions' 'perl-uri' 'perl-io-socket-ssl' 'perl-mozilla-ca')
 options=('!emptydirs')
-source=("https://cpan.metacpan.org/authors/id/P/PL/PLICEASE/Alien-cmake3-$pkgver.tar.gz")
-sha512sums=('f1db909148461bd2da51f4769d018b1ba2ec543366b25cf414a2f7cdfc275db98b4bfa82bce9b82c5b31e01c216eaedd21d8fdc61547cc9086322f23f03e0b56')
+source=("https://cpan.metacpan.org/authors/id/P/PL/PLICEASE/Alien-cmake3-$pkgver.tar.gz"
+        0001-alienfile-build-share-cmake-against-system-curl.patch)
+sha512sums=('f1db909148461bd2da51f4769d018b1ba2ec543366b25cf414a2f7cdfc275db98b4bfa82bce9b82c5b31e01c216eaedd21d8fdc61547cc9086322f23f03e0b56'
+            '76a6e42d9fd7e927e55532eaa33fff75dff153e431bf09c6ad75cf04b9e8bb9f53dece09e0b1520cd5fbce2489ac9c908915bcfb69fbcf710ed2345d9894c804')
+
+prepare() {
+  cd Alien-cmake3-$pkgver
+  patch -Np1 -i ../0001-alienfile-build-share-cmake-against-system-curl.patch
+}
 
 build() {
   cd Alien-cmake3-$pkgver
   perl Makefile.PL INSTALLDIRS=vendor
   make
+
+  # Where there is no Kitware binary (ppc64le), the share cmake is built
+  # from source and must use the system curl, as depends says.
+  if [[ $CARCH == powerpc64le ]]; then
+    local _cmake
+    _cmake=$(find blib -path '*/Alien-cmake3/bin/cmake' -type f -print -quit)
+    [[ -n $_cmake ]] || { error "no share cmake staged under blib"; return 1; }
+    if ! readelf -d "$_cmake" | grep -q 'NEEDED.*\[libcurl\.so\.4\]'; then
+      error "$_cmake does not link the system libcurl"
+      return 1
+    fi
+  fi
 }
 
 check() {
