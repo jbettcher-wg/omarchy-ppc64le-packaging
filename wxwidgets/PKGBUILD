@@ -7,7 +7,7 @@ pkgname=(wxwidgets-common
 #        wxwidgets-gtk4
          wxwidgets-qt5)
 pkgver=3.2.12
-pkgrel=1
+pkgrel=1.1
 arch=(x86_64 powerpc64le)
 url='https://wxwidgets.org'
 license=(custom:wxWindows)
@@ -60,6 +60,17 @@ build() {
     -DwxUSE_GTKPRINT=ON \
     -DwxUSE_HOTKEY=ON
   cmake --build build-gtk3
+
+  # wxUSE_SPELLCHECK follows whether CMake finds gspell. Arch's chroot has no
+  # gspell and depends lists none, so Arch's wx has it off. 3.2.12-1 was built
+  # in the shared sysroot, linked libgspell without declaring it, and shipped a
+  # setup.h with spellcheck on: kicad's wxPython then failed to load in a
+  # clean root, and Arch POWER's wx users were built against the other setup.h.
+  local _setup=build-gtk3/lib/wx/include/gtk3-unicode-3.2/wx/setup.h
+  if [[ ! -f $_setup ]] || grep -qx '#define wxUSE_SPELLCHECK 1' "$_setup"; then
+    error "wx gtk3 was built with gspell (or $_setup is missing); depends lists no gspell"
+    return 1
+  fi
 
 #   cmake -B build-gtk4 -S wxWidgets \
 #     -DCMAKE_INSTALL_PREFIX=/usr \
