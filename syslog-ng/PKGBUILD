@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Carl Smedstad <carsme@archlinux.org>
 # Contributor: Florian Pritz <bluewind@xinu.at>
 # Contributor: Eric Bélanger <eric@archlinux.org>
@@ -16,10 +15,10 @@ pkgname=(
   syslog-ng-snmp
   syslog-ng-sql
 )
-pkgver=4.11.0
-pkgrel=3
+pkgver=4.12.0
+pkgrel=4
 pkgdesc="Next-generation syslogd with advanced networking and filtering capabilities"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 url="https://github.com/syslog-ng/syslog-ng"
 license=(
   GPL-2.0-or-later
@@ -35,7 +34,6 @@ makedepends=(
   git
   glib2
   glibc
-  gperf
   grpc
   hiredis
   json-c
@@ -78,8 +76,9 @@ makedepends=(
   systemd
   systemd-libs
   zlib
+  gperf
 )
-checkdepends_x86_64=(
+checkdepends=(
   criterion
   python-pytest
   python-pytest-mock
@@ -95,7 +94,7 @@ source=(
   "$pkgbase-do-not-install-python-venv.patch"
   "$pkgbase-config.patch"
 )
-b2sums=('b8759cb46de931129e323b7f569c714b50c41bb13924ed50d4a8d03e8f40eb5f219ba8fb820417bd14ea396aca130f4a4c6ad50ef955401a23b230e22646e7d3'
+b2sums=('921143568bd639fe663c73ce50807588968a80979de2e55f47b1f8b131770455f72f811cf6fd852ad31858bf969854544bdde6da0bdcffcfba2a6f38bcd94335'
         'SKIP'
         'SKIP'
         'SKIP'
@@ -119,8 +118,9 @@ prepare() {
   # Add further distribution examples, disable default log file.
   patch -Np1 < ../$pkgbase-config.patch
 
-  # afsnmp: seems the latest brew net-snmp version cflags causes
-  git cherry-pick -n 'b1ccb9932ee3583bb861d499f4ec554d97934ded'
+  # Fix the response mock for Kubernetes client >=37.
+  # https://github.com/syslog-ng/syslog-ng/pull/5796
+  git cherry-pick -n 66eb7575bfac101a7fb504a8b8033ac86fb09e16
 
   # Remove tests failing in a chroot but not on host. Not sure why.
   sed -i '/include lib\/secret-storage\/tests\/Makefile.am/d' lib/secret-storage/Makefile.am
@@ -160,10 +160,6 @@ build() {
 }
 
 check() {
-  case "${CARCH}" in
-    powerpc*) return 0 ;;
-  esac
-
   cd $pkgbase
   make check
 }
