@@ -64,6 +64,12 @@ Valid for both pools: nothing ISA-level changes; fctidz, mffprd (ISA 2.07),
 extsw and cmpd are what the file already emits.  Independent of the other
 two patches in this set; applies on top of them or on the unpatched file.
 
+Electron 44's V8 (Chromium 152) has only the two-register
+TestIfInt32(value, scratch, cr), so the scratch is passed explicitly: r0,
+as this V8's own TryInlineTruncateDoubleToI does at the same point. V8
+never allocates r0, so it cannot be the result register. Chromium's later
+V8, which this was first written against, has a one-argument form.
+
 --- a/v8/src/compiler/backend/ppc/code-generator-ppc.cc
 +++ b/v8/src/compiler/backend/ppc/code-generator-ppc.cc
 @@ -281,6 +281,53 @@
@@ -138,7 +144,7 @@ two patches in this set; applies on top of them or on the unpatched file.
 +      // line, so the common case runs straight through the join.
 +      DCHECK(input != kScratchDoubleReg);
 +      __ ConvertDoubleToInt64(input, result, kScratchDoubleReg);
-+      __ TestIfInt32(result);
++      __ TestIfInt32(result, r0);
 +      __ bne(ool->entry());
 +      __ bind(ool->exit());
        DCHECK_EQ(LeaveRC, i.OutputRCBit());
