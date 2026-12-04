@@ -3,7 +3,7 @@
 
 pkgname=libfabric
 pkgver=2.7.0
-pkgrel=1
+pkgrel=1.1
 pkgdesc="User-space API for OpenFabrics Interfaces (OFI)"
 arch=(x86_64 powerpc64le)
 url="https://ofiwg.github.io/libfabric/"
@@ -23,6 +23,21 @@ build() {
   ./configure --prefix=/usr
   sed -i -e 's/ -shared / -Wl,-O1,--as-needed\0/g' libtool
   make
+
+  # configure links hwloc, libnl, liburing and rdma-core (libibverbs,
+  # librdmacm) whenever it finds them. Arch builds in a chroot without them
+  # and depends lists only glibc and numactl. 2.7.0-1 was built in bq's old
+  # shared sysroot, linked all four, and broke every link against libfabric
+  # in a clean root (ospray's FindMPI test, wave w1202).
+  local _so _n=0
+  while IFS= read -r -d '' _so; do
+    _n=$((_n + 1))
+    if readelf -d "$_so" | grep -qE 'NEEDED.*\[(libnl-3|libibverbs|librdmacm|liburing|libhwloc)\.so'; then
+      error "$_so links a library that depends does not list"
+      return 1
+    fi
+  done < <(find . -path '*/.libs/*.so*' -type f -print0)
+  (( _n )) || { error "no shared library found to check"; return 1; }
 }
 
 check() {

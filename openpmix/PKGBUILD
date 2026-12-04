@@ -9,7 +9,7 @@ pkgname=(
 )
 # NOTE: keep in sync with openmpi major versions
 pkgver=5.0.11
-pkgrel=1
+pkgrel=1.1
 pkgdesc="Extended version of the PMI standard"
 arch=(x86_64 powerpc64le)
 url="https://github.com/openpmix/openpmix"
@@ -59,6 +59,20 @@ build() {
   # prevent excessive overlinking due to libtool
   sed -i -e 's/ -shared / -Wl,-O1,--as-needed\0/g' libtool
   make V=1
+
+  # configure takes zlib-ng's native libz-ng in place of zlib when it finds
+  # it. Arch builds in a chroot without it and depends lists zlib. 5.0.11-1
+  # was built in bq's old shared sysroot and linked libz-ng.so.2, which broke
+  # every MPI link in a clean root (ospray's FindMPI test, wave w1202).
+  local _so _n=0
+  while IFS= read -r -d '' _so; do
+    _n=$((_n + 1))
+    if readelf -d "$_so" | grep -qE 'NEEDED.*\[(libz-ng)\.so'; then
+      error "$_so links a library that depends does not list"
+      return 1
+    fi
+  done < <(find . -path '*/.libs/*.so*' -type f -print0)
+  (( _n )) || { error "no shared library found to check"; return 1; }
 }
 
 check() {

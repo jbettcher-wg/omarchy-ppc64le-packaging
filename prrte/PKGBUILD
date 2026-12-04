@@ -4,7 +4,7 @@
 pkgbase=prrte
 pkgname=(prrte{,-docs})
 pkgver=3.0.14
-pkgrel=1
+pkgrel=1.1
 pkgdesc="PMIx Reference RunTime Environment"
 arch=(x86_64 powerpc64le)
 url="https://github.com/openpmix/prrte"
@@ -63,6 +63,20 @@ build() {
   # prevent excessive overlinking due to libtool
   sed -i -e 's/ -shared / -Wl,-O1,--as-needed\0/g' libtool
   make V=1
+
+  # configure links libnl when it finds it. Arch builds in a chroot without
+  # it and depends does not list it. 3.0.14-1 was built in bq's old shared
+  # sysroot, linked libnl-3.so.200, and broke MPI links in a clean root
+  # (ospray's FindMPI test, wave w1202).
+  local _so _n=0
+  while IFS= read -r -d '' _so; do
+    _n=$((_n + 1))
+    if readelf -d "$_so" | grep -qE 'NEEDED.*\[(libnl-3)\.so'; then
+      error "$_so links a library that depends does not list"
+      return 1
+    fi
+  done < <(find . -path '*/.libs/*.so*' -type f -print0)
+  (( _n )) || { error "no shared library found to check"; return 1; }
 }
 
 check() {
