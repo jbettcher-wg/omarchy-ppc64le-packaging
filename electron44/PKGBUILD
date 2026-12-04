@@ -96,6 +96,7 @@ source=("git+https://github.com/electron/electron.git#tag=v$pkgver"
         swiftshader-ppc-xcoff-baseclasses.patch
         ppc64le-seccomp-scv-return-abi.patch
         ppc64le-crashpad-minidump-system-info-arch.patch
+        ppc64le-highway-no-ppc10-target.patch
         ppc64le-v8-power8-loadpc.patch
         ppc64le-v8-compressed-load-zero-extend.patch
         ppc64le-v8-compressed-load-addressing-mode.patch
@@ -313,6 +314,7 @@ sha256sums=('1698e9c58d8d6b464853f1e39f988ca17dae012d7f36c207f27056a213f60c4a'
             '389faf07f2fc7f0180998c78417ca23b7c8fa37d3ddd2f5ab569334834c3a955'
             '81bef974e96a0b0395720f49c059a9b6d473d8d79e702d366d73d4c00e8f3d15'
             '8ef785ac4aba077519189a4913cf0bb0b86af36dc27f04dbea2a5b39b495f3e8'
+            '2301703417b343707d6dadb2bdd23e701aba611b6fea295ab20e94749d9fe11f'
             '5bd6fb6e45c7e02de205ca59e9375dcba80166c3d4e9bd176e24eb526c43f7d5'
             'fd4fc7d73bfc5eeb00e8991f66b3bab6954fd853626bf6b4e46ae41992b0542a'
             '301141c1e4bef63157cf477a7eb77b93cab365e6ff23b09215b8f8f2e75c9f8e'
@@ -744,6 +746,16 @@ prepare() {
     # series loop, which defines the enumerator it names.
     msg2 "Applying ppc64le patch: ppc64le-crashpad-minidump-system-info-arch.patch"
     patch -Np1 -i "$srcdir/ppc64le-crashpad-minidump-system-info-arch.patch"
+
+    # The vendored highway compiles a dispatched PPC10 (POWER10) clone of every
+    # HWY_EXPORT function; 44.11.2-1's first POWER9 build carried a
+    # `mtvsrbmi` from chrome_pdf::NonPremulBlendImpl's, and gandalf refused it.
+    # Our highway package marks PPC10 broken because that tier has leaked past
+    # dispatch before (libjxl's `pla` SIGILL on a POWER9); chromium builds
+    # against the system highway, electron against this copy, so it needs the
+    # same hunk.
+    msg2 "Applying ppc64le patch: ppc64le-highway-no-ppc10-target.patch"
+    patch -Np1 -i "$srcdir/ppc64le-highway-no-ppc10-target.patch"
 
     # The V8 ppc64le series from packages/chromium (V8-PPC64LE-PATCHES.md
     # there): POWER8 fixes, the speed work (single-bc-branches, the overflow
