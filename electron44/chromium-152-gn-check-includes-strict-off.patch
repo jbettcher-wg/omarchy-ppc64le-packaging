@@ -1,0 +1,43 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: [PATCH] build: turn check_includes_strict off for gn 0.2603 and later
+
+gn 526295467b ("Enable check_includes_strict by default", 2026-10-06)
+makes include checking strict for every target that has headers. gn
+9fe99e2621 then stops a strict target from making its dependents wait for
+its private header generators. Chromium 158 copes by listing exceptions in
+check_includes_strict_exceptions, which needs gn f90c3d9d and 3ef636ac.
+Chromium 152, which Electron 44 is built on, has no such list and pins gn
+641ace93, from before both changes.
+
+omarchy-ppc64le ships gn 0.2603.93808782 because chromium 158 needs it.
+Building Electron 44 with that gn dies early and at random, depending on
+timing. On 2026-12-03 it failed at step 639 of 44828:
+perfetto's descriptor_diff.cc could not find
+protos/perfetto/common/descriptor.pbzero.h, which had not been generated
+yet.
+
+The gn commit message says downstream projects must "explicitly disable
+check_includes_strict in their BUILDCONFIG.gn". Variables declared in
+BUILDCONFIG.gn are global, and a target reads check_includes_strict
+through its enclosing scopes. No .gn or .gni file in Chromium 152 sets it,
+so this one line restores the old behaviour for every target.
+
+Drop this when Electron moves to a Chromium that pins gn 0.2603 or later.
+---
+--- a/build/config/BUILDCONFIG.gn
++++ b/build/config/BUILDCONFIG.gn
+@@ -14,6 +14,14 @@
+ # every other file in the build. So variables declared here (that don't start
+ # with an underscore) will be implicitly global.
+ 
++# gn 526295467b (2026-10) made check_includes_strict the default, and gn
++# 9fe99e2621 stopped a strict target from making its dependents wait for its
++# private header generators. This tree predates both and does not declare the
++# exceptions newer Chromium does, so with a newer gn some targets compile
++# before the headers they include are generated (perfetto's *.pbzero.h).
++# gn's own advice for older trees: turn it off here.
++check_includes_strict = false
++
+ # =============================================================================
+ # PLATFORM SELECTION
+ # =============================================================================

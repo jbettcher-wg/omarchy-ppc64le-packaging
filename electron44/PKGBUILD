@@ -75,6 +75,7 @@ source=("git+https://github.com/electron/electron.git#tag=v$pkgver"
         chromium-152-crubit.patch
         chromium-152-dawn-llvm-22.patch
         chromium-152-fix-gn-no-public_inputs.patch
+        chromium-152-gn-check-includes-strict-off.patch
         chromium-152-unbundle-minizip-undo-unicode.patch
         chromium-152-unbundle-opus-devtools.patch
         chromium-152-fix-resource-allowlist-parse.patch
@@ -295,6 +296,7 @@ sha256sums=('1698e9c58d8d6b464853f1e39f988ca17dae012d7f36c207f27056a213f60c4a'
             '6cf0b76bc5d9c9bb82ecde1fa87ed1f4380b4bbd29ea485261e5f2aada5d71ea'
             '5e465d199c1a28d58078af08bcab151561d6423f43c6dba57d4db3f5de534140'
             '5c4640a211d02ba8249299842ea2999ccc239d85bfd59a0f7c302483683adc07'
+            '5b17183170d334fa364ec17250691a48b4fa7f8ae3992be733bb2274a9274328'
             '890e5d98088ef1c7c075a551442f03385d1db266cad8a65576704a22720683f9'
             '3276453f2ce655b6286476f48d4df837be952d9447afa46583f79ec71f2288c3'
             '4d866571b7af46b6573b942dc10f6c13020267cf246d159377d06ade7675b2f8'
@@ -650,6 +652,11 @@ prepare() {
 
   # Just the reverted commit 8dab8b761385b7946588232e4e2a8c116f9293c3
   patch -Np1 -i "$srcdir/chromium-152-fix-gn-no-public_inputs.patch" -d third_party/devtools-frontend/src
+
+  # Our gn (0.2603, for chromium 158) makes include checking strict by
+  # default, which 152 predates: perfetto's generated headers raced their
+  # users. Off in BUILDCONFIG.gn, as gn's commit tells older trees to do.
+  patch -Np1 -i ../chromium-152-gn-check-includes-strict-off.patch
 
   # Chromium bundles a patched minizip with extra features.
   patch -Np1 -i ../chromium-152-unbundle-minizip-undo-unicode.patch
