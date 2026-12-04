@@ -48,7 +48,9 @@ optdepends=(
     "xorg-xrandr: xrandr: -G (X) monitors(s) resolution; -Ga monitor data"
 )
 source=("$pkgname-$pkgver.tar.gz::https://codeberg.org/smxi/$pkgname/archive/${_pkgver}.tar.gz")
-b2sums=('5052a1812bd6ff4aa86128ec763490b1c781aa0105e543f3d6ed4b4729daa3720b54bb1c44267fe489a777ff290a22c4f43c974c9004984988f513d153965b27')
+# Codeberg regenerated the 3.3.41-1 archive (2026-12-03), so Arch's sum no longer
+# matches. inxi and inxi.1 inside are byte-identical to Arch's 3.3.41.1-2 package.
+b2sums=('97e4d419b9b55ec713a6dfabfbadd58ec2b1332402c778882f9fe7635ab78578e2316c26c7304faa47cf416b8d549c886a288c9f6777ce685bc4b98771613571')
 
 package() {
     cd "$pkgname"
