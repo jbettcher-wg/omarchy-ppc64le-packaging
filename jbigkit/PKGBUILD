@@ -5,7 +5,7 @@
 
 pkgname=jbigkit
 pkgver=2.2
-pkgrel=1
+pkgrel=1.1
 pkgdesc='Data compression library/utilities for bi-level high-resolution images'
 arch=(x86_64 powerpc64le)
 url='https://www.cl.cam.ac.uk/~mgk25/jbigkit/'
@@ -30,7 +30,12 @@ prepare() {
 
 build() {
   cd $pkgname
-  make EXTRA_CFLAGS="$CFLAGS"
+  # The top Makefile runs its sub-makes with `make -e`, so an exported
+  # CPPFLAGS replaces pbmtools' `CPPFLAGS = -I../libjbig` and jbig85.h is not
+  # found (a host with jbigkit installed hides it). Arch's makepkg.conf leaves
+  # CPPFLAGS unset; our baseline pool's sets -DHWY_COMPILE_ONLY_STATIC there.
+  # A variable on make's command line beats both and reaches the sub-makes.
+  make EXTRA_CFLAGS="$CFLAGS" CPPFLAGS="-I../libjbig${CPPFLAGS:+ $CPPFLAGS}"
 }
 
 check() {
