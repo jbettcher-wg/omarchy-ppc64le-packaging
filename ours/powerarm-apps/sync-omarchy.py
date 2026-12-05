@@ -54,7 +54,7 @@ APPS = {
     "visual-studio-code-bin": App(["visual-studio-code-bin.sh"], set(), {"/usr/share/code/code"}),
     "google-chrome": App(["google-chrome-stable.sh", "eula_text.html"], {"google-chrome-stable"},
                          {"/usr/bin/google-chrome-stable"}),
-    "cursor-bin": App([], {"grok-build"}, {"/usr/share/cursor/cursor"}),
+    "cursor-bin": App([], {"grok-build"}, {"/usr/share/cursor/grokbuild"}),
     "openai-codex-desktop": App(["chatgpt-launcher.sh"], {"chatgpt"}, {"chatgpt"}),
 }
 

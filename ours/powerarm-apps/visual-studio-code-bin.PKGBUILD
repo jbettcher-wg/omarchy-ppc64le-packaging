@@ -6,9 +6,9 @@
 
 pkgname=visual-studio-code-bin
 epoch=1   # keeps yay from replacing this with the AUR package of the same name
-pkgver=1.148.0
+pkgver=1.149.0
 pkgrel=1
-_sum=e5615144459c865cf5689ac1cd11ed5507532c64aace93ab8eb2c185a2565f18
+_sum=f17218b7b90e88deabddf283e3969cc26c7d43e75a6e2bfb711adbc88e643e99
 pkgdesc='Visual Studio Code (official arm64 build, run by POWERarm)'
 arch=('powerpc64le')
 url='https://code.visualstudio.com/'
@@ -26,6 +26,7 @@ sha256sums=("$_sum"
 
 package() {
   bsdtar --no-same-owner -xf data.tar.xz -C "$pkgdir"
+  chmod -R go-w "$pkgdir"
 
   # The launcher, and the menu entries that start it
   install -Dm755 visual-studio-code-bin.sh "$pkgdir/usr/bin/code"
