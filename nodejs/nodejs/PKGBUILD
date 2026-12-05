@@ -10,7 +10,7 @@
 
 pkgname=nodejs
 pkgver=26.13.1
-pkgrel=2
+pkgrel=2.1
 pkgdesc='Evented I/O for V8 javascript ("Current" release)'
 arch=('x86_64' powerpc64le)
 url='https://nodejs.org/'
@@ -47,11 +47,13 @@ esac
 optdepends=('npm: nodejs package manager')
 source=("git+https://github.com/nodejs/node.git#tag=v$pkgver?signed"
         revert-drop-power8-support-part-1.patch
-        revert-drop-power8-support-part-2.patch)
+        revert-drop-power8-support-part-2.patch
+        ppc64le-spin-yield-restore-priority.patch)
 
 sha512sums=('97ceb89eac6ac162949ed18bc6b8c11043e3e1327695e28d541ea90978fed737c8ab4890e1bb19d1512b72f7db3a4f2a69588c63cb843d363827182899c43af5'
             '7d77ee31d1f5959c278da8c06303e7720c62b6aea503dbd154cfec614c74325f868a852d23269f921022a32eb93b38ce7ed6e4338511b2a3b5227ee74e7f5722'
-            '1ccf576c49e0f508bd1c6854f5255a761985e774bc43b216a3654f951febef8348db44c3fb28a24ea8c959fb0c6eb5b558accf0f744c9bbea313ec655b2f5d2d')
+            '1ccf576c49e0f508bd1c6854f5255a761985e774bc43b216a3654f951febef8348db44c3fb28a24ea8c959fb0c6eb5b558accf0f744c9bbea313ec655b2f5d2d'
+            '77f51317117558f2fd227d1ca5c88c07d3d0812fd45156ab91bf3162930b4092876d2f8b9c21f8347261dc3518403c4a4e72ff5a54f0357fe1418d7c3d84bdcd')
 validpgpkeys=(
   '8FCCA13FEF1D0C2E91008E09770F7A9A5AE15600' # Michaël Zasso (Targos) <targos@protonmail.com>
   '890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4' # RafaelGSS <rafael.nunu@hotmail.com>
@@ -74,6 +76,14 @@ prepare() {
   # These revert that (from postmarketOS, carried by Arch POWER).
   patch -Np1 -i "$srcdir"/revert-drop-power8-support-part-1.patch
   patch -Np1 -i "$srcdir"/revert-drop-power8-support-part-2.patch
+
+  # V8's YIELD_PROCESSOR on ppc64 is a bare "or 31,31,31", which leaves the
+  # thread at very low SMT priority until its next system call. Reached from
+  # Atomics.pause() and V8's JS atomics Mutex/Condition spins. The patch saves
+  # and restores PPR around the pause; build() checks the binary.
+  if [[ $CARCH == powerpc64le ]]; then
+    patch -Np1 -i "$srcdir"/ppc64le-spin-yield-restore-priority.patch
+  fi
 }
 
 _set_flags() {
@@ -116,6 +126,40 @@ build() {
     # --shared-v8
 
   make
+
+  # bq builds with --nocheck, so this lives here: every "or 31,31,31" (SMT
+  # priority very low) must sit between mfppr and isync, i.e. come from
+  # ppc64le-spin-yield-restore-priority.patch. A bare one leaves the thread starved until its next system call.
+  # 26.13.1-2 held fourteen.
+  if [[ $CARCH == powerpc64le ]]; then
+    local _bare
+    _bare=$(python3 - out/Release/node <<'EOF'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shentsize, shnum = struct.unpack_from('<HH', d, 0x3a)
+n = 0
+for i in range(shnum):
+    flags, addr, off, size = struct.unpack_from('<QQQQ', d, shoff + i * shentsize + 8)
+    if not flags & 4:
+        continue
+    p = d.find(b'\x78\xfb\xff\x7f', off, off + size)
+    while p != -1:
+        if (p - off) % 4 == 0:
+            prev, = struct.unpack_from('<I', d, p - 4)
+            nxt, = struct.unpack_from('<I', d, p + 4)
+            if prev & 0xfc1fffff != 0x7c00e2a6 or nxt != 0x4c00012c:
+                n += 1
+        p = d.find(b'\x78\xfb\xff\x7f', p + 1, off + size)
+print(n)
+EOF
+)
+    msg2 "bare or 31,31,31 in node: ${_bare:-?}"
+    if [[ $_bare != 0 ]]; then
+      error "node still has ${_bare:-?} bare very-low SMT priority hints"
+      return 1
+    fi
+  fi
 }
 
 check() {

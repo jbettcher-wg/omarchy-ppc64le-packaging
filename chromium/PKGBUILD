@@ -19,7 +19,7 @@
 
 pkgname=chromium
 pkgver=158.0.8127.88
-pkgrel=3
+pkgrel=4
 _launcher_ver=8
 _manual_clone=0
 _system_clang=1
@@ -177,7 +177,8 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         ppc64le-v8-regexp-codegen.patch
         ppc64le-v8-regexp-position-offsets.patch
         ppc64le-v8-nonvolatile-simd-registers.patch
-        ppc64le-libaom-calc-centroids-rtcd.patch)
+        ppc64le-libaom-calc-centroids-rtcd.patch
+        ppc64le-spin-yield-restore-priority.patch)
 sha256sums=('76f5aa94996e31a59b9aa01944c5bdc181043ff58553aff572f9d5750acd326d'
             'SKIP'
             '213e50f48b67feb4441078d50b0fd431df34323be15be97c55302d3fdac4483a'
@@ -225,7 +226,8 @@ sha256sums=('76f5aa94996e31a59b9aa01944c5bdc181043ff58553aff572f9d5750acd326d'
             '5e97e71f91c78cd1fb7da772529dab771597589a105f54886885f45e9256007f'
             'dbff45814945cf556f3ed4f2992610759b00a21f048e184f224084a41884ef77'
             'b1738d4132e5afa0e471beb63e372ee2065ed54f4b5113c4af3614a822874898'
-            '3d8e028ff748cf8f482359c2da51d1f4c2f2556487cdecb68c7d3be89ccd2110')
+            '3d8e028ff748cf8f482359c2da51d1f4c2f2556487cdecb68c7d3be89ccd2110'
+            'd33ae506da9082bee242d33d5b7714c98bb84f9257e355d3ff2e3dcf1bf77e50')
 
 if (( _manual_clone )); then
   source[0]=fetch-chromium-release
@@ -493,6 +495,16 @@ prepare() {
     # Must stay after the series loop.
     msg2 "Applying ppc64le patch: ppc64le-libaom-calc-centroids-rtcd.patch"
     patch -Np1 -i "$srcdir/ppc64le-libaom-calc-centroids-rtcd.patch"
+
+    # V8, PartitionAlloc and base pause with a bare "or 31,31,31", which sets
+    # the thread's SMT priority to very low until its next system call; a JS
+    # main thread that spins once on PartitionAlloc's lock then runs starved.
+    # Octane Richards in electron 44.11.2-1 (same three sources), unpinned:
+    # 333 to 13,528; with the nine hints turned into nops, about 15,500 every
+    # run. The patch saves and restores PPR around the pause; build() checks
+    # that every hint is wrapped. 158-3's chrome held three bare ones.
+    msg2 "Applying ppc64le patch: ppc64le-spin-yield-restore-priority.patch"
+    patch -Np1 -i "$srcdir/ppc64le-spin-yield-restore-priority.patch"
 
     # Upstream V8 unconditionally emits addpcis (ISA 3.0 / POWER9) in LoadPC,
     # causing an illegal instruction crash in builtin prologues on real POWER8.
@@ -854,6 +866,40 @@ build() {
     _isa30=$(objdump -d --no-show-raw-insn out/Release/chrome | grep -cE '\s(lnia|addpcis|mcrxrx)\s') || true
     if (( _isa30 > 0 )); then
       error "POWER8 build of chrome carries $_isa30 lnia/addpcis/mcrxrx instructions"
+      return 1
+    fi
+  fi
+
+  # bq builds with --nocheck, so this lives here: every "or 31,31,31" (SMT
+  # priority very low) must sit between mfppr and isync, i.e. come from
+  # ppc64le-spin-yield-restore-priority.patch. A bare one leaves the thread
+  # starved until its next system call. 158.0.8127.88-3 held three.
+  if [[ $CARCH == powerpc64le ]]; then
+    local _bare
+    _bare=$(python3 - out/Release/chrome <<'EOF'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shentsize, shnum = struct.unpack_from('<HH', d, 0x3a)
+n = 0
+for i in range(shnum):
+    flags, addr, off, size = struct.unpack_from('<QQQQ', d, shoff + i * shentsize + 8)
+    if not flags & 4:
+        continue
+    p = d.find(b'\x78\xfb\xff\x7f', off, off + size)
+    while p != -1:
+        if (p - off) % 4 == 0:
+            prev, = struct.unpack_from('<I', d, p - 4)
+            nxt, = struct.unpack_from('<I', d, p + 4)
+            if prev & 0xfc1fffff != 0x7c00e2a6 or nxt != 0x4c00012c:
+                n += 1
+        p = d.find(b'\x78\xfb\xff\x7f', p + 1, off + size)
+print(n)
+EOF
+)
+    msg2 "bare or 31,31,31 in chrome: ${_bare:-?}"
+    if [[ $_bare != 0 ]]; then
+      error "chrome still has ${_bare:-?} bare very-low SMT priority hints"
       return 1
     fi
   fi

@@ -1,0 +1,119 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: [PATCH] ppc64: restore SMT thread priority after the spin-wait hint
+
+UPSTREAMABLE PERFORMANCE FIX (V8, PartitionAlloc and base).
+
+V8's YIELD_PROCESSOR, PartitionAlloc's PA_YIELD_PROCESSOR and base's
+YieldProcessor() emit a bare "or 31,31,31" on ppc64. That is not a pause:
+it sets the Program Priority Register to very low, and nothing sets it
+back. The kernel restores the default (3, medium-low) only at the
+thread's next system call, so a thread that spins once on a contended
+lock then runs starved by its SMT siblings until it next enters the
+kernel. A JavaScript main thread can go a long time without a system
+call.
+
+Measured on a POWER9 (AC922, SMT4) with Electron 44 in node mode,
+Octane Richards, unpinned: 333 to 13,528 across six runs as shipped,
+and 15,332 to 15,702 every run once those nine instructions were
+patched to nops. In the slow mode the main thread completes 1.3G
+instructions in 9.8G cycles (IPC 0.14 against 2.0), with the completion
+table empty for 8.0G of them (PM_ICT_NOSLOT_CYC) and no icache,
+mispredict or dispatch-hold cause. --no-concurrent-recompilation and
+--single-threaded are always fast, because the main thread never spins
+against the compiler thread. A probe reading PPR (mfspr 896) shows 3,
+then 1 after a bare "or 31,31,31", then 3 again after getppid().
+
+Save PPR, drop to very low for the pause, and restore it, as GCC's
+_mm_pause does for _ARCH_PWR8: mfspr/or 31,31,31/isync;lwsync;isync/
+mtspr. PPR is readable and writable in problem state on POWER8 and
+later, and qemu-ppc64le -cpu power8 runs the sequence. Restoring with
+"or 2,2,2" instead, as the kernel's cpu_relax() does, would leave user
+threads at medium (4), above their default.
+
+Upstream V8 and Chromium main still carry the bare hint.
+---
+diff --git i/base/allocator/partition_allocator/src/partition_alloc/yield_processor.h w/base/allocator/partition_allocator/src/partition_alloc/yield_processor.h
+index e486f59..fe0c648 100644
+--- i/base/allocator/partition_allocator/src/partition_alloc/yield_processor.h
++++ w/base/allocator/partition_allocator/src/partition_alloc/yield_processor.h
+@@ -37,7 +37,23 @@
+ // that Chromium supports.
+ #define PA_YIELD_PROCESSOR __asm__ __volatile__("pause")
+ #elif PA_BUILDFLAG(PA_ARCH_CPU_PPC64_FAMILY)
+-#define PA_YIELD_PROCESSOR __asm__ __volatile__("or 31,31,31")
++// "or 31,31,31" alone sets the Program Priority Register to very low and
++// nothing sets it back: the thread keeps running starved by its SMT siblings
++// until its next system call. Save PPR, drop to very low for the pause and
++// restore it, as GCC's _mm_pause does on POWER8 and later.
++#define PA_YIELD_PROCESSOR                     \
++  do {                                         \
++    unsigned long ppc_saved_ppr;               \
++    __asm__ __volatile__("mfspr %0,896\n\t"    \
++                         "or 31,31,31\n\t"     \
++                         "isync\n\t"           \
++                         "lwsync\n\t"          \
++                         "isync\n\t"           \
++                         "mtspr 896,%0"        \
++                         : "=r"(ppc_saved_ppr) \
++                         :                     \
++                         : "memory");          \
++  } while (0)
+ #elif PA_BUILDFLAG(PA_ARCH_CPU_S390_FAMILY)
+ // just do nothing
+ #define PA_YIELD_PROCESSOR ((void)0)
+diff --git i/base/synchronization/lock_subtle.h w/base/synchronization/lock_subtle.h
+index 1c72e70..399b1fc 100644
+--- i/base/synchronization/lock_subtle.h
++++ w/base/synchronization/lock_subtle.h
+@@ -58,7 +58,21 @@ static inline void YieldProcessor() {
+   // that Chromium supports.
+   __asm__ __volatile__("pause");
+ #elif defined(ARCH_CPU_PPC64_FAMILY)
+-  __asm__ __volatile__("or 31,31,31");
++  // "or 31,31,31" alone sets the Program Priority Register to very low and
++  // nothing sets it back: the thread keeps running starved by its SMT siblings
++  // until its next system call. Save PPR, drop to very low for the pause and
++  // restore it, as GCC's _mm_pause does on POWER8 and later.
++  unsigned long ppc_saved_ppr;
++  __asm__ __volatile__(
++      "mfspr %0,896\n\t"
++      "or 31,31,31\n\t"
++      "isync\n\t"
++      "lwsync\n\t"
++      "isync\n\t"
++      "mtspr 896,%0"
++      : "=r"(ppc_saved_ppr)
++      :
++      : "memory");
+ #elif defined(ARCH_CPU_RISCV64)
+   // Zihintpause extension provides a pause instruction but that extension
+   // is not included in the current rv64gc baseline. However, the pause
+diff --git i/v8/src/base/platform/yield-processor.h w/v8/src/base/platform/yield-processor.h
+index 0585bfe..a752aaf 100644
+--- i/v8/src/base/platform/yield-processor.h
++++ w/v8/src/base/platform/yield-processor.h
+@@ -48,7 +48,23 @@
+ // that Chromium supports.
+ #define YIELD_PROCESSOR __asm__ __volatile__("pause")
+ #elif defined(V8_HOST_ARCH_PPC64)
+-#define YIELD_PROCESSOR __asm__ __volatile__("or 31,31,31")
++// "or 31,31,31" alone sets the Program Priority Register to very low and
++// nothing sets it back: the thread keeps running starved by its SMT siblings
++// until its next system call. Save PPR, drop to very low for the pause and
++// restore it, as GCC's _mm_pause does on POWER8 and later.
++#define YIELD_PROCESSOR                        \
++  do {                                         \
++    unsigned long ppc_saved_ppr;               \
++    __asm__ __volatile__("mfspr %0,896\n\t"    \
++                         "or 31,31,31\n\t"     \
++                         "isync\n\t"           \
++                         "lwsync\n\t"          \
++                         "isync\n\t"           \
++                         "mtspr 896,%0"        \
++                         : "=r"(ppc_saved_ppr) \
++                         :                     \
++                         : "memory");          \
++  } while (0)
+ #endif  // V8_HOST_ARCH
+ 
+ #endif  // V8_CC_MSVC

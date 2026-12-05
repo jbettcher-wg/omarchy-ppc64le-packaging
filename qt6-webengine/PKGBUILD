@@ -17,7 +17,7 @@
 pkgname=qt6-webengine
 _pkgver=6.11.2
 pkgver=${_pkgver/-/}
-pkgrel=1
+pkgrel=1.1
 arch=(x86_64 powerpc64le)
 url='https://www.qt.io'
 license=(GPL-3.0-only
@@ -124,6 +124,12 @@ prepare() {
     patch -Np1 -i "$_p/qtwebengine-chromium-ppc64-skia-musttail.patch"
     patch -Np1 -i "$_p/qtwebengine-chromium-ppc64-crashpad.patch"
 
+    # V8's YIELD_PROCESSOR and PartitionAlloc's PA_YIELD_PROCESSOR are a bare
+    # "or 31,31,31" on ppc64: very low SMT priority until the thread's next
+    # system call, so a thread that spins once on a contended allocator lock
+    # then runs starved. Saves and restores PPR around the pause; build()
+    # checks the library.
+    patch -Np1 -i "$_p/qtwebengine-chromium-ppc64-spin-yield-priority.patch"
     pushd src/3rdparty/chromium
     patch -Np1 -i "$_p/qtwebengine-chromium-ppc64-libvpx.patch"
     patch -Np1 -i "$_p/qtwebengine-chromium-ppc64-libaom.patch"
@@ -155,6 +161,41 @@ build() {
     -DQT_FEATURE_webengine_webrtc_pipewire=ON \
     "${_extra[@]}"
   cmake --build build
+
+  # bq builds with --nocheck, so this lives here: every "or 31,31,31" (SMT
+  # priority very low) must sit between mfppr and isync, i.e. come from
+  # qtwebengine-chromium-ppc64-spin-yield-priority.patch. A bare one leaves
+  # the thread starved until its next system call. 6.11.2-1 held 81.
+  if [[ $CARCH == powerpc64le ]]; then
+    local _bare _lib
+    _lib=$(find build -name 'libQt6WebEngineCore.so.6.*' -type f -print -quit)
+    _bare=$(python3 - "$_lib" <<'EOF'
+import struct, sys
+d = open(sys.argv[1], 'rb').read()
+shoff, = struct.unpack_from('<Q', d, 0x28)
+shentsize, shnum = struct.unpack_from('<HH', d, 0x3a)
+n = 0
+for i in range(shnum):
+    flags, addr, off, size = struct.unpack_from('<QQQQ', d, shoff + i * shentsize + 8)
+    if not flags & 4:
+        continue
+    p = d.find(b'\x78\xfb\xff\x7f', off, off + size)
+    while p != -1:
+        if (p - off) % 4 == 0:
+            prev, = struct.unpack_from('<I', d, p - 4)
+            nxt, = struct.unpack_from('<I', d, p + 4)
+            if prev & 0xfc1fffff != 0x7c00e2a6 or nxt != 0x4c00012c:
+                n += 1
+        p = d.find(b'\x78\xfb\xff\x7f', p + 1, off + size)
+print(n)
+EOF
+)
+    msg2 "bare or 31,31,31 in libQt6WebEngineCore: ${_bare:-?}"
+    if [[ $_bare != 0 ]]; then
+      error "libQt6WebEngineCore still has ${_bare:-?} bare very-low SMT priority hints"
+      return 1
+    fi
+  fi
 }
 
 package() {
