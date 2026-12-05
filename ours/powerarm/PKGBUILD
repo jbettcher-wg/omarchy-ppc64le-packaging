@@ -107,14 +107,16 @@ pkgname=powerarm
 # pkgrel; --version still prints pkgver alone.  The commit is compiled in as 20
 # raw bytes (OVERRIDE_HASH), so `strings` will not find it: search the binary
 # for the bytes.  It is part of the code cache key, which keeps a new build from
-# loading blocks an older build cached.  0.21.0-3 is five commits after the
+# loading blocks an older build cached.  0.21.0-4 is six commits after the
 # 0.21.0 tag (220d9d8cc): in-JIT MemRedirect, the Stage 1 GPU thunks (which
 # this package does not build, BUILD_THUNKS=OFF), SpinWaitLock and the JIT's
 # spin-loop exits putting the thread back at medium-low (PPR 3) instead of
-# medium, and spin loops waiting 64 backedges before they drop to very low.
+# medium, spin loops waiting 64 backedges before they drop to very low, and
+# async signals drained on a backward Jump no longer re-running the
+# instruction before it (intermittent Go compiler failures).
 pkgver=0.21.0
-pkgrel=3
-_commit=3850eb5f89cbb2c2ac19dd0a9d750a3a837713a4
+pkgrel=4
+_commit=7a4e524f6f825b7c9e922309afe8b0da30be787a
 pkgdesc='AArch64 emulation for 64-bit POWER'
 arch=('powerpc64le')
 url='https://github.com/jbettcher-wg/POWERarm'
