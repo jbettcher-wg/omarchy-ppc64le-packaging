@@ -1,0 +1,121 @@
+# Bootstrap stage for Arch's riscv64-linux-gnu-gcc; see gcc-stage1 for the
+# order. Stage 2 is stage 1 rebuilt against the C library's headers and start
+# files (glibc-headers), so its libgcc and limits.h are the ones glibc needs.
+# Follows Arch POWER's cross-compilers/*-gcc-stage2, set to Arch's layout.
+#
+# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
+# Contributor: Alexander 'hatred' Drozdov <adrozdoff@gmail.com>
+# Contributor: toha257 <toha257@gmail.com>
+# Contributor: Allan McRae <allan@archlinux.org>
+# Contributor: Kevin Mihelich <kevin@archlinuxarm.org>
+# Contributor: Tavian Barnes <tavianator@tavianator.com>
+# Contributor: Felix Yan <felixonmars@archlinux.org>
+
+_target=riscv64-linux-gnu
+pkgname=$_target-gcc-stage2
+pkgver=16.2.1
+_commit=d564253eb6c859e266d3cae18e82fb4db9a88316
+pkgrel=1
+pkgdesc="The GNU Compiler Collection. Stage 2 for toolchain building ($_target)"
+arch=(powerpc64le)
+url='https://gcc.gnu.org/'
+license=('GPL-3.0-or-later WITH GCC-exception-3.1' 'GFDL-1.3-or-later')
+depends=(
+  "$_target-binutils"
+  "$_target-glibc-headers"
+  'libisl' 'libisl.so'
+  'libmpc'
+  'mpfr' 'libmpfr.so'
+  'zlib' 'libz.so'
+  'zstd' 'libzstd.so'
+)
+makedepends=('git')
+provides=("$_target-gcc-stage1=$pkgver")
+conflicts=($_target-gcc-stage1 $_target-gcc)
+replaces=($_target-gcc-stage1)
+options=(!debug !emptydirs !strip staticlibs !lto)
+source=("git+https://forge.sourceware.org/gcc/gcc#commit=$_commit")
+sha256sums=('c4def1816bc86f2bb981deb958a572ca63eb0ef784418f0414f1071a4efee44d')
+b2sums=('9733f0e36b567880de8a9deebab27502ae3407480d49b0fd920049ca95205523644f5cbde67dac7d50537c29582ab808fa5c228090f87e6afe253ba1d70d13f4')
+
+_basedir=gcc
+
+prepare() {
+  cd $_basedir
+
+  echo $pkgver > gcc/BASE-VER
+
+  # Do not run fixincludes
+  sed -i 's@\./fixinc\.sh@-c true@' gcc/Makefile.in
+
+  rm -rf "$srcdir/gcc-build"
+  mkdir "$srcdir/gcc-build"
+}
+
+build() {
+  cd gcc-build
+
+  CFLAGS=${CFLAGS/-Werror=format-security/}
+  CXXFLAGS=${CXXFLAGS/-Werror=format-security/}
+
+  # Using -pipe causes spurious test-suite failures.
+  # http://gcc.gnu.org/bugzilla/show_bug.cgi?id=48565
+  CFLAGS=${CFLAGS/-pipe/}
+  CXXFLAGS=${CXXFLAGS/-pipe/}
+
+  "$srcdir/$_basedir/configure" \
+      --prefix=/usr \
+      --program-prefix=$_target- \
+      --with-local-prefix=/usr/$_target \
+      --with-sysroot=/usr/$_target \
+      --with-build-sysroot=/usr/$_target \
+      --with-as=/usr/bin/$_target-as \
+      --with-ld=/usr/bin/$_target-ld \
+      --libdir=/usr/lib \
+      --libexecdir=/usr/lib \
+      --target=$_target \
+      --host=$CHOST \
+      --build=$CHOST \
+      --with-system-zlib \
+      --with-isl \
+      --with-linker-hash-style=gnu \
+      --disable-nls \
+      --disable-libunwind-exceptions \
+      --disable-libstdcxx-pch \
+      --disable-libssp \
+      --disable-multilib \
+      --disable-werror \
+      --disable-shared \
+      --disable-threads \
+      --disable-lto \
+      --disable-plugin \
+      --enable-languages=c,c++ \
+      --enable-__cxa_atexit \
+      --enable-clocale=gnu \
+      --enable-gnu-unique-object \
+      --enable-linker-build-id \
+      --enable-gnu-indirect-function \
+      --enable-default-pie \
+      --enable-checking=release
+  make all-gcc all-target-libgcc
+}
+
+package() {
+  make -C gcc-build DESTDIR="$pkgdir" install-gcc install-target-libgcc
+
+  # Strip target objects
+  find "$pkgdir/usr/lib/gcc/$_target/" -type f \
+    -and \( -name \*.a -or -name \*.o \) -exec $_target-objcopy \
+    -R .comment -R .note -R .debug_info -R .debug_aranges -R .debug_pubnames \
+    -R .debug_pubtypes -R .debug_abbrev -R .debug_line -R .debug_str \
+    -R .debug_ranges -R .debug_loc '{}' \;
+
+  # Strip host binaries
+  find "$pkgdir/usr/bin/" "$pkgdir/usr/lib/gcc/$_target/" -type f \
+    -and \( -executable \) -exec strip '{}' \;
+
+  # A bootstrap compiler needs no documentation
+  rm -rf "$pkgdir/usr/share"
+}
+
+# vim: ts=2 sw=2 et:
