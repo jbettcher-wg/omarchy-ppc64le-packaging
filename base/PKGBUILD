@@ -23,7 +23,8 @@ depends=(
   # distro defined requirements
   # The distribution's own keyring, as Arch's base requires archlinux-keyring.
   # Was archpower-keyring (Arch POWER's): an install that does not use Arch
-  # POWER as a fallback then still needed a package from it.
+  # POWER as a fallback then still needed a package from it. Ours carries Arch
+  # POWER's public keys too and provides/replaces archpower-keyring.
   'licenses' 'pacman' 'systemd' 'systemd-sysvcompat' 'mkinitcpio' 'omarchy-ppc64le-keyring'
 
   # networking, ping, etc
@@ -35,10 +36,7 @@ case "${CARCH}" in
   powerpc) depends+=('powerpc-utils' 'mac-fdisk' 'hfsutils') ;;
 esac
 
-optdepends=('linux: bare metal support'
-            # An optional dependency rather than nothing, so pacman -Qdt does not
-            # list it as an orphan on systems that still read Arch POWER's repos.
-            'archpower-keyring: verify packages from the Arch POWER fallback repositories')
+optdepends=('linux: bare metal support')
 
 # vim: ts=2 sw=2 et:
 
