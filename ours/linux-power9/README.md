@@ -5,11 +5,11 @@ this distro ships:
 
 | `_pagesize` | pkgbase | pkgver | splits |
 |---|---|---|---|
-| `4k` (default) | `linux-power9` | `7.3.5` | `-headers`, `-api-headers` |
-| `64k` | `linux-power9-64k` | `7.3.5_64k` | `-headers` |
+| `4k` (default) | `linux-power9` | `7.3.8` | `-headers`, `-api-headers` |
+| `64k` | `linux-power9-64k` | `7.3.8_64k` | `-headers` |
 
 Everything it is made of is a tracked file in this directory: mainline
-`linux-7.3.5.tar.xz` from kernel.org (by sha256), nine patches, and the two
+`linux-7.3.8.tar.xz` from kernel.org (by sha256), nine patches, and the two
 configs. Nothing is taken from a working tree any more.
 
 7.2.6 (pkgrel 1) moved from 7.2.2 and turned on **Rust** for the first time on
@@ -22,6 +22,14 @@ the 7.2.2 move into this recipe and is kept as written.
 GCC-built kernel still needs, and `0002` and `0004` are fixed upstream and
 dropped; see "The patches". The configs were refreshed with `olddefconfig`;
 see "The configs".
+
+7.3.8 (pkgrel 1) moved from 7.3.5-4, to the stable release Arch's `linux`
+moved to on 2026-12-06. No patch changed: all nine apply to 7.3.8 with the
+offsets they had on 7.3.5 and no fuzz, and none of them is upstream in 7.3.8
+or in mainline 7.4-rc5 (each was test-applied to both). The only config change
+is the new `DRM_AMD_DC_DCE` symbol; see "The configs". The `-headers` packages
+now provide `linux-headers`; see "`linux-headers`" below. What 7.3.6 to 7.3.8
+fixed that matters here is in "7.3.6 to 7.3.8" below.
 
 ## What changed, and why
 
@@ -55,7 +63,7 @@ adds, so the order is load-bearing. `0002`, `0004` and `0006` are no longer in
 | `0002` | `syscall_exit_restart()` returned only what the restart added instead of the accumulated `regs->exit_result`. The asm uses that value to pick between a full GPR restore and the fast path that zeroes r4–r12, so dropping the `_TIF_RESTOREALL` that `start_thread()` set zeroes the ELFv2 entry point in r12. | **dropped at 7.3.5**: upstream `syscall_exit_restart()` already returns `regs->exit_result`. The context had not matched since at least 7.2.9, and the hunk was landing with fuzz 2 in `syscall_exit_prepare()`, where on PPC64 it changed nothing |
 | `0003` | The same xHCI also prefetches TRBs past the end of a ring segment. Harmless where the next page happens to be mapped; on powernv the TCE window ends exactly at the segment and the unattributable inbound read fences the PHB. `XHCI_TRB_OVERFETCH`. | hardware quirk, upstreamable |
 | `0004` | When a syscall is skipped (seccomp `RET_ERRNO`/`_TRAP`/`_TRACE`, `PTRACE_SYSEMU`, tracer rejection) powerpc took the return value from r3 but the generic code had already stored it in `pt_regs`, so every `SECCOMP_RET_ERRNO` came back as `ENOSYS`. **This is the chromium sandbox fix** — 7.2 broke it, 7.1 was fine. | **dropped at 7.3.5**: 7.3's `syscall_enter_from_user_mode_randomize_stack()` returns false for a skipped syscall, and `system_call_exception()` then returns `syscall_get_error()` from `pt_regs`. Its `r0 == -1` test would now only see syscalls that were not skipped, and make `syscall(-1, x)` return `x` |
-| `0005` | Clear `exit_flags` in `arch_interrupt_exit_prepare()` rather than in `interrupt_exit_user_prepare()`, so flags set by the exit work `irqentry_exit()` runs (`arch_do_signal_or_restart()` → `_TIF_RESTOREALL`) survive to be read. Mirrors `syscall_exit_prepare()`. Paired with 0002, whose half is now upstream; still needed in 7.3.5, which clears `exit_flags` in `interrupt_exit_user_prepare()` after the exit work has run. | powerpc bug, upstreamable |
+| `0005` | Clear `exit_flags` in `arch_interrupt_exit_prepare()` rather than in `interrupt_exit_user_prepare()`, so flags set by the exit work `irqentry_exit()` runs (`arch_do_signal_or_restart()` → `_TIF_RESTOREALL`) survive to be read. Mirrors `syscall_exit_prepare()`. Paired with 0002, whose half is now upstream; still needed in 7.3.8 (and 7.4-rc5), which clears `exit_flags` in `interrupt_exit_user_prepare()` after the exit work has run. | powerpc bug, upstreamable |
 | `0006` | `eeh_rmv_device()` takes `pci_rescan_remove_lock`, but every caller already holds it since 1010b4c012b0. The first PE reset involving a device whose driver has no EEH error handlers (xhci_hcd, ahci, …) deadlocks `eehd` against itself, and because the global lock is never released all later PCI hotplug/rescan/remove blocks too. | **dropped at 7.2.9**: upstream `eeh_rmv_device()` no longer takes the lock |
 | `0007` | `add_pages()` grows `max_pfn` for ZONE_DEVICE ranges, which are not RAM. `dma_direct_get_required_mask()` reads `max_pfn`, so once amdgpu registers device-private memory for KFD SVM, `dma_go_direct()` starts refusing the powernv pseudo-bypass and mappings silently go through a software `iommu_table` the hardware is no longer consulting — DMA to unrelated RAM, no fault. Only reachable with 64K pages (with 4K the registration fails on the linear-map range), so this is what makes **ROCm safe on the 64K kernel**. | mm/powerpc bug, upstreamable |
 | `0008` | Builds mainline's ppc64le Rust support with GCC. 7.3 selects `HAVE_RUST` for `PPC64 && CPU_LITTLE_ENDIAN` itself, with rustc's builtin `powerpc64le-unknown-linux-gnu` target and `-mma,-vsx,-hard-float,-altivec`, `BINDGEN_TARGET_powerpc` and `ARCH_STATIC_BRANCH_ASM`; that replaces the 7.2 patch's generated `target.json`, Kconfig select and jump-label macro. What is left: `DS_FORM_CONSTRAINT` takes the clang spelling under `__BINDGEN__` (libclang rejects GCC's `"Y"` constraint, so no binding is generated at all); `rust/kernel/bug.rs` sends powerpc to the `WARN_ON()` helper, as loongarch and arm, because powerpc has no `ARCH_WARN_ASM` and 7.3's `srcu.rs` uses `warn_on!`; and `-Ccode-model=large` for Rust modules, as `-mcmodel=large` for C ones. The first two were both build failures on 7.3.5 as released. | build fix, upstreamable |
@@ -67,6 +75,7 @@ adds, so the order is load-bearing. `0002`, `0004` and `0006` are no longer in
 All seven 7.2.2 patches apply unchanged to 7.2.6 (0003 needs 0001 first, as listed).
 On 7.3.5, 0001, 0003, 0005, 0007, 0009, 0010 and 0011 apply as they are, with
 line offsets and no fuzz; 0008 was rewritten against 7.3.5.
+On 7.3.8 all nine apply with the same offsets as on 7.3.5 and no fuzz.
 
 `0006` was regenerated against pristine 7.2.2 while writing this recipe: the
 loose copy applied with `fuzz 1` because its hunk header undercounted the
@@ -106,6 +115,11 @@ the toolchain versions, and `BLK_DEV_INTEGRITY`, `DM_AUDIT`, `CRC64` and
 running -3 64K kernel's `/proc/config.gz` is identical to it). The second pass
 changes the same 58 lines in all four.
 
+The 7.3.8 configs are the pkgrel-4 ones put through `olddefconfig` against the
+7.3.8 tree with the patches applied, copied back verbatim. The one new symbol
+is `DRM_AMD_DC_DCE=y`: 7.3.6 put the pre-DCN display engines behind it
+(upstream cd2cfe4d1504), and its default keeps them built, as before.
+
 Options in there that are not obvious and must survive any refresh:
 
 - **`CONFIG_HSA_AMD=y`** — `/dev/kfd`, which ROCm needs for GPU compute and
@@ -121,7 +135,7 @@ Options in there that are not obvious and must survive any refresh:
   `NETFILTER_XTABLES_LEGACY`, `IP_NF_IPTABLES_LEGACY` and 137 `XT_`/`NFT_`/
   `IP_NF_`/`IP6_NF_` modules. Without these **ufw and docker do not work**.
 - **`CONFIG_LOCALVERSION`** — `""` for 4K, `"-64k"` for 64K. This is what makes
-  the module directory `/usr/lib/modules/7.3.5-64k` and the pkgver `7.3.5_64k`.
+  the module directory `/usr/lib/modules/7.3.8-64k` and the pkgver `7.3.8_64k`.
   `prepare()` asserts `make -s kernelrelease` still matches `pkgver`, so an
   accidental edit fails the build instead of silently renaming the package.
 - **`CONFIG_RUST=y`, `NOVA_CORE=m`, `DRM_NOVA=m`** -- see below.
@@ -176,6 +190,8 @@ Asked for by a Talos II tester with an RTX 3070.
   In 7.3.5 `drm-nova` still has only those three ioctls, and nova-core now asks
   for TLV-packaged firmware (`nvidia/<chip>/gsp/gsp_bootloader.tlv`,
   `gsp.tlv`, `gsp.bin`), which `linux-firmware-nvidia` 20260810 does not ship.
+  Still true of 7.3.8 and mainline 7.4-rc5 against linux-firmware 20261124,
+  whose `nvidia/*/gsp/` holds only the 535.113.01 and 570.144 `.bin` files.
 - Both are modules and claim the same NVIDIA GPUs, so udev would load both
   and whichever probed first would win at random. The package ships
   `/usr/lib/modprobe.d/<pkgbase>-nvidia.conf` with **`blacklist nouveau`**:
@@ -184,6 +200,20 @@ Asked for by a Talos II tester with an RTX 3070.
   and `mkinitcpio -P` (the `modconf` hook puts modprobe.d in the
   initramfs). The file is named per pkgbase so the 4K and 64K kernels
   install side by side.
+
+### `linux-headers`
+
+`-headers` (4K and 64K) declares `provides=("linux-headers=<kernel release>")`,
+from 7.3.8-1 on. openssh and systemd makedepend on `linux-headers` and kmod
+checkdepends on it, and before this only Arch POWER's `linux` could satisfy
+them. Two things to know:
+
+- pacman resolves a dependency to a package *named* `linux-headers` before it
+  considers providers, so wherever Arch POWER's repo is enabled its
+  `linux-headers` still wins. bq's `stage-deps.sh` looks at our pool's
+  providers first, so builds stage ours.
+- `linux-power9-v100-headers` deliberately does not provide it: a provider can
+  be picked automatically, and the V100 kernel must stay opt-in.
 
 ### `btrfs` is built in
 
@@ -244,6 +274,36 @@ package whose version already exists in the db with different contents, so:
 `KBUILD_BUILD_VERSION` is set to `pkgrel` in `build()`, so the `#22` in
 `uname -v` names the package version the running kernel came from — the one
 genuinely useful thing the old `.version` counter did.
+
+## 7.3.6 to 7.3.8
+
+Upstream stable fixes in this move that touch what this kernel is for
+(upstream commit ids):
+
+- powerpc, after 7.3's switch to `GENERIC_ENTRY`: 8fa763bc3ee9 (NMI exit
+  restored the soft mask before `irqentry_nmi_exit()`), de5a7fedf506 (KASAN
+  `mem*()` dual entry points; KASAN is off here, but `mem_64.S` and
+  `memcpy_64.S` change in every build), 644ffb027466 (NMI real-mode guard,
+  pseries hash guests). Also af5f0870883a (ftrace_regs_caller and r13),
+  3ebf4ae6d8af and 6652b9941a6c (BPF JIT), d513ec3c907b (watchdog_thresh=0),
+  f294ebd827e7 (EEH force-recovery input), six KVM Book3S HV fixes in 7.3.8.
+- entry: 75b1663222d7 and efe191f1605a finish the bool conversion that made
+  `0004` obsolete. The TCG boot test's seccomp and ENOSYS checks cover it.
+- amdgpu: 5b3717a14ef6 reverts "Allocate DCN32/1 dmub memory to GTT", which
+  put horizontal garbage bars on RX 7900 screens from 7.3.0 on. It is the
+  likeliest fix for drm/amd #6058 (7900 XTX blanking and white lines when the
+  memory clock switches); the issue itself is still open.
+- btrfs: 3b112e854286 fixes a race between compressed writeback and reflink
+  that needs page size above block size plus compression, and a reflink of a
+  range still being compressed. Those are the conditions of the zero-page
+  copy seen on .24 (64K pages, 4K sectors, zstd, `cat` -> `copy_file_range`
+  -> reflink right after a write); it is a candidate fix, not a proven one.
+- xHCI: d1ec1859f3b8, 2f2fe3201029, bb261776d1a2, 6895dbdc19d9. NVMe:
+  ba1213be15c6 (subsystem lock deadlock), ed75528c095b.
+
+Not fixed upstream yet: the `amdgpu: Failed to upload overdrive table!` seen
+on 7.3 when LACT applies fan settings. `smu_v13_0_0_ppt.c` is identical in
+7.3.5 and 7.3.8, and mainline 7.4-rc5 differs from it by one indentation fix.
 
 ## The CARCH patch
 

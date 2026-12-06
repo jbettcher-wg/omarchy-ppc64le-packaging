@@ -1,6 +1,6 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 # ppc64le: Omarchy ppc64le -- see README.md.  The POWER9 kernel: mainline
-# 7.3.5 plus nine patches this machine needs to keep its USB alive, keep
+# 7.3.8 plus nine patches this machine needs to keep its USB alive, keep
 # _TIF_RESTOREALL across interrupt exit work, hand the GPU correct DMA, and
 # build Rust drivers (nova-core) on powerpc with GCC.  Nothing here is
 # a fork: every patch is a separate file with a header saying what it fixes.
@@ -20,7 +20,7 @@
 # the other with `_pagesize=64k makepkg` (README.md, "Building both").
 _pagesize=${_pagesize:-4k}
 
-_kernver=7.3.5
+_kernver=7.3.8
 
 case "$_pagesize" in
   4k)
@@ -34,7 +34,7 @@ case "$_pagesize" in
   64k)
     pkgbase=linux-power9-64k
     _config=config.64k
-    # CONFIG_LOCALVERSION="-64k" makes kernelrelease 7.3.5-64k; pacman has
+    # CONFIG_LOCALVERSION="-64k" makes kernelrelease 7.3.8-64k; pacman has
     # no '-' in pkgver, hence the underscore.  prepare() asserts the two
     # still agree, so a config edit cannot silently rename the package.
     pkgver=${_kernver}_64k
@@ -51,7 +51,7 @@ for _p in "${_extra[@]}"; do pkgname+=("$pkgbase-$_p"); done
 # the 4K package had already reached 7.2.2-21 under the old flow and
 # repo-publish.sh refuses a same-version rebuild with different contents.
 # Bump it for every change to this directory -- README.md, "Versioning".
-pkgrel=4
+pkgrel=1
 pkgdesc='Upstream Linux'
 url='https://www.kernel.org/'
 arch=(powerpc64le)
@@ -135,7 +135,7 @@ source=("https://cdn.kernel.org/pub/linux/kernel/v${_kernver%%.*}.x/linux-$_kern
         # are one fixed list and the two builds share a source cache.
         config.4k
         config.64k)
-sha256sums=('8f293f83d54f0b7b9be56863ebc5e4ea79d73e530b4ae55c572be97ef39f0990'
+sha256sums=('92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec'
             '966e5fe6696603044769a3b7781e084aacb262faf7b32c57016504e865989f08'
             '598c846855ed395f496266a022cc8c3ae95143562f152344269932a5e1945356'
             '894d71341824ead1a454ea70d112b45d34cd4c4aa057d4495a133c8cccd44755'
@@ -145,8 +145,8 @@ sha256sums=('8f293f83d54f0b7b9be56863ebc5e4ea79d73e530b4ae55c572be97ef39f0990'
             '01a8bb6f4a50d07e1d3263d50bc47a0d0aa1b1e7b77e2b542f6a2cdd216a41a0'
             '7a8f8d3de7e95af5bf8761a0a361b25883190c03e7694f561f01fc9d5de0bdf8'
             '4ebbd5dc31946298b69c1790bf8d31be12a10c9a3778e2fcc5c3a08d98d0f27b'
-            'e88158001738224b75281c404c1b8bdd073e36ac03b9f66c851543c8764af166'
-            'e91e4194ccf839c06431857f2a9b077a8cf15a6c04c9b7a211d137253808d2cd')
+            'c193c9555483e2629445dcabbc532136ada446b129ec60a060ae9fb1c729ba9b'
+            '3f67a35565b6d7ba9d3910bef4d9ad4f15b013ec468edbd93f0ce5355a8fec0d')
 
 # Reproducible-ish build stamps.  The old flow inherited whatever the shell
 # had; name them so two builds of the same pkgrel differ only by timestamp.
@@ -261,6 +261,12 @@ EOF
 
 _package-headers() {
   pkgdesc="Headers and scripts for building modules for the $pkgdesc kernel"
+  # openssh and systemd makedepend on linux-headers and kmod checkdepends on
+  # it; without this only Arch POWER's `linux` could satisfy them. Versioned
+  # with the kernel release, not pkgver, so 4K and 64K state the same thing.
+  # pacman still prefers a real package named linux-headers where a repo has
+  # one; bq's stage-deps takes our pool's provider first.
+  provides=("linux-headers=$_kernver")
 
   cd "linux-$_kernver"
   local builddir="$pkgdir/usr/lib/modules/$(<version)/build"
