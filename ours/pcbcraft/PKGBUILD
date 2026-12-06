@@ -8,26 +8,31 @@
 # but it links solidcraft-ui-kit, solidcraft-look and solidcraft-theme (git,
 # solidcraft rev 73bdb6cd), which are SolidCraft "Brand Material": LICENSE-BRAND
 # 3a/3b need the maintainers' written permission to link them from other
-# software or to distribute them other than as part of SolidCraft. PCBCraft's
+# software or to distribute them other than as part of SolidCraft (v0.2.0 pins
+# solidcraft de3c6895, which predates 0.51's MIT/Apache UI kit; solidcraft-look
+# still compiles in the brand-licensed interface icons). PCBCraft's
 # ATTRIBUTION.md records a maintainer's direction to include them; the written
 # record is still only requested (tangency-labs/solidcraft#14690, open on
-# 2026-11-23). Until a grant covers distributions, build() refuses to write
+# 2026-11-23 and, with no comments, on 2026-12-05). Until a grant covers distributions, build() refuses to write
 # into either pool -- build with bq --pkgdest pointing elsewhere.
 #
-# No tags or releases yet: pinned to a commit, versioned from the workspace's
-# 0.1.0 plus the commit count and hash.
+# Releases are tagged from v0.2.0 (2026-12-05); pinned to the tag's commit.
 #
-# NETWORK: no telemetry and no update check. ureq (rustls with ring) is used
-# only by the agent feature's model providers, which the user configures
-# (Ollama, LM Studio, Anthropic, OpenAI, OpenRouter, opencode).
+# NETWORK: no telemetry. ureq (rustls with ring) serves the agent feature's
+# model providers, which the user configures (Ollama, LM Studio, Anthropic,
+# OpenAI, OpenRouter, opencode), and, new in v0.2.0, the update check: it
+# asks api.github.com for the latest release. Background checks run only in a
+# build with PCBCRAFT_PACKAGED_BUILD set at compile time (upstream's package
+# jobs; crates/app/src/desktop_update/mod.rs), which this build leaves unset,
+# so it checks only when the user asks from Help.
 #
 # Two binaries, as upstream's packaging/macos/package.sh builds them:
 #   pcbcraft       the GUI
 #   pcbcraft-cli   PCBCraft without a window: runs the MCP server
 # apps/pcbcraft-web is a wasm32 target and is not built.
 #
-# Upstream has no Linux desktop entry or icon yet (packaging/ is macOS only), so
-# a minimal desktop entry under its app id, io.tangencylabs.pcbcraft, is ours.
+# The desktop entry is upstream's (packaging/linux, new in v0.2.0); there is
+# still no Linux icon.
 #
 # The release profile is upstream's: opt-level "s", sized for the browser build.
 #
@@ -35,8 +40,8 @@
 # and build() checks it names one.
 
 pkgname=pcbcraft
-_commit=09031e47af9cab28df3dc204afc8d42ac4311f9a   # main, 2026-11-22
-pkgver=0.1.0.r1739.g09031e4
+_commit=61ce6207f97cc8bb69e3b61b3887b9b966fbe144   # refs/tags/v0.2.0
+pkgver=0.2.0
 pkgrel=1
 _appid=io.tangencylabs.pcbcraft
 pkgdesc='Electronics design that feels like KiCad, built for people and agents to work on the same board'
@@ -70,10 +75,8 @@ makedepends=(
 optdepends=(
   'xdg-desktop-portal: file open/save dialogs'
 )
-source=("$pkgname::git+$url.git#commit=$_commit"
-        "$_appid.desktop")
-sha256sums=('SKIP'
-            'ffcd17b6f04f5ea16a26e87d81de752818c9d79105f41e758406fdb97b12cdfe')
+source=("$pkgname::git+$url.git#commit=$_commit")
+sha256sums=('SKIP')
 options=('!lto')   # the workspace sets its own release profile (lto = "thin")
 
 prepare() {
@@ -111,12 +114,13 @@ package() {
 
   install -Dm755 target/release/pcbcraft     "$pkgdir/usr/bin/pcbcraft"
   install -Dm755 target/release/pcbcraft-cli "$pkgdir/usr/bin/pcbcraft-cli"
-  install -Dm644 "$srcdir/$_appid.desktop" "$pkgdir/usr/share/applications/$_appid.desktop"
+  install -Dm644 "packaging/linux/$_appid.desktop" "$pkgdir/usr/share/applications/$_appid.desktop"
 
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
   local _l=$pkgdir/usr/share/licenses/$pkgname
   install -Dm644 -t "$_l" LICENSE-APACHE LICENSE-MIT ATTRIBUTION.md \
-    crates/chrome/assets/shared-ui/SOLIDCRAFT-UI-LICENSE
+    crates/chrome/assets/shared-ui/SOLIDCRAFT-UI-LICENSE \
+    crates/chrome/assets/ribbon/{PCBCraft-Next,SOLIDCRAFT}-LICENSE-{APACHE,MIT}
   # The fonts compiled into the binary keep their OFL notices.
   install -Dm644 crates/chrome/assets/fonts/ibm-plex-sans/OFL.txt "$_l/OFL-ibm-plex-sans.txt"
   install -Dm644 crates/chrome/assets/fonts/ibm-plex-mono/OFL.txt "$_l/OFL-ibm-plex-mono.txt"
