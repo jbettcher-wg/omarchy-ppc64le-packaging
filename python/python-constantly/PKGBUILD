@@ -14,6 +14,13 @@ checkdepends=('python-pytest' 'python-twisted')
 source=("https://github.com/twisted/constantly/archive/$pkgver/$pkgname-$pkgver.tar.gz")
 sha512sums=('41672b4b9292a6860fa3bad815170cb7da934cc12091ed4a2b85896370c7f7bbd18d363e40ba8aef08c113082de7b06662eaf7fb500f9b4bf7a6db50cfc035c9')
 
+prepare() {
+  cd constantly-$pkgver
+  # ppc64le: Omarchy -- pyproject pins versioneer[toml]==0.29; Arch and we ship
+  # 0.30, which python -m build -n rejects as an unmet dependency.
+  sed -i 's/"versioneer\[toml\]==0.29"/"versioneer[toml]"/' pyproject.toml
+}
+
 build() {
   cd constantly-$pkgver
   python -m build -nw

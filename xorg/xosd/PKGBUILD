@@ -19,7 +19,7 @@ build() {
   cd "$srcdir/$pkgname-$pkgver"
   patch -p1 <"$srcdir"/debian/patches/25_fix_mangapges.diff
   patch -p1 <"$srcdir"/debian/patches/328676.diff
-  ./configure --prefix=/usr --mandir=/usr/share/man
+  ./configure --prefix=/usr --mandir=/usr/share/man --build=${CHOST}  # ppc64le: config.guess predates it
   make
 }
 

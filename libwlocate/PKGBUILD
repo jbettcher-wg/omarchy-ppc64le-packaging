@@ -18,8 +18,8 @@ sha256sums=('f4022b1dfcaf7c9a4cc54a913c6246a6f08e1646b71416ffa4794d6a56479f2c')
 
 prepare() {
   cd lwlocate/master
-# Honor system CFLAGS
-  sed -e "s|^DBGFLAGS.*|DBGFLAGS = ${CFLAGS}|" -i Makelib -i Makefile
+# Honor system CFLAGS (plus gnu17: gcc 16 defaults to C23, where `typedef ... bool` is an error)
+  sed -e "s|^DBGFLAGS.*|DBGFLAGS = ${CFLAGS} -std=gnu17|" -i Makelib -i Makefile
   sed -e "s|LDFLAGS  = |LDFLAGS  = ${LDFLAGS} |" -i Makefile
 }
 
