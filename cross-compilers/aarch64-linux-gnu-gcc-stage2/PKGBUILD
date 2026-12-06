@@ -1,54 +1,49 @@
+# Bootstrap stage for Arch's aarch64-linux-gnu-gcc; see gcc-stage1 for the
+# order. Stage 2 is stage 1 rebuilt against the C library's headers and start
+# files (glibc-headers), so its libgcc and limits.h are the ones glibc needs.
+# Follows Arch POWER's cross-compilers/*-gcc-stage2, set to Arch's layout.
+#
 # POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Contributor: Alexander 'hatred' Drozdov <adrozdoff@gmail.com>
 # Contributor: toha257 <toha257@gmail.com>
 # Contributor: Allan McRae <allan@archlinux.org>
 # Contributor: Kevin Mihelich <kevin@archlinuxarm.org>
 # Contributor: Tavian Barnes <tavianator@tavianator.com>
-# Maintainer: Tavian Barnes <tavianator@tavianator.com>
+# Contributor: Anatol Pomozov <anatol.pomozov@gmail.com>
 
 _target=aarch64-linux-gnu
-pkgname=${_target}-gcc-stage2
-pkgver=14.2.1+r730+gc061ad5a36ba
-_commit=c061ad5a36ba0c07d3d9d82a85aebb887def759d
+pkgname=$_target-gcc-stage2
+pkgver=16.2.0
 pkgrel=1
-pkgdesc="The GNU Compiler Collection. Stage 2 for toolchain building (${_target})"
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64 espresso)
-license=(GPL LGPL FDL custom)
-url='http://gcc.gnu.org'
-depends=("${_target}-binutils>=2.41" "${_target}-glibc-headers>=2.38" libmpc zlib)
-makedepends=(git)
-options=(!debug !emptydirs !strip)
-conflicts=("${_target}-gcc-stage1")
-replaces=("${_target}-gcc-stage1")
-provides=("${_target}-gcc-stage1=${pkgver}")
-source=(git+https://sourceware.org/git/gcc.git#commit=${_commit}
-        gcc11-Wno-format-security.patch)
-validpgpkeys=(F3691687D867B81B51CE07D9BBE43771487328A9  # bpiotrowski@archlinux.org
-              86CFFCA918CF3AF47147588051E8B148A9999C34  # evangelos@foutrelis.com
-              13975A70E63C361C73AE69EF6EEB81F8981C74C7  # richard.guenther@gmail.com
-              D3A93CAD751C2AF4F8C7AD516C35B99309B5FA62) # Jakub Jelinek <jakub@redhat.com>
-sha256sums=('b85f812c76b339a69a17e6e4ad04b03d2c6ed6bc4c632ac1d30d87cd9b382d8b'
-            '504e4b5a08eb25b6c35f19fdbe0c743ae4e9015d0af4759e74150006c283585e')
+pkgdesc="The GNU Compiler Collection. Stage 2 for toolchain building ($_target)"
+arch=(powerpc64le)
+url='https://gcc.gnu.org/'
+license=(GPL LGPL FDL)
+depends=($_target-binutils $_target-glibc-headers libmpc zlib libisl zstd)
+makedepends=(gmp mpfr)
+provides=("$_target-gcc-stage1=$pkgver")
+conflicts=($_target-gcc-stage1 $_target-gcc)
+replaces=($_target-gcc-stage1)
+options=(!debug !emptydirs !strip staticlibs !lto)
+source=(https://ftp.gnu.org/gnu/gcc/gcc-$pkgver/gcc-$pkgver.tar.xz{,.sig})
+sha256sums=('e6738e29597f733270731aa90600f37ffdc045079dfc27ec7e8192cc81085c3e'
+            'SKIP')
+validpgpkeys=(D3A93CAD751C2AF4F8C7AD516C35B99309B5FA62  # Jakub Jelinek <jakub@redhat.com>
+              33C235A34C46AA3FFB293709A328C3A2C3C45C06  # Jakub Jelinek <jakub@redhat.com>
+              13975A70E63C361C73AE69EF6EEB81F8981C74C7) # Richard Guenther <richard.guenther@gmail.com>
 
-pkgver() {
-  cd gcc
-  echo "$(cat gcc/BASE-VER)+$(git describe --abbrev=12 --tags | sed 's/[^-]*-[^-]*-//;s/[^-]*-/r&/;s/-/+/g;s/_/./')"
-}
+_basedir=gcc-$pkgver
 
 prepare() {
-  [[ ! -d gcc ]] && ln -s gcc-${pkgver/+/-} gcc
-  cd gcc
+  cd $_basedir
+
+  echo $pkgver > gcc/BASE-VER
 
   # Do not run fixincludes
   sed -i 's@\./fixinc\.sh@-c true@' gcc/Makefile.in
 
-  # hack! - some configure tests for header files using "$CPP $CPPFLAGS"
-  sed -i "/ac_cpp=/s/\$CPPFLAGS/\$CPPFLAGS -O2/" {libiberty,gcc}/configure
-
-  # configure.ac: When adding -Wno-format, also add -Wno-format-security
-  patch -Np0 < "$srcdir/gcc11-Wno-format-security.patch"
-
-  mkdir -p "$srcdir/gcc-build"
+  rm -rf "$srcdir"/gcc-build
+  mkdir "$srcdir"/gcc-build
 }
 
 build() {
@@ -56,49 +51,36 @@ build() {
 
   # using -pipe causes spurious test-suite failures
   # http://gcc.gnu.org/bugzilla/show_bug.cgi?id=48565
-  CFLAGS=${CFLAGS/-pipe}
-  CFLAGS=${CFLAGS/-Wformat -Werror=format-security/}
+  CFLAGS=${CFLAGS/-pipe/}
   CXXFLAGS=${CXXFLAGS/-pipe/}
-  CXXFLAGS=${CXXFLAGS/ -Wformat -Werror=format-security/}
+  CFLAGS=${CFLAGS/-Werror=format-security/}
+  CXXFLAGS=${CXXFLAGS/-Werror=format-security/}
+  unset FFLAGS FCFLAGS
 
-  "$srcdir/gcc/configure" --prefix=/usr \
-      --program-prefix=${_target}- \
-      --with-local-prefix=/usr/${_target} \
-      --with-sysroot=/usr/${_target} \
-      --with-build-sysroot=/usr/${_target} \
-      --with-as=/usr/bin/${_target}-as \
-      --with-ld=/usr/bin/${_target}-ld \
-      --libdir=/usr/lib \
-      --libexecdir=/usr/lib \
-      --disable-nls \
+  "$srcdir"/$_basedir/configure \
+      --prefix=/usr \
+      --program-prefix=$_target- \
+      --with-local-prefix=/usr/$_target \
+      --with-sysroot=/usr/$_target \
+      --with-build-sysroot=/usr/$_target \
+      --with-native-system-header-dir=/include \
+      --with-as=/usr/bin/$_target-as \
+      --with-ld=/usr/bin/$_target-ld \
+      --libdir=/usr/lib --libexecdir=/usr/lib \
+      --target=$_target --host=$CHOST --build=$CHOST \
+      --disable-nls --enable-default-pie \
       --enable-languages=c,c++ \
-      --disable-shared \
-      --disable-threads \
-      --with-system-zlib \
-      --enable-__cxa_atexit \
-      --disable-libunwind-exceptions \
-      --enable-clocale=gnu \
-      --disable-libstdcxx-pch \
-      --disable-libssp \
-      --enable-gnu-unique-object \
-      --enable-linker-build-id \
-      --disable-lto \
-      --disable-plugin \
-      --enable-install-libiberty \
-      --with-linker-hash-style=gnu \
-      --enable-gnu-indirect-function \
-      --disable-multilib \
-      --disable-werror \
-      --enable-checking=release \
-      --enable-default-pie \
-      --enable-default-ssp \
-      --target=${_target} \
-      --host=${CHOST} \
-      --build=${CHOST} \
-      --enable-secureplt
+      --disable-shared --disable-threads \
+      --with-system-zlib --with-isl --enable-__cxa_atexit \
+      --disable-libunwind-exceptions --enable-clocale=gnu \
+      --disable-libstdcxx-pch --disable-libssp \
+      --enable-gnu-unique-object --enable-linker-build-id \
+      --disable-lto --disable-plugin \
+      --with-linker-hash-style=gnu --enable-gnu-indirect-function \
+      --disable-multilib --disable-werror \
+      --enable-checking=release
 
-
-  make STAGE1_CFLAGS="-O2" all-gcc all-target-libgcc
+  make all-gcc all-target-libgcc
 }
 
 package() {
@@ -106,10 +88,15 @@ package() {
 
   make DESTDIR="$pkgdir" install-gcc install-target-libgcc
 
-  rm -rf "$pkgdir/usr/share"
+  # strip target objects
+  find "$pkgdir"/usr/lib/gcc/$_target/ -type f -and \( -name \*.a -or -name \*.o \) \
+       -exec $_target-objcopy -R .comment -R .note -R .debug_info -R .debug_aranges \
+           -R .debug_pubnames -R .debug_pubtypes -R .debug_abbrev -R .debug_line \
+           -R .debug_str -R .debug_ranges -R .debug_loc '{}' \;
 
-  # strip it manually
-  strip "$pkgdir/usr/bin/"* 2>/dev/null || true
-  find "$pkgdir/usr/lib" -type f -exec /usr/bin/${_target}-strip \
-    --strip-unneeded {} \; 2>/dev/null || true
+  # strip host binaries
+  find "$pkgdir"/usr/bin/ "$pkgdir"/usr/lib/gcc/$_target/ -type f -and \( -executable \) -exec strip '{}' \;
+
+  # a bootstrap compiler needs no documentation
+  rm -rf "$pkgdir"/usr/share
 }

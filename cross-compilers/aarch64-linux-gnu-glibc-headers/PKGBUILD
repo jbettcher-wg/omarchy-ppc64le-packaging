@@ -1,3 +1,9 @@
+# Bootstrap stage for Arch's aarch64-linux-gnu toolchain; see gcc-stage1 for
+# the order. glibc's headers, start files and a stub libc.so, configured as
+# Arch's aarch64-linux-gnu-glibc is, so gcc-stage2 can build a libgcc that
+# glibc can link. Follows Arch POWER's cross-compilers/*-glibc-headers, set to
+# Arch's layout (/usr/aarch64-linux-gnu/{include,lib}).
+#
 # POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Contributor: Alexander 'hatred' Drozdov <adrozdoff@gmail.com>
 # Contributor: toha257 <toha257@gmail.com>
@@ -5,123 +11,86 @@
 # Contributor: Bartłomiej Piotrowski <bpiotrowski@archlinux.org>
 # Contributor: Kevin Mihelich <kevin@archlinuxarm.org>
 # Contributor: Tavian Barnes <tavianator@tavianator.com>
-# Maintainer: Stefan Schmidt <thrimbor.github@gmail.com>
+# Contributor: Anatol Pomozov
 
 _target=aarch64-linux-gnu
-pkgname=${_target}-glibc-headers
-pkgver=2.41+r9+ga900dbaf70f0
-_commit=a900dbaf70f0a957f56b52caa69173592ad7596e
-pkgrel=1.2
-pkgdesc="GNU C Library headers (${_target})"
-arch=('any')
-url="http://www.gnu.org/software/libc/"
+pkgname=$_target-glibc-headers
+pkgver=2.44
+pkgrel=1
+pkgdesc="GNU C Library headers and start files for toolchain building ($_target)"
+arch=(any)
+url='https://www.gnu.org/software/libc/'
 license=(GPL LGPL)
-depends=("${_target}-linux-api-headers>=6.8")
-makedepends=("${_target}-gcc-stage1>=14.1.1" python git)
+depends=($_target-linux-api-headers)
+makedepends=($_target-gcc-stage1 python)
+conflicts=($_target-glibc)
 options=(!buildflags !debug !strip staticlibs)
-source=(git+https://sourceware.org/git/glibc.git#commit=${_commit}
-        sdt-config.h
-        sdt.h
-        reenable_DT_HASH.patch)
-validpgpkeys=(7273542B39962DF7B299931416792B4EA25340F8 # Carlos O'Donell
-              BC7C7372637EC10C57D7AA6579C43DFBF1CF2187) # Siddhesh Poyarekar
-sha256sums=('1ea19e62fd07ac33684ea24fef92c44ce6b20790308f1f603992b6e67ad48d4f'
-            'cdc234959c6fdb43f000d3bb7d1080b0103f4080f5e67bcfe8ae1aaf477812f0'
-            '774061aff612a377714a509918a9e0e0aafce708b87d2d7e06b1bd1f6542fe70'
-            'cf9fe494f7ec69752a63d1b0a9ad689aa620888ae9b902b6383a6fbc7c1726a7')
-
-pkgver() {
-  cd glibc
-  git describe --abbrev=12 --tags | sed 's/[^-]*-//;s/[^-]*-/&r/;s/-/+/g'
-}
+source=(https://ftpmirror.gnu.org/gnu/libc/glibc-$pkgver.tar.xz{,.sig})
+sha256sums=('37f600f2bef3c5e8300147059568b2a2e40a7ad6ccc65ce942556d49429cc667'
+            'SKIP')
+validpgpkeys=(7273542B39962DF7B299931416792B4EA25340F8  # "Carlos O'Donell <carlos@systemhalted.org>"
+              BC7C7372637EC10C57D7AA6579C43DFBF1CF2187  # Siddhesh Poyarekar
+              35B17DF5752577CA0C541CEB94BFDF4484AD142F) # Andreas K. Huettel (at work) <mail@akhuettel.de>
 
 prepare() {
   mkdir -p glibc-build
-
-  [[ -d glibc-$pkgver ]] && ln -s glibc-$pkgver glibc
-  cd glibc
-
-  local i; for i in ${source[@]}; do
-    case ${i%::*} in
-      *.patch|*.diff)
-        msg2 "Applying ${i}"
-        patch -p1 -i "$srcdir/${i}"
-        ;;
-    esac
-  done
 }
 
 build() {
-  local _configure_flags=(
-      --prefix=/usr
-      #--with-headers=/usr/${_target}/usr/include
-      --enable-add-ons
-      --enable-bind-now
-      --enable-lock-elision
-      --disable-multi-arch
-      --enable-stack-protector=strong
-      --enable-stackguard-randomization
-      --disable-profile
-      --disable-werror
-  )
-
-  CFLAGS='-O2 -pipe'
-
   cd glibc-build
 
-  echo "slibdir=/usr/lib" >> configparms
-  echo "rtlddir=/usr/lib" >> configparms
-  echo "sbindir=/usr/bin" >> configparms
-  echo "rootsbindir=/usr/bin" >> configparms
+  echo 'slibdir=/lib' >> configparms
+  echo 'rtlddir=/lib' >> configparms
+  echo 'sbindir=/bin' >> configparms
+  echo 'rootsbindir=/bin' >> configparms
 
-  # remove fortify for building libraries
-  CPPFLAGS=${CPPFLAGS/-D_FORTIFY_SOURCE=2/}
+  # remove hardening options for building libraries
+  export CFLAGS="-U_FORTIFY_SOURCE -mlittle-endian -O2"
+  export CPPFLAGS="-U_FORTIFY_SOURCE -O2"
+  unset LD_LIBRARY_PATH
 
   export BUILD_CC=gcc
   export CC=${_target}-gcc
   export CXX=${_target}-g++
   export AR=${_target}-ar
   export RANLIB=${_target}-ranlib
-  export OBJCOPY=${_target}-objcopy
-  export OBJDUMP=${_target}-objdump
 
-  "$srcdir/glibc/configure" \
-      --libdir=/usr/lib \
-      --libexecdir=/usr/lib \
-      ${_configure_flags[@]} \
-      --target=${_target} \
-      --host=${_target} \
-      --build=${CHOST}
+  ../glibc-$pkgver/configure \
+      --prefix=/usr \
+      --target=$_target \
+      --host=$_target \
+      --build=$CHOST \
+      --includedir=/include \
+      --libdir=/lib \
+      --libexecdir=/lib \
+      --with-headers=/usr/$_target/include \
+      --enable-add-ons \
+      --enable-obsolete-rpc \
+      --enable-kernel=2.6.32 \
+      --enable-bind-now \
+      --disable-profile \
+      --enable-stackguard-randomization \
+      --enable-lock-elision \
+      --enable-multi-arch \
+      --disable-werror
 
-  # make some libs and stubs
+  # start files only
   make csu/subdir_lib
-
-  case "${CARCH}" in
-    powerpc64) sed 's@RTLDLIST=.*@RTLDLIST="/usr/lib/ld64.so.2"@g' -i ${pkgdir}/usr/bin/ldd ;;
-  esac
 }
 
 package() {
   cd glibc-build
 
-  make install_root="$pkgdir/usr/$_target" install-headers \
+  make install_root="$pkgdir"/usr/$_target install-headers \
     install-bootstrap-headers=yes
 
-  # glibc doesn't support eglibc's install-bootstrap-headers
-  # Luckily a blank gnu/stubs.h is all we need
-  touch "$pkgdir/usr/$_target/usr/include/gnu/stubs.h"
+  # a blank gnu/stubs.h is all the bootstrap compiler needs
+  touch "$pkgdir"/usr/$_target/include/gnu/stubs.h
 
-  mkdir -p "$pkgdir/usr/$_target/usr/lib"
-  cp csu/crt1.o csu/crti.o csu/crtn.o "$pkgdir/usr/$_target/usr/lib"
+  install -dm755 "$pkgdir"/usr/$_target/lib
+  cp csu/crt1.o csu/crti.o csu/crtn.o csu/Scrt1.o "$pkgdir"/usr/$_target/lib/
 
-  # create stub lib
+  # stub libc.so, replaced by the real one in aarch64-linux-gnu-glibc
   ${_target}-gcc -nostdlib -nostartfiles -shared -x c /dev/null \
-    -o "$pkgdir/usr/$_target/usr/lib/libc.so"
-
-  ln -s /usr/$_target/usr/lib "$pkgdir/usr/$_target/"
-
-  # Provide tracing probes to libstdc++ for exceptions, possibly for other
-  # libraries too. Useful for gdb's catch command.
-  install -Dm644 "${srcdir}"/sdt.h "${pkgdir}"/usr/${_target}/usr/include/sys/sdt.h
-  install -Dm644 "${srcdir}"/sdt-config.h "${pkgdir}"/usr/${_target}/usr/include/sys/sdt-config.h
+    -o "$pkgdir"/usr/$_target/lib/libc.so
 }
