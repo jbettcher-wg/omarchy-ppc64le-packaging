@@ -1,20 +1,21 @@
 # Maintainer: Sven-Hendrik Haase <svenstaro@archlinux.org>
 # Contributor: SaultDon <sault.don gmail>
 pkgname=pdal
-pkgver=2.10.1
-pkgrel=2
+pkgver=2.10.2
+pkgrel=1
 pkgdesc="A C++ library for translating and manipulating point cloud data"
 arch=('x86_64' powerpc64le)
 url="http://www.pdal.io"
-license=('BSD')
-depends=('gdal' 'libgeotiff' 'jsoncpp')
+license=('BSD-3-Clause')
+depends=('gdal' 'libgeotiff' 'jsoncpp' 'proj' 'glibc' 'curl' 'libstdc++'
+         'zlib' 'openssl' 'libxml2' 'libgcc')
 makedepends=('cmake' 'python' 'python-numpy' 'ninja' 'postgresql-libs')
 optdepends=('python-numpy: for the Python plugin'
             'sqlite: for the sqlite plugin'
             'postgresql-libs: for the postgresql plugin')
 provides=('pdal')
 source=("https://github.com/PDAL/PDAL/releases/download/${pkgver}/PDAL-${pkgver}-src.tar.bz2")
-sha512sums=('1890079bd3f644b04c872f11e350c43b12d6fa1fba841dca67cd1e19e3d51c8777d47f38403d1cd0a95ac8b66f82f9178dfb9c340a0be5078157589d180984a9')
+sha512sums=('75a99a84e0a0040f0c5831a9e6ec1879c0e433ac8495744070a36b769364eeb9cfe1bea87e77de8752e6d1280bc410e0c529174167d7790039b5a4a1c4abedbe')
 
 build() {
   cd "PDAL-$pkgver-src/"
