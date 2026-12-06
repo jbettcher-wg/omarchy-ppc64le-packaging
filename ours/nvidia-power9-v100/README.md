@@ -52,6 +52,26 @@ replacement) is in `~/Development/V100-POWER9-KERNEL/driver/` and
   opens, and the `drm_open_helper` warning the first version caused is gone. That is the whole test: nothing
   has rendered through it.
 
+535.216.03-3, on .24 (2026-12-06), against `linux-power9-v100` 7.3.8_v100-1,
+again none of it on V100 hardware. The same checks as -2 below, with the same
+results: built under bq in the v100 side lane against the staged 7.3.8
+`-headers`, gandalf and the zero-page scan clean, vermagic of all five
+`7.3.8-v100 SMP preempt mod_unload patchable-function-entry relocatable`,
+every undefined symbol resolved, no GPL-only symbol in `nvidia.ko` or
+`nvidia-modeset.ko`, the same seven in `nvidia-uvm.ko`, and `nvidia.ko` and
+`nvidia-uvm.ko` importing `pnv_pci_get_npu_dev`. Two things are new:
+
+- `nvidia-uvm.ko` now also imports `__mm_reset_vma_seqcounts` (a plain
+  export), which 7.3.6's mmap_lock change calls from the inline
+  `vma_end_write_all()`. Checked against the 7.3.5 kernel instead, the same
+  modules leave it unresolved and all five vermagics mismatch: a module built
+  for one 7.3.x does not carry over to the next.
+- The TCG boot (`-machine powernv9`) loads the -2 `nvidia.ko` first, which
+  the kernel refuses with `-ENOEXEC` ("version magic '7.3.5-v100 ...' should
+  be '7.3.8-v100 ...'"), then the -3 one, which runs its init and returns
+  `-ENODEV` ("NVRM: No NVIDIA GPU found."). `cpufreq/boost` reads 1 there
+  (`v100-0009`); `linux-power9` 7.3.8 reads 0 under the same QEMU.
+
 535.216.03-2, on .24 (2026-11-22), none of it on V100 hardware:
 
 - Built with `makepkg` under bq (side lane, power9 floor) against the staged
