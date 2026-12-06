@@ -11,10 +11,10 @@
 # module can claim the V100s, and it changes PCI window sizing, module symbol
 # licensing and EEH probing in ways only this hardware needs.
 
-_kernver=7.3.5
+_kernver=7.3.8
 
 pkgbase=linux-power9-v100
-# CONFIG_LOCALVERSION="-v100" makes kernelrelease 7.3.5-v100; pacman has no
+# CONFIG_LOCALVERSION="-v100" makes kernelrelease 7.3.8-v100; pacman has no
 # '-' in pkgver, hence the underscore (the linux-power9-64k convention).
 # prepare() asserts the two still agree.
 pkgver=${_kernver}_v100
@@ -67,6 +67,16 @@ source=("https://cdn.kernel.org/pub/linux/kernel/v${_kernver%%.*}.x/linux-$_kern
         0011-powerpc-powernv-pci-enable-tve0-64bit-dma-bypass-on-phb4.patch
         # Then the V100 series, in order (README.md, "The patches").
         # v100-0004 (pnv_npu2_destroy_pasid, no caller) was dropped at 7.3.5.
+        # 7.3.8: every patch here applies with no fuzz.  7.3.6-7.3.8 touch no
+        # file the NPU2 restore depends on (powernv pci.c, pci.h, pci-ioda.c,
+        # opal.c, opal-call.c, asm/opal.h, asm/pci.h, asm/pnv-pci.h,
+        # eeh-powernv.c, pci/setup-bus.c); mainline 7.4-rc5 does not either.
+        # mm/mmap_lock.c changed (VMA seqcount reset on mm seqcount wrap), so
+        # v100-0005 lands 2 lines lower and __vma_start_write is still what
+        # vm_flags_set() reaches; nvidia-power9-v100 must be rebuilt against
+        # these headers in any case.  7.3.7's cpufreq boost locking keeps
+        # cpufreq_online() applying the driver's boost_enabled to each new
+        # policy, which is what v100-0009 relies on.
         v100-0001-powerpc-powernv-restore-npu2-nvlink-support.patch
         v100-0002-export-opal-npu-context-calls.patch
         v100-0003-restore-pnv-npu2-unmap-lpar-dev.patch
@@ -76,7 +86,7 @@ source=("https://cdn.kernel.org/pub/linux/kernel/v${_kernver%%.*}.x/linux-$_kern
         v100-0008-powernv-eeh-skip-nvlink-npu-devices-without-pe.patch
         v100-0009-cpufreq-powernv-boost-on-by-default.patch
         config)
-sha256sums=('8f293f83d54f0b7b9be56863ebc5e4ea79d73e530b4ae55c572be97ef39f0990'
+sha256sums=('92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec'
             '966e5fe6696603044769a3b7781e084aacb262faf7b32c57016504e865989f08'
             '598c846855ed395f496266a022cc8c3ae95143562f152344269932a5e1945356'
             '894d71341824ead1a454ea70d112b45d34cd4c4aa057d4495a133c8cccd44755'
@@ -92,7 +102,7 @@ sha256sums=('8f293f83d54f0b7b9be56863ebc5e4ea79d73e530b4ae55c572be97ef39f0990'
             '8b17d79849cd095978dd8ce16fecf25bd2a52825717be5dc714cd067da3432ba'
             '611642df2714e1919817b898b9715c4609378f4ec90432bb20743993f8ad8562'
             '0dc95c82826c8c49180518b4f88db795a808b957038e94045d4095dfaf8cb7ea'
-            '1fc7513336da532e0773e7bf0cb5514fda7ecabe22b8ccba7006cefb883b0b8e')
+            'a48b460036a9024b3002559dd15d2b37fcbc0aa661736a7eafba73aab22901d5')
 
 export KBUILD_BUILD_HOST=omarchy-ppc64le
 export KBUILD_BUILD_USER=$pkgbase

@@ -10,8 +10,8 @@ all on 7.x, and a DKMS build failing in a kernel transaction is exactly the
 thing that should not happen on a box whose GPUs are its job.
 
 - **Rebuild on every `linux-power9-v100` change** (bump `pkgrel`).
-  535.216.03-2 is built for `linux-power9-v100` 7.3.5_v100 (release
-  `7.3.5-v100`); `-1` was the 7.2.9 build. `_kernver` in the PKGBUILD pins
+  535.216.03-3 is built for `linux-power9-v100` 7.3.8_v100 (release
+  `7.3.8-v100`); `-2` was the 7.3.5 build and `-1` the 7.2.9 one. `_kernver` in the PKGBUILD pins
   `depends=` and `makedepends=` to that kernel version, and `build()` refuses
   headers for any other release, so the modules cannot be paired with a
   kernel they were not built for.
