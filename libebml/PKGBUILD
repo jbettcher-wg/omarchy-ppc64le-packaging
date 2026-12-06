@@ -1,35 +1,33 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Maxime Gauduin <alucryd@archlinux.org>
 # Contributor: Giovanni Scafora <giovanni@archlinux.org>
 # Contributor: 03/08/04 <lefungus@altern.org>
 
 pkgname=libebml
-pkgver=1.4.5
-pkgrel=1.1
+pkgver=1.4.7
+pkgrel=1
 pkgdesc='Extensible Binary Meta Language library'
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64)
+arch=(x86_64 powerpc64le)
 url=https://github.com/Matroska-Org/libebml
-license=(LGPL2.1)
-depends=(gcc-libs)
+license=(LGPL-2.1-only)
+depends=(
+  glibc
+  libgcc
+  libstdc++
+)
 makedepends=(
   cmake
   git
   ninja
 )
 provides=(libebml.so)
-_tag=1878e784321673561039a6a37076b2736f4dc98f
-source=(git+https://github.com/Matroska-Org/libebml.git#tag=${_tag})
-b2sums=(SKIP)
-
-pkgver() {
-  cd libebml
-  git describe --tags | sed 's/^release-//'
-}
+source=(git+https://github.com/Matroska-Org/libebml.git#tag=release-${pkgver})
+b2sums=('198ee990d5f06828fa939885b26d00b3d8d6c9e5ee7205b59952ec1722863bd9c2afb0d964f66c862caff2aa4dcf1c6d7927338f154cddbbf8f8e0bd05b3574e')
 
 build() {
   cmake -S libebml -B build -G Ninja \
     -DCMAKE_INSTALL_PREFIX=/usr \
     -DCMAKE_INSTALL_LIBDIR=/usr/lib \
+    -DCMAKE_POLICY_VERSION_MINIMUM=3.5 \
     -DBUILD_SHARED_LIBS=ON
   cmake --build build
 }
@@ -37,5 +35,3 @@ build() {
 package() {
   DESTDIR="${pkgdir}" cmake --install build
 }
-
-# vim: ts=2 sw=2 et:

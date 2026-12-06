@@ -1,19 +1,24 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Lukas Fleischer <lfleischer@archlinux.org>
 # Contributor: Roman Kyrylych <roman@archlinux.org>
 # Contributor: Tom Newsom <Jeepster@gmx.co.uk>
 
 pkgname=libesmtp
 pkgver=1.1.0
-pkgrel=3
+pkgrel=4
 pkgdesc='A library to manage posting mail to a preconfigured MTA.'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://libesmtp.github.io/'
-license=('LGPL')
+license=('LGPL-2.1-or-later')
 depends=('openssl')
 makedepends=('meson')
-source=("https://github.com/libesmtp/libESMTP/archive/v$pkgver/$pkgname-$pkgver.tar.gz")
-sha256sums=('32bc3614ca12d21c7d933f32d43410e8744b6f91fdca7732da9877a385e4e6c3')
+source=("https://github.com/libesmtp/libESMTP/archive/v$pkgver/$pkgname-$pkgver.tar.gz"
+        "fix-openssl-4.patch")
+sha256sums=('32bc3614ca12d21c7d933f32d43410e8744b6f91fdca7732da9877a385e4e6c3'
+            'ca34192ba3d5fd23264b1aea79cb31c526b905707a3170ecf05e9b0ed4bb9e36')
+
+prepare() {
+	patch -d libESMTP-${pkgver} -Np1 -i ../fix-openssl-4.patch
+}
 
 build() {
 	arch-meson build libESMTP-${pkgver} -Dc_args="-D_DEFAULT_SOURCE"

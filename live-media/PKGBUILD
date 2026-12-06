@@ -1,19 +1,22 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Contributor: Giovanni Scafora <giovanni@archlinux.org>
 # Contributor: Gilles CHAUVIN <gcnweb@gmail.com>
 
 pkgname=live-media
-pkgver=2025.07.19
+pkgver=2026.10.24
 pkgrel=1
 pkgdesc='Set of C++ libraries for multimedia streaming'
 url='http://live555.com/liveMedia'
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 license=('LGPL')
-depends=('gcc-libs' 'openssl')
-source=(http://live555.com/liveMedia/public/live.$pkgver.tar.gz)
-sha256sums=('1eaf6d468b51baa8bb8c4cf9197a5b02fb852cfa5937e44f7bbce99cb03ded3d')
-sha512sums=('6acc02b22a65c24c07e744f9d3069b78199677d903567649a034408ce785a2253c789a2868e2af30eda0fadb9e9a224fddbbefe5e626277f7df40a26c9230a1d')
+depends=(
+  'libgcc'
+  'libstdc++'
+  'openssl'
+)
+source=(https://download.live555.com/live.$pkgver.tar.gz)
+sha256sums=('5d6244604b364251d0c0b0fc87a849488958802245b1473eaaf55eaaef5a838b')
+sha512sums=('a1e1bb7be550fc35d44f93a41ff113a28e1b218e5d7e6e3346bf8063d23088d1b0bac31890d3176329a94b1a1c63f7cf88c8c4abe322843c620c9f6fee5e4ae1')
 
 prepare() {
   cd live
