@@ -3,7 +3,7 @@
 # Contributor: Gilles CHAUVIN <gcnweb@gmail.com>
 
 pkgname=live-media
-pkgver=2026.10.24
+pkgver=2026.12.04
 pkgrel=1
 pkgdesc='Set of C++ libraries for multimedia streaming'
 url='http://live555.com/liveMedia'
@@ -14,9 +14,11 @@ depends=(
   'libstdc++'
   'openssl'
 )
+# ppc64le: Omarchy -- 2026.12.04, ahead of Arch's 2026.10.24: live555 keeps only
+# its newest tarball, so Arch's pinned one returns 404 (2026-12-05).
 source=(https://download.live555.com/live.$pkgver.tar.gz)
-sha256sums=('5d6244604b364251d0c0b0fc87a849488958802245b1473eaaf55eaaef5a838b')
-sha512sums=('a1e1bb7be550fc35d44f93a41ff113a28e1b218e5d7e6e3346bf8063d23088d1b0bac31890d3176329a94b1a1c63f7cf88c8c4abe322843c620c9f6fee5e4ae1')
+sha256sums=('de382d1270076a3b5cbf27954d990609b54985e887f4177f7172064afaa46888')
+sha512sums=('60b3d0ba1650e0ba453eafb382c3f3761d5fc2989e0b1c1dfae9af84e6ad71f8b00dc0eae6cf1c8f665664f62f57014bbecb4820d1dbfb413951c9f58a2d2da2')
 
 prepare() {
   cd live
