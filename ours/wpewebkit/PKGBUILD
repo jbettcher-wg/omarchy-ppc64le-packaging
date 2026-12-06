@@ -1,0 +1,339 @@
+# Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
+#
+# wpewebkit -- Arch's recipe with powerpc64le added, carrying the same ppc64le
+# JavaScriptCore JIT port and the same twelve patches as ours/webkit2gtk-4.1 and
+# ours/webkitgtk-6.0. The powerpc64le branches of prepare() and build() are
+# copied from ours/webkitgtk-6.0 (less its -g1/debug package); keep the three in
+# step. ppc64le-port.tar.gz comes from ours/webkit2gtk-4.1/make-port-tarball.sh,
+# so its sha256 must match the other two recipes'.
+#
+# wpewebkit-$pkgver.tar.xz is a different cut of the same WebKit release as
+# webkitgtk-$pkgver.tar.xz. Checked on 2.54.4 (2026-12-06): the twelve patches
+# and the four-layer port apply at exact context to both tarballs, and after
+# prepare() Source/JavaScriptCore, Source/WTF, Source/bmalloc and Source/cmake
+# differ between the two trees only in the per-port Platform*/Options* cmake
+# files. Nothing in the port or the patches names GTK or WPE.
+#
+# Replaces Arch POWER's wpewebkit 2.52.3 import, which was the last thing
+# needing libwpe and wpebackend-fdo: Arch's 2.54 builds the WPE platform API
+# with ENABLE_WPE_LEGACY_API=OFF and depends on neither.
+
+pkgbase=wpewebkit
+pkgname=(
+  wpewebkit
+  wpewebkit-docs
+)
+pkgver=2.54.4
+pkgrel=1
+pkgdesc="Embeddable web content engine"
+url="https://wpewebkit.org"
+arch=(x86_64 powerpc64le)
+license=(
+  # :sort ui /\v^\s*['"]?/
+  'AFL-2.0 OR GPL-2.0-or-later'
+  Apache-2.0
+  'Apache-2.0 WITH LLVM-exception'
+  BSD-2-Clause
+  BSD-2-Clause-Views
+  BSD-3-Clause
+  BSD-Source-Code
+  BSL-1.0
+  bzip2-1.0.6
+  GPL-2.0-only
+  'GPL-3.0-only WITH Autoconf-exception-3.0'
+  'GPL-3.0-or-later WITH Bison-exception-2.2'
+  ICU
+  ISC
+  LGPL-2.1-only
+  LGPL-2.1-or-later
+  MIT
+  MPL-1.1
+  MPL-2.0
+  NCSA
+  'NCSA OR MIT'
+  OFL-1.1
+  SunPro
+  Unicode-TOU
+)
+depends=(
+  at-spi2-core
+  atk
+  bubblewrap
+  cairo
+  enchant
+  expat
+  fontconfig
+  freetype2
+  glib2
+  glibc
+  gst-plugins-bad-libs
+  gst-plugins-base-libs
+  gstreamer
+  harfbuzz
+  harfbuzz-icu
+  hyphen
+  icu
+  lcms2
+  libatomic
+  libavif
+  libdrm
+  libepoxy
+  libgcc
+  libgcrypt
+  libinput
+  libjpeg-turbo
+  libjxl
+  libpng
+  libseccomp
+  libsoup3
+  libstdc++
+  libsystemd
+  libtasn1
+  libwebp
+  libxkbcommon
+  libxml2
+  libxslt
+  mesa
+  openjpeg2
+  sqlite
+  ttf-font
+  wayland
+  woff2
+  xdg-dbus-proxy
+  zlib
+)
+makedepends_x86_64=(
+  clang
+  lld
+)
+makedepends=(
+  cmake
+  gi-docgen
+  glib2-devel
+  gobject-introspection
+  gperf
+  gst-plugins-bad
+  ninja
+  patch
+  python
+  ruby
+  ruby-stdlib
+  systemd
+  unifdef
+  wayland-protocols
+)
+source=(
+  $url/releases/wpewebkit-$pkgver.tar.xz{,.asc}
+  0001-ThreadedCompositor-releaseMemory-async.patch
+  0002-ppc64le-64k-mimalloc-and-nohugepage.patch
+  0003-skia-ppc64le-vsx-cpu-raster.patch
+  0004-webkit-gstreamer-range-200-fallback.patch
+  0005-wtf-ppc64le-vsx-simd-strings.patch
+  0006-wtf-jsc-ppc64le-atomics-cacheline.patch
+  0007-jsc-ppc64le-yarr-jit-flags-and-extended-addr.patch
+  0008-jsc-ppc64le-b3-air-codegen.patch
+  0009-webcore-skia-compositor-opt.patch
+  0010-webcore-skia-svg-filter-appliers.patch
+  0011-webcore-simd-image-decoders.patch
+  0012-jsc-wtf-ppc64le-jit-simd-codegen-opt.patch
+  # The ppc64le JIT port, as a checksummed input rather than an ambient
+  # directory. Regenerate with ours/webkit2gtk-4.1/make-port-tarball.sh, which
+  # writes an identical copy beside every recipe that stages the port -- so
+  # the sha256 below must be the same in all of them. A difference means
+  # somebody packed a different port.
+  ppc64le-port.tar.gz
+)
+sha256sums=('1c26f099933666c14a87424907a67b0cb08263e8ea7c7065af644817c05051f7'
+            'SKIP'
+            'a75cb31dc80316d4b7618242e427c60ae3ddb7b8091c4612ff6120fb5fde74dc'
+            '07da26eb080842d26e088266efda93bd6c9489f6e0d32ce1f01edf3421602be8'
+            '732914245873c052aa1c3f901b4b01acd600693815d5ee21291ccb3bf11d6a1e'
+            '27b9eb99f18497d3357fe47df9745ac4adbab411b915d2ca303ef4d41053f804'
+            '9ba932752cddc62d84530c16f3e75f61e7613a97e84176c5dd52721696479f36'
+            '45f76a983e3a4303d4fe9b15044556a6a92b9709c9dc006ff18029b96b3a931c'
+            '25ee8e8410c7c40c914a017a6c2ff99592dd157eeb405956f8a50652442606e9'
+            '6eb531c6d4adcf842d12e8d8683c209b10b29957ca1c4f70035a288ec22317e6'
+            '6b6ead1857ffc5c4b38de5f7898527ffe839d9ddbf42b8400f3b4526cbcbfc5e'
+            '8bd94d9efdcdd68bda6f76e4753284240ca1c8dc016b6e6c2947d9a6a526129c'
+            'b5a6360b0f6c3c13a5013081b2dff123b92a5599f212fa4c4e6cdd2a566f8a8e'
+            '9f5d12f725eeb1c909dfa3939acc2915fe3f42851776184b421a5a6f863758a6'
+            '9d92b5671281f88399511b5e4b801c938cda6598f3726830758f9e298c619946')
+b2sums=('b4e7c6542d4e46eefffc738d2c004b3a1d6171d7c8c9131b1c6b5190ed7531ad61e9f07920035bc266e6a4d81e987b086c9e50fb567750184183110f41859686'
+        'SKIP'
+        '366d9d1bc782645432aac0e2675394785c31b03f97cf953f67415eebd6243902bc6e30073cd8fa61e58f22f55709aaf2c13dc282c7eb465504dd71cf80a671d9'
+        '5517819f7752562767223918ee29a3280233114e453857b304085ebba5f1d3dd0b4786ad7471b3607742ee48b97f278f2f23e31b4036238563b8d09f29f72b62'
+        '72a2acbc65735a4ece2e5e36c711aa64987f2b36d1d6c0ba36458c2d3fd9d2494607f22593cd1bfe1263e199f5d2dbe2005c99c86571f6a2a49dbd4ec91e291d'
+        '7f1a9a1b5dcaf17679ef08a012baafdac4418e6cd56ae2bdb04b558a70571c4b73f26959c9372bac6e709c7870c14e035c3e951f907f64bc41d72e3b29eff9fa'
+        'f9f40c9237e253472d659a6f6e3e4aab4ee2bc2caf1a3216b563e8a3fefaafe6b366db0f71c247ec23ba30cfa62babeedca728d3d7c31501e27eda449478e190'
+        '480f8134cd8ba9e8e632c0ed88c2e2954c3452acff9f4002cc750350bdc7f893034bc2b9986e6de2ace5398c5e8d1325c8a8ba10e71758eca5eb6df77e977884'
+        'aa914770fc633d7ca0972470d48bf50c9d94e700b614c0db7a72766fcb159409d1a6687873ff2a5fd165c9e70e759aea3578710b4f219b555692156edf014a9d'
+        '50085ed14d017f438839c6c0c55ae7f5086156e7463936511ac5cddc9262e8278829f738f5379909886251f7187a651c65783a47bca9c81cee2c4b82cf106a14'
+        'd834a46e4b9876b628092487f08a9797544a10bc2bdefa4e186ce22151aa2e09ce2e8727e7ba41cc2493982c80191834bb973d021ccdf7dba352731fa36d1d21'
+        '06c04eb78f9a4c50137cccd6130960f6a410479f63ab668fcbd2cbd5cc8513b938fc621193192db4682bb1a3e2c31bc47913b37f556a203b137ddcf8597e7001'
+        '33024522505cc2c315979d0cb7b7ae6e37f622632230f1272f172afab57783ae9d77d6a1c1cfc1265435a493cb883e17f5b65a131dfe0b80259a5e430aa5f64b'
+        '5fc6ffac83d8d8745f53f79e6a6e26e35252c38f8ec9718e0262350c15ee9720b93341cc060a23d301c27aa164ec7eeb66f576b7f8198b6695454e2e459ee78e'
+        '3e3e9e47cb4ae07b43329deebc02231da242a5bc021eade652b703f0dc69f2255f3c8222b8d54b5ee4cf17bb208d56cd09364efd4fc63cab836883bd4986ce67')
+case $CARCH in
+  powerpc64le) options+=(!debug !lto) ;;
+esac
+
+validpgpkeys=(
+  # https://wpewebkit.org/release/verify/
+  5AA3BC334FD7E3369E7C77B291C559DBE4C9123B # Adrián Pérez de Castro <aperez@igalia.com>
+  013A0127AC9C65B34FFA62526C1009B693975393 # Carlos Garcia Campos <cgarcia@igalia.com>
+)
+
+prepare() {
+  cd wpewebkit-$pkgver
+
+  patch -p1 -F0 < "$srcdir/0001-ThreadedCompositor-releaseMemory-async.patch"
+  patch -p1 -F0 < "$srcdir/0002-ppc64le-64k-mimalloc-and-nohugepage.patch"
+  patch -p1 -F0 < "$srcdir/0003-skia-ppc64le-vsx-cpu-raster.patch"
+  patch -p1 -F0 < "$srcdir/0004-webkit-gstreamer-range-200-fallback.patch"
+  patch -p1 -F0 < "$srcdir/0009-webcore-skia-compositor-opt.patch"
+  patch -p1 -F0 < "$srcdir/0010-webcore-skia-svg-filter-appliers.patch"
+  patch -p1 -F0 < "$srcdir/0011-webcore-simd-image-decoders.patch"
+
+  if [[ $CARCH == powerpc64le ]]; then
+    # The ppc64le JavaScriptCore JIT port: LLInt, Baseline, DFG, FTL (so B3
+    # and Air), YARR and all three WebAssembly tiers. Without it this target
+    # falls back to CLoop, which is the interpreter only.
+    #
+    # Not a single patch. stage.sh explains why and applies four layers; it is
+    # self-contained and fails loudly rather than half-applying. It arrives
+    # through source=() as ppc64le-port.tar.gz, so it is checksummed and a
+    # clean-chroot build gets it like any other source -- no $startdir
+    # reference, which used to require the whole recipe directory be copied in.
+    "$srcdir/ppc64le-port/stage.sh" .
+
+    patch -p1 -F0 < "$srcdir/0005-wtf-ppc64le-vsx-simd-strings.patch"
+    patch -p1 -F0 < "$srcdir/0006-wtf-jsc-ppc64le-atomics-cacheline.patch"
+    patch -p1 -F0 < "$srcdir/0007-jsc-ppc64le-yarr-jit-flags-and-extended-addr.patch"
+    patch -p1 -F0 < "$srcdir/0008-jsc-ppc64le-b3-air-codegen.patch"
+    patch -p1 -F0 < "$srcdir/0012-jsc-wtf-ppc64le-jit-simd-codegen-opt.patch"
+  fi
+}
+
+build() {
+  local cmake_options=(
+    -D CMAKE_BUILD_TYPE=Release
+    -D CMAKE_INSTALL_LIBDIR=lib
+    -D CMAKE_INSTALL_LIBEXECDIR=lib
+    -D CMAKE_INSTALL_PREFIX=/usr
+    -D CMAKE_SKIP_RPATH=ON
+    -D ENABLE_DOCUMENTATION=ON
+    -D ENABLE_MINIBROWSER=ON
+    -D ENABLE_SPEECH_SYNTHESIS=OFF
+    -D ENABLE_WPE_LEGACY_API=OFF
+    -D ENABLE_WPE_PLATFORM=ON
+    -D PORT=WPE
+    -D USE_FLITE=OFF
+    -D USE_LIBBACKTRACE=OFF
+  )
+
+  if [[ $CARCH == powerpc64le ]]; then
+    # GCC, not clang: clang's integrated assembler accepts ISA 3.0 encodings
+    # even at -mcpu=power8, so a POWER9-only instruction would build clean
+    # here and SIGILL on a POWER8. GNU as rejects it, which is what keeps the
+    # repository's POWER8 baseline honest.
+    export CC=gcc CXX=g++
+
+    # bmalloc's libpas is enabled only for x86-64 and arm64 on Linux
+    # (BPlatform.h), and nothing else is selected by default, so a bare
+    # configure dies on "libpas, mimalloc, or system malloc needs to be
+    # specified". mimalloc is vendored in Source/bmalloc/mimalloc and is what
+    # RISC-V -- the other 64-bit JIT target without libpas -- defaults to.
+    cmake_options+=(
+      -D USE_MIMALLOC=ON
+      -D USE_SYSTEM_MALLOC=OFF
+      -D USE_CXX_STDLIB_ASSERTIONS=OFF
+    )
+
+    # Drop makepkg.conf's -fno-omit-frame-pointer and -Wp,-D_GLIBCXX_ASSERTIONS
+    # (plus WebKit's _GLIBCXX_ASSERTIONS=1 via USE_CXX_STDLIB_ASSERTIONS=OFF),
+    # and tune for POWER9 scheduling. -mcpu is NOT set here: it stays the lane's
+    # own from makepkg.conf (power9 for omarchy-power9, power8 for the baseline),
+    # and JSC's CMake keys its ISA 3.0 LLInt on -mcpu=power9 -- appending
+    # -mcpu=power8 would quietly build the POWER9 pool's WebKit for POWER8.
+    CFLAGS="${CFLAGS//-fno-omit-frame-pointer/}"
+    CXXFLAGS="${CXXFLAGS//-fno-omit-frame-pointer/}"
+    CFLAGS="${CFLAGS//-Wp,-D_GLIBCXX_ASSERTIONS/}"
+    CXXFLAGS="${CXXFLAGS//-Wp,-D_GLIBCXX_ASSERTIONS/}"
+
+    # skcms' musttail is x86/arm only; -mminimal-toc keeps the TOC inside its
+    # 64 KiB addressing window in translation units this large.
+    CFLAGS+=' -mtune=power9 -fomit-frame-pointer -U_GLIBCXX_ASSERTIONS -DSKCMS_HAS_MUSTTAIL=0 -mminimal-toc'
+    CXXFLAGS+=' -mtune=power9 -fomit-frame-pointer -U_GLIBCXX_ASSERTIONS -DSKCMS_HAS_MUSTTAIL=0 -mminimal-toc'
+    # The final link otherwise peaks past what this machine will give it.
+    LDFLAGS+=' -Wl,--no-keep-memory'
+  else
+    # Upstream prefers Clang
+    # https://gitlab.archlinux.org/archlinux/packaging/packages/webkitgtk-6.0/-/issues/4
+    export CC=clang CXX=clang++
+    LDFLAGS+=" -fuse-ld=lld"
+
+    # JITted code crashes when CET is used
+    CFLAGS+=' -fcf-protection=none'
+    CXXFLAGS+=' -fcf-protection=none'
+  fi
+
+  # Skia uses malloc_usable_size
+  CFLAGS="${CFLAGS/_FORTIFY_SOURCE=3/_FORTIFY_SOURCE=2}"
+  CXXFLAGS="${CXXFLAGS/_FORTIFY_SOURCE=3/_FORTIFY_SOURCE=2}"
+
+  # Honour makepkg.conf's -j, but CLAMP IT, because WebCore will not fit
+  # otherwise. cmake --build reads CMAKE_BUILD_PARALLEL_LEVEL and passes it to
+  # ninja as -j; left alone Ninja picks nproc+2, which is 178 on this machine.
+  #
+  # The clamp is arithmetic, not caution. MEASURED 2026-10-10 on POWER9: this
+  # build peaks at 130 GiB of RSS at -j64, so roughly 2 GiB per job, and
+  # WebCore's largest unified-source translation units are well above that
+  # average. At -j144 it was killed by a 200 GiB cgroup cap partway through
+  # WebCore -- 144 jobs project past 280 GiB. 48 keeps the peak near 100 GiB,
+  # which leaves a 446 GiB machine usable for something else while it builds.
+  #
+  # Matched as a pattern rather than by stripping, so "-j144 --other-flag"
+  # parses. Override with _max_jobs= if you have more memory than sense.
+  local _jobs=$(nproc 2>/dev/null || echo 4)
+  [[ ${MAKEFLAGS-} =~ -j[[:space:]]*([0-9]+) ]] && _jobs="${BASH_REMATCH[1]}"
+  local _cap=${_max_jobs:-48}
+  (( _jobs > _cap )) && _jobs=$_cap
+  export CMAKE_BUILD_PARALLEL_LEVEL="$_jobs"
+  echo "==> building with -j$_jobs (WebCore peaks near 2 GiB per job)"
+
+  cmake -S wpewebkit-$pkgver -B build -G Ninja "${cmake_options[@]}"
+  cmake --build build
+}
+
+package_wpewebkit() {
+  optdepends=(
+    'geoclue: Geolocation support'
+    'gst-libav: nonfree media decoding'
+    'gst-plugins-bad: media decoding'
+    'gst-plugins-good: media decoding'
+  )
+  provides=(libWPEWebKit-2.0.so)
+
+  DESTDIR="$pkgdir" cmake --install build
+
+  mkdir -p doc/usr/share
+  mv {"$pkgdir",doc}/usr/share/doc
+
+  cd wpewebkit-$pkgver
+  find Source -name 'COPYING*' -or -name 'LICENSE*' -print0 | sort -z |
+    while IFS= read -d $'\0' -r _f; do
+      echo "### $_f ###"
+      cat "$_f"
+      echo
+    done |
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}
+
+package_wpewebkit-docs() {
+  pkgdesc+=" (documentation)"
+  depends=()
+
+  mv doc/* "$pkgdir"
+}
+
+# vim:set sw=2 sts=-1 et:

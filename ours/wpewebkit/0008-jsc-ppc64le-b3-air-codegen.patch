@@ -1,0 +1,406 @@
+diff --git a/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h b/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h
+index 19bb381..7e8778a 100644
+--- a/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h
++++ b/Source/JavaScriptCore/assembler/MacroAssemblerPPC64.h
+@@ -32,6 +32,7 @@
+ #include "AbstractMacroAssembler.h"
+ #include "PPC64Assembler.h"
+ #include "TargetAssemblerDefinitions.h"
++#include <bit>
+ 
+ // MacroAssemblerPPC64 -- STAGE b2: COMPILE-ONLY.
+ //
+@@ -918,6 +919,60 @@ public:
+         emitSelect(emitCompare64(Equal, divisor, static_cast<int64_t>(0)), temp.memory(), temp.data(), dest);
+     }
+ 
++    void mod32(RegisterID dividend, RegisterID divisor, RegisterID dest)
++    {
++        if (Assembler::hasISA30()) {
++            m_assembler.modsw(dest, dividend, divisor);
++            maskLow32(dest);
++            return;
++        }
++        auto temp = temps<Data, Memory>();
++        m_assembler.extsw(temp.data(), dividend);
++        m_assembler.extsw(temp.memory(), divisor);
++        m_assembler.divd(temp.data(), temp.data(), temp.memory());
++        m_assembler.mullw(temp.data(), temp.data(), temp.memory());
++        m_assembler.subf(dest, temp.data(), dividend);
++        maskLow32(dest);
++    }
++
++    void uMod32(RegisterID dividend, RegisterID divisor, RegisterID dest)
++    {
++        if (Assembler::hasISA30()) {
++            m_assembler.moduw(dest, dividend, divisor);
++            maskLow32(dest);
++            return;
++        }
++        auto temp = temps<Data>();
++        m_assembler.divwu(temp.data(), dividend, divisor);
++        m_assembler.mullw(temp.data(), temp.data(), divisor);
++        m_assembler.subf(dest, temp.data(), dividend);
++        maskLow32(dest);
++    }
++
++    void mod64(RegisterID dividend, RegisterID divisor, RegisterID dest)
++    {
++        if (Assembler::hasISA30()) {
++            m_assembler.modsd(dest, dividend, divisor);
++            return;
++        }
++        auto temp = temps<Data>();
++        m_assembler.divd(temp.data(), dividend, divisor);
++        m_assembler.mulld(temp.data(), temp.data(), divisor);
++        m_assembler.subf(dest, temp.data(), dividend);
++    }
++
++    void uMod64(RegisterID dividend, RegisterID divisor, RegisterID dest)
++    {
++        if (Assembler::hasISA30()) {
++            m_assembler.modud(dest, dividend, divisor);
++            return;
++        }
++        auto temp = temps<Data>();
++        m_assembler.divdu(temp.data(), dividend, divisor);
++        m_assembler.mulld(temp.data(), temp.data(), divisor);
++        m_assembler.subf(dest, temp.data(), dividend);
++    }
++
+     void mul64(RegisterID src, RegisterID dest) { m_assembler.mulld(dest, dest, src); }
+     void mul64(RegisterID a, RegisterID b, RegisterID dest) { m_assembler.mulld(dest, a, b); }
+ 
+@@ -1128,11 +1183,10 @@ public:
+     {
+         uint32_t shift = static_cast<uint32_t>(imm.m_value) & 0x1f;
+         if (!shift) {
+-            move(src, dest);
++            zeroExtend32ToWord(src, dest);
+             return;
+         }
+         m_assembler.slwi(dest, src, shift);
+-        maskLow32(dest);
+     }
+ 
+     void lshift32(TrustedImm32 imm, RegisterID shiftAmount, RegisterID dest)
+@@ -1208,7 +1262,7 @@ public:
+     {
+         uint32_t shift = static_cast<uint32_t>(imm.m_value) & 0x1f;
+         if (!shift) {
+-            move(src, dest);
++            zeroExtend32ToWord(src, dest);
+             return;
+         }
+         m_assembler.srawi(dest, src, shift);
+@@ -1270,11 +1324,10 @@ public:
+     {
+         uint32_t shift = static_cast<uint32_t>(imm.m_value) & 0x1f;
+         if (!shift) {
+-            move(src, dest);
++            zeroExtend32ToWord(src, dest);
+             return;
+         }
+         m_assembler.srwi(dest, src, shift);
+-        maskLow32(dest);
+     }
+ 
+     void urshift32(TrustedImm32 imm, RegisterID shiftAmount, RegisterID dest)
+@@ -1860,6 +1913,19 @@ public:
+             m_assembler.rldicr(dest, src, 0, 63 - n);
+             return true;
+         }
++        // Contiguous run within the low 32 bits: single rlwinm (mb <= me also clears upper 32 bits).
++        if (mask <= 0xffffffffULL) {
++            uint32_t m = static_cast<uint32_t>(mask);
++            unsigned lsb = std::countr_zero(m);
++            uint64_t shifted = static_cast<uint64_t>(m >> lsb);
++            if (!(shifted & (shifted + 1))) {
++                unsigned width = std::bit_width(shifted);
++                unsigned mb = 32 - lsb - width;
++                unsigned me = 31 - lsb;
++                m_assembler.rlwinm(dest, src, 0, mb, me);
++                return true;
++            }
++        }
+         return false;
+     }
+ 
+diff --git a/Source/JavaScriptCore/b3/B3LowerMacros.cpp b/Source/JavaScriptCore/b3/B3LowerMacros.cpp
+index caee74f..4a3df6c 100644
+--- a/Source/JavaScriptCore/b3/B3LowerMacros.cpp
++++ b/Source/JavaScriptCore/b3/B3LowerMacros.cpp
+@@ -303,7 +303,7 @@ private:
+                 // dual-path. The Div/Mul/Sub rewrite is target-neutral and is the
+                 // POWER8 floor, so it is the right answer regardless. Without this,
+                 // a Mod survives to B3LowerToAir's RELEASE_ASSERT(isX86()).
+-                if (isARM64() || isPPC64()) {
++                if (isARM64()) {
+                     // ARM64 asks for chill(Div) because it costs nothing there: sdiv
+                     // gives chill semantics in hardware, so B3LowerToAir's case Div
+                     // accepts a chill Div on that target and nowhere else. On PPC64 a
+@@ -331,8 +331,7 @@ private:
+                         replaceWithBinaryCall(Math::i32_rem_u);
+                     break;
+                 }
+-                // Same as Mod below: no integer modulo before ISA 3.0.
+-                if (isARM64() || isPPC64()) {
++                if (isARM64()) {
+                     Value* divResult = m_insertionSet.insert<Value>(m_index, UDiv, m_origin, m_value->child(0), m_value->child(1));
+                     Value* multipliedBack = m_insertionSet.insert<Value>(m_index, Mul, m_origin, divResult, m_value->child(1));
+                     Value* result = m_insertionSet.insert<Value>(m_index, Sub, m_origin, m_value->child(0), multipliedBack);
+diff --git a/Source/JavaScriptCore/b3/B3LowerToAir.cpp b/Source/JavaScriptCore/b3/B3LowerToAir.cpp
+index 6da4e02..13bb389 100644
+--- a/Source/JavaScriptCore/b3/B3LowerToAir.cpp
++++ b/Source/JavaScriptCore/b3/B3LowerToAir.cpp
+@@ -4204,16 +4204,28 @@ private:
+         }
+ 
+         case Mod: {
+-            RELEASE_ASSERT(isX86());
+             RELEASE_ASSERT(!m_value->isChill());
+-            appendX86Div(Mod);
+-            return;
++            if (isX86()) {
++                appendX86Div(Mod);
++                return;
++            }
++            if (isPPC64()) {
++                appendBinOp<Mod32, Mod64, Air::Oops, Air::Oops>(m_value->child(0), m_value->child(1));
++                return;
++            }
++            RELEASE_ASSERT_NOT_REACHED();
+         }
+ 
+         case UMod: {
+-            RELEASE_ASSERT(isX86());
+-            appendX86UDiv(UMod);
+-            return;
++            if (isX86()) {
++                appendX86UDiv(UMod);
++                return;
++            }
++            if (isPPC64()) {
++                appendBinOp<UMod32, UMod64, Air::Oops, Air::Oops>(m_value->child(0), m_value->child(1));
++                return;
++            }
++            RELEASE_ASSERT_NOT_REACHED();
+         }
+ 
+         case FMin: {
+@@ -5830,19 +5842,18 @@ private:
+                 return;
+             }
+ 
+-            ASSERT(isARM64());
++            ASSERT(isARM64() || isPPC64());
+             ASSERT(m_value->numChildren() == 3);
+ #if CPU(ARM64)
+             // The tbl instruction requires these values to be adjacent.
+             Tmp a(ARM64Registers::q30);
+             Tmp b(ARM64Registers::q31);
+-#else
+-            Tmp a;
+-            Tmp b;
+-#endif
+             append(Air::MoveVector, tmp(m_value->child(0)), a);
+             append(Air::MoveVector, tmp(m_value->child(1)), b);
+             append(Air::VectorSwizzle2, a, b, tmp(m_value->child(2)), tmp(m_value));
++#elif CPU(PPC64LE)
++            append(Air::VectorSwizzle2, tmp(m_value->child(0)), tmp(m_value->child(1)), tmp(m_value->child(2)), tmp(m_value));
++#endif
+             return;
+         }
+ 
+diff --git a/Source/JavaScriptCore/b3/air/AirInstInlines.h b/Source/JavaScriptCore/b3/air/AirInstInlines.h
+index 312ce52..8938eea 100644
+--- a/Source/JavaScriptCore/b3/air/AirInstInlines.h
++++ b/Source/JavaScriptCore/b3/air/AirInstInlines.h
+@@ -424,6 +424,9 @@ inline bool isVectorSwizzle2Valid(const Inst& inst)
+ {
+ #if CPU(ARM64)
+     return inst.args()[1].fpr() == inst.args()[0].fpr() + 1;
++#elif CPU(PPC64LE)
++    UNUSED_PARAM(inst);
++    return true;
+ #else
+     UNUSED_PARAM(inst);
+     return false;
+diff --git a/Source/JavaScriptCore/b3/air/AirOpcode.opcodes b/Source/JavaScriptCore/b3/air/AirOpcode.opcodes
+index 5ed00e5..bce7ef4 100644
+--- a/Source/JavaScriptCore/b3/air/AirOpcode.opcodes
++++ b/Source/JavaScriptCore/b3/air/AirOpcode.opcodes
+@@ -345,6 +345,18 @@ arm64 ppc64: Div64 U:G:64, U:G:64, D:G:64
+ arm64 ppc64: UDiv64 U:G:64, U:G:64, D:G:64
+     Tmp, Tmp, Tmp
+ 
++ppc64: Mod32 U:G:32, U:G:32, ZD:G:32
++    Tmp, Tmp, Tmp
++
++ppc64: UMod32 U:G:32, U:G:32, ZD:G:32
++    Tmp, Tmp, Tmp
++
++64 ppc64: Mod64 U:G:64, U:G:64, D:G:64
++    Tmp, Tmp, Tmp
++
++64 ppc64: UMod64 U:G:64, U:G:64, D:G:64
++    Tmp, Tmp, Tmp
++
+ MulDouble U:F:64, U:F:64, D:F:64
+     Tmp, Tmp, Tmp
+     x86: Addr, Tmp, Tmp
+@@ -416,7 +428,7 @@ Lea32 UA:G:32, D:G:32
+ 
+ And32 U:G:32, U:G:32, ZD:G:32
+     Tmp, Tmp, Tmp
+-    arm64: BitImm, Tmp, Tmp
++    arm64 ppc64: BitImm, Tmp, Tmp
+     32:  Imm, Tmp, Tmp
+     x86: Tmp, Addr, Tmp
+     x86: Addr, Tmp, Tmp
+@@ -481,8 +493,8 @@ x86: XorFloat U:F:32, U:F:32, D:F:32
+ x86: XorFloat U:F:32, UD:F:32
+     Tmp, Tmp
+ 
+-arm: Lshift32 U:G:32, U:G:32, ZD:G:32
+-    Tmp, Tmp, Tmp
++arm ppc64: Lshift32 U:G:32, U:G:32, ZD:G:32
++    arm: Tmp, Tmp, Tmp
+     Tmp, Imm, Tmp
+ 
+ # POWER's shift instructions do not mask their count the way x86 and ARM64 do
+@@ -504,8 +516,8 @@ x86:Lshift32 U:G:32, UZD:G:32
+     Tmp*, Tmp
+     Imm, Tmp
+ 
+-arm64: Lshift64 U:G:64, U:G:64, D:G:64
+-    Tmp, Tmp, Tmp
++arm64 ppc64: Lshift64 U:G:64, U:G:64, D:G:64
++    arm64: Tmp, Tmp, Tmp
+     Tmp, Imm, Tmp
+ 
+ # A Scratch operand for the masked shift count, as for Lshift32 above.
+@@ -516,8 +528,8 @@ x86_64: Lshift64 U:G:64, UD:G:64
+     Tmp*, Tmp
+     Imm, Tmp
+ 
+-arm: Rshift32 U:G:32, U:G:32, ZD:G:32
+-    Tmp, Tmp, Tmp
++arm ppc64: Rshift32 U:G:32, U:G:32, ZD:G:32
++    arm: Tmp, Tmp, Tmp
+     Tmp, Imm, Tmp
+ 
+ # A Scratch operand for the masked shift count, as for Lshift32 above.
+@@ -528,8 +540,8 @@ x86: Rshift32 U:G:32, UZD:G:32
+     Tmp*, Tmp
+     Imm, Tmp
+ 
+-arm64: Rshift64 U:G:64, U:G:64, D:G:64
+-    Tmp, Tmp, Tmp
++arm64 ppc64: Rshift64 U:G:64, U:G:64, D:G:64
++    arm64: Tmp, Tmp, Tmp
+     Tmp, Imm, Tmp
+ 
+ # A Scratch operand for the masked shift count, as for Lshift32 above.
+@@ -540,8 +552,8 @@ x86_64: Rshift64 U:G:64, UD:G:64
+     Tmp*, Tmp
+     Imm, Tmp
+ 
+-arm: Urshift32 U:G:32, U:G:32, ZD:G:32
+-    Tmp, Tmp, Tmp
++arm ppc64: Urshift32 U:G:32, U:G:32, ZD:G:32
++    arm: Tmp, Tmp, Tmp
+     Tmp, Imm, Tmp
+ 
+ # A Scratch operand for the masked shift count, as for Lshift32 above.
+@@ -552,8 +564,8 @@ x86: Urshift32 U:G:32, UZD:G:32
+     Tmp*, Tmp
+     Imm, Tmp
+ 
+-arm64: Urshift64 U:G:64, U:G:64, D:G:64
+-    Tmp, Tmp, Tmp
++arm64 ppc64: Urshift64 U:G:64, U:G:64, D:G:64
++    arm64: Tmp, Tmp, Tmp
+     Tmp, Imm, Tmp
+ 
+ # A Scratch operand for the masked shift count, as for Lshift32 above.
+@@ -568,8 +580,8 @@ x86_64: RotateRight32 U:G:32, UZD:G:32
+     Tmp*, Tmp
+     Imm, Tmp
+ 
+-arm: RotateRight32 U:G:32, U:G:32, ZD:G:32
+-    Tmp, Tmp, Tmp
++arm ppc64: RotateRight32 U:G:32, U:G:32, ZD:G:32
++    arm: Tmp, Tmp, Tmp
+     Tmp, Imm, Tmp
+ 
+ # A Scratch operand for the masked shift count, as for Lshift32 above.
+@@ -580,8 +592,8 @@ x86_64: RotateRight64 U:G:64, UD:G:64
+     Tmp*, Tmp
+     Imm, Tmp
+ 
+-arm64: RotateRight64 U:G:64, U:G:64, D:G:64
+-    Tmp, Tmp, Tmp
++arm64 ppc64: RotateRight64 U:G:64, U:G:64, D:G:64
++    arm64: Tmp, Tmp, Tmp
+     Tmp, Imm, Tmp
+ 
+ # A Scratch operand for the masked shift count, as for Lshift32 above.
+@@ -606,7 +618,7 @@ ppc64: RotateLeft64 U:G:64, U:G:64, D:G:64
+ 
+ Or32 U:G:32, U:G:32, ZD:G:32
+     Tmp, Tmp, Tmp
+-    arm64: BitImm, Tmp, Tmp
++    arm64 ppc64: BitImm, Tmp, Tmp
+     x86: Tmp, Addr, Tmp
+     x86: Addr, Tmp, Tmp
+ 
+@@ -2288,7 +2300,7 @@ x86_64 ppc64: VectorDotProduct U:F:128, U:F:128, D:F:128
+ 64 ppc64: VectorSwizzle U:F:128, U:F:128, D:F:128
+     Tmp, Tmp, Tmp
+ 
+-arm64: VectorSwizzle2 U:F:128, U:F:128, U:F:128, D:F:128
++arm64 ppc64: VectorSwizzle2 U:F:128, U:F:128, U:F:128, D:F:128
+     Tmp, Tmp*, Tmp, Tmp
+ 
+ 64 ppc64: VectorFusedMulAdd U:G:Ptr, U:F:128, U:F:128, U:F:128, D:F:128, S:F:128
+diff --git a/Source/JavaScriptCore/wasm/WasmOMGIRGenerator.cpp b/Source/JavaScriptCore/wasm/WasmOMGIRGenerator.cpp
+index ae42857..165b479 100644
+--- a/Source/JavaScriptCore/wasm/WasmOMGIRGenerator.cpp
++++ b/Source/JavaScriptCore/wasm/WasmOMGIRGenerator.cpp
+@@ -4311,25 +4311,7 @@ auto OMGIRGenerator::addSIMDExtmul(SIMDLaneOperation op, SIMDInfo info, Expressi
+ 
+ auto OMGIRGenerator::addSIMDShuffle(v128_t imm, ExpressionType a, ExpressionType b, ExpressionType& result) -> PartialResult
+ {
+-    // ppc64 takes the x86 route, not the ARM64 one. Both compute the same
+-    // shuffle; what differs is what each asks of the target.
+-    //
+-    // The ARM64 route emits ONE three-child VectorSwizzle over the pair
+-    // (a, b), which Air lowers through a register-pinned custom form --
+-    // B3LowerToAir's VectorSwizzle2 asserts isARM64() and pins q30/q31, and
+-    // Air::isVectorSwizzle2Valid() returns false off ARM64, so that form
+-    // would fail validation here even if it were declared.
+-    //
+-    // The x86 route emits TWO two-child swizzles and an Or, and relies on
+-    // just one property: the wasm rule that a swizzle index >= 16 selects
+-    // zero. vectorSwizzle() implements that directly with its vcmpgtub mask,
+-    // so this needs no index fixup -- fixupOutOfBoundsIndicesForSwizzle stays
+-    // isX86()-only on purpose.
+-    //
+-    // A single vpermr over a||b would be cheaper and is the natural POWER
+-    // lowering; it needs a ppc64 arm here plus a ppc64 branch in the Air
+-    // lowering, and is a perf item rather than a correctness one.
+-    if constexpr (isX86() || isPPC64()) {
++    if constexpr (isX86()) {
+         v128_t leftImm = imm;
+         v128_t rightImm = imm;
+         for (unsigned i = 0; i < 16; ++i) {
+@@ -4358,7 +4340,7 @@ auto OMGIRGenerator::addSIMDShuffle(v128_t imm, ExpressionType a, ExpressionType
+         return { };
+     }
+ 
+-    if constexpr (!isARM64())
++    if constexpr (!isARM64() && !isPPC64())
+         UNREACHABLE_FOR_PLATFORM();
+ 
+     Value* indexes = m_currentBlock->appendNew<Const128Value>(m_proc, origin(), imm);

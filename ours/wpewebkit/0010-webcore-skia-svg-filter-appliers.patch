@@ -1,0 +1,387 @@
+diff --git a/Source/WebCore/platform/SourcesSkia.txt b/Source/WebCore/platform/SourcesSkia.txt
+index aa34bd0..5fb0624 100644
+--- a/Source/WebCore/platform/SourcesSkia.txt
++++ b/Source/WebCore/platform/SourcesSkia.txt
+@@ -25,8 +25,10 @@ page/skia/MemoryReleaseSkia.cpp
+ 
+ platform/graphics/filters/skia/FEColorMatrixSkiaApplier.cpp
+ platform/graphics/filters/skia/FEComponentTransferSkiaApplier.cpp
++platform/graphics/filters/skia/FECompositeSkiaApplier.cpp
+ platform/graphics/filters/skia/FEDropShadowSkiaApplier.cpp
+ platform/graphics/filters/skia/FEGaussianBlurSkiaApplier.cpp
++platform/graphics/filters/skia/FEMorphologySkiaApplier.cpp
+ platform/graphics/filters/skia/SourceGraphicSkiaApplier.cpp
+ 
+ platform/graphics/skia/TransformationMatrixSkia.cpp
+diff --git a/Source/WebCore/platform/graphics/filters/FEComposite.cpp b/Source/WebCore/platform/graphics/filters/FEComposite.cpp
+index ff76b4b..e779889 100644
+--- a/Source/WebCore/platform/graphics/filters/FEComposite.cpp
++++ b/Source/WebCore/platform/graphics/filters/FEComposite.cpp
+@@ -35,6 +35,10 @@
+ #include "FECompositeCoreImageApplier.h"
+ #endif
+ 
++#if USE(SKIA)
++#include "FECompositeSkiaApplier.h"
++#endif
++
+ namespace WebCore {
+ 
+ Ref<FEComposite> FEComposite::create(const CompositeOperationType& type, float k1, float k2, float k3, float k4, DestinationColorSpace colorSpace)
+@@ -128,6 +132,8 @@ OptionSet<FilterRenderingMode> FEComposite::supportedFilterRenderingModes(Option
+ #if USE(CORE_IMAGE)
+     if (FECompositeCoreImageApplier::supportsCoreImageRendering(*this))
+         modes.add(FilterRenderingMode::Accelerated);
++#elif USE(SKIA)
++    modes.add(FilterRenderingMode::Accelerated);
+ #endif
+     return modes & preferredFilterRenderingModes;
+ }
+@@ -136,6 +142,10 @@ std::unique_ptr<FilterEffectApplier> FEComposite::createAcceleratedApplier() con
+ {
+ #if USE(CORE_IMAGE)
+     return FilterEffectApplier::create<FECompositeCoreImageApplier>(*this);
++#elif USE(SKIA)
++    if (m_type == CompositeOperationType::FECOMPOSITE_OPERATOR_ARITHMETIC)
++        return FilterEffectApplier::create<FECompositeSkiaApplier>(*this);
++    return FilterEffectApplier::create<FECompositeSoftwareApplier>(*this);
+ #else
+     return nullptr;
+ #endif
+@@ -145,7 +155,9 @@ std::unique_ptr<FilterEffectApplier> FEComposite::createSoftwareApplier() const
+ {
+     if (m_type != CompositeOperationType::FECOMPOSITE_OPERATOR_ARITHMETIC)
+         return FilterEffectApplier::create<FECompositeSoftwareApplier>(*this);
+-#if HAVE(ARM_NEON_INTRINSICS)
++#if USE(SKIA)
++    return FilterEffectApplier::create<FECompositeSkiaApplier>(*this);
++#elif HAVE(ARM_NEON_INTRINSICS)
+     return FilterEffectApplier::create<FECompositeNeonArithmeticApplier>(*this);
+ #else
+     return FilterEffectApplier::create<FECompositeSoftwareArithmeticApplier>(*this);
+diff --git a/Source/WebCore/platform/graphics/filters/FEMorphology.cpp b/Source/WebCore/platform/graphics/filters/FEMorphology.cpp
+index 04000b5..5e087f8 100644
+--- a/Source/WebCore/platform/graphics/filters/FEMorphology.cpp
++++ b/Source/WebCore/platform/graphics/filters/FEMorphology.cpp
+@@ -34,6 +34,10 @@
+ #include "FEMorphologyCoreImageApplier.h"
+ #endif
+ 
++#if USE(SKIA)
++#include "FEMorphologySkiaApplier.h"
++#endif
++
+ namespace WebCore {
+ 
+ Ref<FEMorphology> FEMorphology::create(MorphologyOperatorType type, float radiusX, float radiusY, DestinationColorSpace colorSpace)
+@@ -93,7 +97,7 @@ FloatRect FEMorphology::calculateImageRect(const Filter& filter, std::span<const
+ OptionSet<FilterRenderingMode> FEMorphology::supportedFilterRenderingModes(OptionSet<FilterRenderingMode> preferredFilterRenderingModes) const
+ {
+     OptionSet<FilterRenderingMode> modes = FilterRenderingMode::Software;
+-#if USE(CORE_IMAGE)
++#if USE(CORE_IMAGE) || USE(SKIA)
+     modes.add(FilterRenderingMode::Accelerated);
+ #endif
+     return modes & preferredFilterRenderingModes;
+@@ -103,6 +107,8 @@ std::unique_ptr<FilterEffectApplier> FEMorphology::createAcceleratedApplier() co
+ {
+ #if USE(CORE_IMAGE)
+     return FilterEffectApplier::create<FEMorphologyCoreImageApplier>(*this);
++#elif USE(SKIA)
++    return FilterEffectApplier::create<FEMorphologySkiaApplier>(*this);
+ #else
+     return nullptr;
+ #endif
+@@ -115,7 +121,11 @@ bool FEMorphology::resultIsAlphaImage(std::span<const Ref<FilterImage>> inputs)
+ 
+ std::unique_ptr<FilterEffectApplier> FEMorphology::createSoftwareApplier() const
+ {
++#if USE(SKIA)
++    return FilterEffectApplier::create<FEMorphologySkiaApplier>(*this);
++#else
+     return FilterEffectApplier::create<FEMorphologySoftwareApplier>(*this);
++#endif
+ }
+ 
+ static TextStream& operator<<(TextStream& ts, const MorphologyOperatorType& type)
+diff --git a/Source/WebCore/platform/graphics/filters/skia/FECompositeSkiaApplier.cpp b/Source/WebCore/platform/graphics/filters/skia/FECompositeSkiaApplier.cpp
+new file mode 100644
+index 0000000..33e1890
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/filters/skia/FECompositeSkiaApplier.cpp
+@@ -0,0 +1,80 @@
++/*
++ * Copyright (C) 2026 Omarchy PPC64LE Project.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "FECompositeSkiaApplier.h"
++
++#if USE(SKIA)
++
++#include "FEComposite.h"
++#include "FilterImage.h"
++#include "GraphicsContext.h"
++#include "ImageBuffer.h"
++#include "NativeImage.h"
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkCanvas.h>
++#include <skia/effects/SkImageFilters.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++#include <wtf/TZoneMallocInlines.h>
++
++namespace WebCore {
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(FECompositeSkiaApplier);
++
++bool FECompositeSkiaApplier::apply(const Filter&, std::span<const Ref<FilterImage>> inputs, FilterImage& result) const
++{
++    ASSERT(inputs.size() == 2);
++    auto& input = inputs[0].get();
++    auto& input2 = inputs[1].get();
++
++    RefPtr resultImage = result.imageBuffer();
++    RefPtr sourceImage = input.imageBuffer();
++    RefPtr sourceImage2 = input2.imageBuffer();
++    if (!resultImage || !sourceImage || !sourceImage2)
++        return false;
++
++    auto nativeImage = sourceImage->createNativeImageReference();
++    auto nativeImage2 = sourceImage2->createNativeImageReference();
++    if (!nativeImage || !nativeImage->platformImage() || !nativeImage2 || !nativeImage2->platformImage())
++        return false;
++
++    auto inRect = input.absoluteImageRectRelativeTo(result);
++    auto in2Rect = input2.absoluteImageRectRelativeTo(result);
++    auto skIn = nativeImage->platformImage();
++    auto skIn2 = nativeImage2->platformImage();
++
++    auto foreground = SkImageFilters::Image(skIn, SkRect::Make(skIn->bounds()), SkRect::MakeXYWH(inRect.x(), inRect.y(), inRect.width(), inRect.height()), { });
++    auto background = SkImageFilters::Image(skIn2, SkRect::Make(skIn2->bounds()), SkRect::MakeXYWH(in2Rect.x(), in2Rect.y(), in2Rect.width(), in2Rect.height()), { });
++    auto crop = SkIRect::MakeWH(result.absoluteImageRect().width(), result.absoluteImageRect().height());
++
++    SkPaint paint;
++    paint.setImageFilter(SkImageFilters::Arithmetic(m_effect->k1(), m_effect->k2(), m_effect->k3(), m_effect->k4(), false, WTF::move(background), WTF::move(foreground), crop));
++    resultImage->context().platformContext()->drawPaint(paint);
++    return true;
++}
++
++} // namespace WebCore
++
++#endif // USE(SKIA)
+diff --git a/Source/WebCore/platform/graphics/filters/skia/FECompositeSkiaApplier.h b/Source/WebCore/platform/graphics/filters/skia/FECompositeSkiaApplier.h
+new file mode 100644
+index 0000000..f7da85e
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/filters/skia/FECompositeSkiaApplier.h
+@@ -0,0 +1,46 @@
++/*
++ * Copyright (C) 2026 Omarchy PPC64LE Project.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include "FilterEffectApplier.h"
++#include <wtf/TZoneMalloc.h>
++
++namespace WebCore {
++
++class FEComposite;
++
++class FECompositeSkiaApplier final : public FilterEffectConcreteApplier<FEComposite> {
++    WTF_MAKE_TZONE_ALLOCATED(FECompositeSkiaApplier);
++    using Base = FilterEffectConcreteApplier<FEComposite>;
++
++public:
++    using Base::Base;
++
++private:
++    bool apply(const Filter&, std::span<const Ref<FilterImage>>, FilterImage&) const final;
++};
++
++} // namespace WebCore
+diff --git a/Source/WebCore/platform/graphics/filters/skia/FEMorphologySkiaApplier.cpp b/Source/WebCore/platform/graphics/filters/skia/FEMorphologySkiaApplier.cpp
+new file mode 100644
+index 0000000..90f53d4
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/filters/skia/FEMorphologySkiaApplier.cpp
+@@ -0,0 +1,85 @@
++/*
++ * Copyright (C) 2026 Omarchy PPC64LE Project.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#include "config.h"
++#include "FEMorphologySkiaApplier.h"
++
++#if USE(SKIA)
++
++#include "FEMorphology.h"
++#include "Filter.h"
++#include "FilterImage.h"
++#include "GraphicsContext.h"
++#include "ImageBuffer.h"
++#include "NativeImage.h"
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_BEGIN
++#include <skia/core/SkCanvas.h>
++#include <skia/effects/SkImageFilters.h>
++WTF_IGNORE_WARNINGS_IN_THIRD_PARTY_CODE_END
++#include <wtf/TZoneMallocInlines.h>
++
++namespace WebCore {
++
++WTF_MAKE_TZONE_ALLOCATED_IMPL(FEMorphologySkiaApplier);
++
++bool FEMorphologySkiaApplier::apply(const Filter& filter, std::span<const Ref<FilterImage>> inputs, FilterImage& result) const
++{
++    ASSERT(inputs.size() == 1);
++    auto& input = inputs[0].get();
++    if (m_effect->morphologyOperator() == MorphologyOperatorType::Unknown)
++        return false;
++
++    RefPtr resultImage = result.imageBuffer();
++    RefPtr sourceImage = input.imageBuffer();
++    if (!resultImage || !sourceImage)
++        return false;
++
++    auto nativeImage = sourceImage->createNativeImageReference();
++    if (!nativeImage || !nativeImage->platformImage())
++        return false;
++
++    auto radius = filter.resolvedSize({ m_effect->radiusX(), m_effect->radiusY() });
++    auto absoluteRadius = flooredIntSize(filter.scaledByFilterScale(radius));
++    if (absoluteRadius.width() < 0 || absoluteRadius.height() < 0)
++        return false;
++
++    auto inputOffsetWithinResult = input.absoluteImageRectRelativeTo(result).location();
++    auto* canvas = resultImage->context().platformContext();
++    if (absoluteRadius.isZero()) {
++        canvas->drawImage(nativeImage->platformImage(), inputOffsetWithinResult.x(), inputOffsetWithinResult.y());
++        return true;
++    }
++
++    SkPaint paint;
++    paint.setImageFilter(m_effect->morphologyOperator() == MorphologyOperatorType::Erode
++        ? SkImageFilters::Erode(absoluteRadius.width(), absoluteRadius.height(), nullptr)
++        : SkImageFilters::Dilate(absoluteRadius.width(), absoluteRadius.height(), nullptr));
++    canvas->drawImage(nativeImage->platformImage(), inputOffsetWithinResult.x(), inputOffsetWithinResult.y(), { }, &paint);
++    return true;
++}
++
++} // namespace WebCore
++
++#endif // USE(SKIA)
+diff --git a/Source/WebCore/platform/graphics/filters/skia/FEMorphologySkiaApplier.h b/Source/WebCore/platform/graphics/filters/skia/FEMorphologySkiaApplier.h
+new file mode 100644
+index 0000000..aa8c213
+--- /dev/null
++++ b/Source/WebCore/platform/graphics/filters/skia/FEMorphologySkiaApplier.h
+@@ -0,0 +1,46 @@
++/*
++ * Copyright (C) 2026 Omarchy PPC64LE Project.
++ *
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions
++ * are met:
++ * 1. Redistributions of source code must retain the above copyright
++ *    notice, this list of conditions and the following disclaimer.
++ * 2. Redistributions in binary form must reproduce the above copyright
++ *    notice, this list of conditions and the following disclaimer in the
++ *    documentation and/or other materials provided with the distribution.
++ *
++ * THIS SOFTWARE IS PROVIDED BY APPLE INC. ``AS IS'' AND ANY
++ * EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR
++ * PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL APPLE INC. OR
++ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
++ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
++ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
++ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY
++ * OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
++ * (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
++ * OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
++ */
++
++#pragma once
++
++#include "FilterEffectApplier.h"
++#include <wtf/TZoneMalloc.h>
++
++namespace WebCore {
++
++class FEMorphology;
++
++class FEMorphologySkiaApplier final : public FilterEffectConcreteApplier<FEMorphology> {
++    WTF_MAKE_TZONE_ALLOCATED(FEMorphologySkiaApplier);
++    using Base = FilterEffectConcreteApplier<FEMorphology>;
++
++public:
++    using Base::Base;
++
++private:
++    bool apply(const Filter&, std::span<const Ref<FilterImage>>, FilterImage&) const final;
++};
++
++} // namespace WebCore

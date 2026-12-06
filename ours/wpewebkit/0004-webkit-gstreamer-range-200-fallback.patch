@@ -1,0 +1,84 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: [PATCH] WebCore/GStreamer: fall back cleanly when HTTP Range receives 200 OK
+
+Some CDNs (e.g. Cloudflare R2 on omarchy.org/music/*.mp3) respond with
+HTTP/2 200 OK (full body) instead of 206 Partial Content when GStreamer
+probes/seeks an <audio> resource with a Range header. Previously
+WebKitWebSourceGStreamer aborted playback immediately with
+"Received unexpected 200 HTTP status code for range request".
+
+Skip the requested prefix bytes (bytesToSkip) when a Range request
+receives httpStatus200OK, honoring stopPosition bounds cleanly.
+---
+--- a/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
++++ b/Source/WebCore/platform/graphics/gstreamer/WebKitWebSourceGStreamer.cpp
+@@ -119,6 +119,7 @@
+         // (An initial seek is also guaranteed by basesrc.)
+         unsigned requestNumber { 1 };
+         uint64_t requestedPosition { 0 };
++        uint64_t bytesToSkip { 0 };
+         uint64_t stopPosition { UINT64_MAX };
+ 
+         bool isRequestPending { true };
+@@ -272,6 +273,7 @@
+ 
+     // Reset request state. Any previous request has been cancelled at this point.
+     members->wasResponseReceived = false;
++    members->bytesToSkip = 0;
+     members->doesHaveEOS = false;
+     members->downloadStartTime = WallTime::nan();
+     members->totalDownloadedBytes = 0; // Resetted for each request, used to estimate download speed.
+@@ -1081,8 +1083,11 @@
+     }
+ 
+     if (members->requestedPosition) {
+-        // Seeking ... we expect a 206 == PARTIAL_CONTENT
+-        if (response.httpStatusCode() != httpStatus206PartialContent) {
++        // Seeking ... we expect a 206 == PARTIAL_CONTENT, though some CDNs (e.g. Cloudflare R2) reply 200 OK with the full body.
++        if (response.httpStatusCode() == httpStatus200OK) {
++            GST_DEBUG_OBJECT(src.get(), "R%u: Received 200 OK for range request at %" G_GUINT64_FORMAT ", skipping prefix bytes", m_requestNumber, members->requestedPosition);
++            members->bytesToSkip = members->requestedPosition;
++        } else if (response.httpStatusCode() != httpStatus206PartialContent) {
+             // Range request completely failed.
+             GST_ELEMENT_ERROR(src.get(), RESOURCE, READ, ("R%u: Received unexpected %d HTTP status code for range request", m_requestNumber, response.httpStatusCode()), (nullptr));
+             members->doesHaveEOS = true;
+@@ -1191,7 +1196,30 @@
+         members->downloadStartTime = WallTime::now();
+     }
+ 
+-    int length = data.size();
++    auto dataSpan = data.span();
++    if (members->bytesToSkip) {
++        if (dataSpan.size() <= members->bytesToSkip) {
++            members->bytesToSkip -= dataSpan.size();
++            return;
++        }
++        dataSpan = dataSpan.subspan(members->bytesToSkip);
++        members->bytesToSkip = 0;
++    }
++
++    if (members->stopPosition != UINT64_MAX) {
++        uint64_t remaining = members->stopPosition > members->readPosition ? members->stopPosition - members->readPosition : 0;
++        if (dataSpan.size() > remaining)
++            dataSpan = dataSpan.first(remaining);
++    }
++
++    int length = dataSpan.size();
++    if (!length) {
++        if (members->stopPosition != UINT64_MAX && members->readPosition >= members->stopPosition) {
++            members->doesHaveEOS = true;
++            members->responseCondition.notifyOne();
++        }
++        return;
++    }
+     GST_LOG_OBJECT(src.get(), "R%u: Have %d bytes of data", m_requestNumber, length);
+ 
+     members->readPosition += length;
+@@ -1201,7 +1229,6 @@
+         gst_structure_new("webkit-network-statistics", "read-position", G_TYPE_UINT64, members->readPosition, "size", G_TYPE_UINT64, members->size.value_or(0), nullptr)));
+ 
+     checkUpdateBlocksize(length);
+-    auto dataSpan = data.span();
+     GstBuffer* buffer = gstBufferNewWrappedFast(fastMemDup(dataSpan.data(), dataSpan.size()), length);
+     gst_adapter_push(members->adapter.get(), buffer);
+ 
