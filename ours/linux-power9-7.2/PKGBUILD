@@ -1,14 +1,15 @@
-# linux-power9-7.2 -- Linux 7.2.9 kept beside linux-power9 7.3 for nova-core.
+# linux-power9-7.2 -- Linux 7.2.15 kept beside linux-power9 7.3 for nova-core.
 #
 # 7.3's nova-core asks for NVIDIA GSP firmware in a new format
 # (nvidia/<chip>/gsp/*.tlv) that no linux-firmware release ships yet (20261019
 # has only the .bin firmware), so on 7.3 nova cannot start a Turing-or-newer
 # card's GSP. 7.2's nova-core loads the .bin files linux-firmware does ship.
-# This is the same 7.2.9 recipe linux-power9 last built (packaging 3d5aa41f,
+# This is the 7.2.9 recipe linux-power9 last built (packaging 3d5aa41f,
 # squashfs zstd/lz4 included) under its own pkgbase, so it installs beside the
 # 7.3 kernel with its own /boot/vmlinuz-linux-power9-7.2 and its own petitboot
-# entry. 7.2 is end-of-life (7.2.15 was its last release): this gets no
-# security fixes. Drop it once linux-firmware ships the .tlv firmware.
+# entry. 7.2 is end-of-life: 7.2.15 (2026-11-01) is its last release, and this
+# recipe moved to it once (pkgrel 1) and stays there. Drop it once
+# linux-firmware ships the .tlv firmware (20261124 still does not).
 #
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 # ppc64le: Omarchy ppc64le -- see README.md.  The POWER9 kernel: mainline
@@ -32,7 +33,7 @@
 # the other with `_pagesize=64k makepkg` (README.md, "Building both").
 _pagesize=${_pagesize:-4k}
 
-_kernver=7.2.9
+_kernver=7.2.15
 
 case "$_pagesize" in
   4k)
@@ -46,7 +47,7 @@ case "$_pagesize" in
   64k)
     pkgbase=linux-power9-7.2-64k
     _config=config.64k
-    # CONFIG_LOCALVERSION="-64k" makes kernelrelease 7.2.2-64k; pacman has
+    # CONFIG_LOCALVERSION="-64k" makes kernelrelease 7.2.15-64k; pacman has
     # no '-' in pkgver, hence the underscore.  prepare() asserts the two
     # still agree, so a config edit cannot silently rename the package.
     pkgver=${_kernver}_64k
@@ -63,7 +64,7 @@ for _p in "${_extra[@]}"; do pkgname+=("$pkgbase-$_p"); done
 # the 4K package had already reached 7.2.2-21 under the old flow and
 # repo-publish.sh refuses a same-version rebuild with different contents.
 # Bump it for every change to this directory -- README.md, "Versioning".
-pkgrel=2
+pkgrel=1
 pkgdesc='Linux 7.2 (nova-core fallback, end-of-life)'
 url='https://www.kernel.org/'
 arch=(powerpc64le)
@@ -101,10 +102,15 @@ source=("https://cdn.kernel.org/pub/linux/kernel/v${_kernver%%.*}.x/linux-$_kern
         # 0006 (eeh pci_rescan_remove_lock self-deadlock) dropped at 7.2.9:
         # upstream eeh_rmv_device() no longer takes the lock around
         # pci_stop_and_remove_bus_device(), so the patch is obsolete.
+        # 0002 (syscall_exit_restart() returns the accumulated exit_result)
+        # dropped at 7.2.15, as linux-power9 dropped it at 7.3.5: 7.2.15's
+        # syscall_exit_restart() already returns regs->exit_result, and the
+        # hunk only applied with fuzz 2, at the end of syscall_exit_prepare(),
+        # where it returned regs->exit_result right after setting it to ret --
+        # the same value on PPC64.  0005 applies without it, unchanged.
         # Applied in this order.  0003 depends on 0001 (it edits the block
-        # 0001 adds) and 0005 depends on 0002 being in place first.
+        # 0001 adds).
         0001-xhci-pci-no-64bit-dma-for-amd-promontory19-43fc.patch
-        0002-powerpc-syscall_exit_restart-return-accumulated-exit_result.patch
         0003-xhci-pci-trb-overfetch-for-amd-promontory19-43fc.patch
         0004-powerpc-syscall-keep-seccomp-ptrace-return-value-when-syscall-skipped.patch
         0005-powerpc-interrupt-clear-exit_flags-before-irqentry_exit-exit-work.patch
@@ -133,9 +139,8 @@ source=("https://cdn.kernel.org/pub/linux/kernel/v${_kernver%%.*}.x/linux-$_kern
         # are one fixed list and the two builds share a source cache.
         config.4k
         config.64k)
-sha256sums=('b4c5dfbe51a364a6c7f03869200f88c8e1f77403539005f14b7fc6bc91b8d8ba'
+sha256sums=('d0f6b1d7324c937ccaeb5c4ca7084bfcf71db2edb3e2d3a31f0ad83a681809ab'
             '966e5fe6696603044769a3b7781e084aacb262faf7b32c57016504e865989f08'
-            '84cf2930d34a9523f952d5d3311f0a2df6ce26166fa9d850d3c1630b0d5bf63e'
             '598c846855ed395f496266a022cc8c3ae95143562f152344269932a5e1945356'
             '6989363b6cf739e25d9283734bbec68d949f27629c8f44cf560565e5a54c84bf'
             '894d71341824ead1a454ea70d112b45d34cd4c4aa057d4495a133c8cccd44755'
@@ -144,8 +149,8 @@ sha256sums=('b4c5dfbe51a364a6c7f03869200f88c8e1f77403539005f14b7fc6bc91b8d8ba'
             '71e86c5b38cb2171c021765c2cf976a61e1787a21f18894f5dcf5b58ddd31b59'
             '01a8bb6f4a50d07e1d3263d50bc47a0d0aa1b1e7b77e2b542f6a2cdd216a41a0'
             '7a8f8d3de7e95af5bf8761a0a361b25883190c03e7694f561f01fc9d5de0bdf8'
-            '2a7c909097b7d299cc0b27325d5265731c71ebb74ec41a36d932f04897ea35e6'
-            'e5a3a9569084557ce959df0c6c07f0a00b0505f65f0d7d1e2bf6e567d13359a7'
+            '2355c0102bc97c6abff23e5250705b63c1ee5eacf353f848adc09072340a9edf'
+            '9669752eb80a99aa157f2938c7f175cac321ac776ba537ec101e487ec989e895'
 )
 
 # Reproducible-ish build stamps.  The old flow inherited whatever the shell
