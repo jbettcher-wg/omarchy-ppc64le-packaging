@@ -1,12 +1,21 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Levente Polyak <anthraxx[at]archlinux[dot]org>
 # Maintainer: Frederik Schwan <freswa at archlinux dot org>
 # Contributor: Guillaume ALAUX <guillaume@archlinux.org>
 
 # TODO add test, see about packaging jtreg and using it here
 
-# zero builds take a while
-apb_output_timeout=7200
+# ppc64le: Omarchy -- Arch's recipe, ported with as little change as it takes
+# (the same changes as java25-openjdk).
+#   - Boot JDK: 21 boots from 21. Until this is in the pool, that is Arch
+#     POWER's jdk21-openjdk, a one-time seed; makedepends names it, because
+#     bq's stage-deps drops the version from java-environment=21.
+#   - pandoc does not exist on POWER; without it the man pages are not
+#     generated, and package() already installs only those that exist.
+#   - --build=${CHOST} and the server VM with zgc and shenandoahgc, as Arch
+#     POWER configures it on ppc64le.
+#   - OpenJDK's make runs its own job count; it follows makepkg's -j here so
+#     bq's budget holds. bq's ccache symlinks come off PATH for configure,
+#     which rejects them, and --enable-ccache replaces them.
 
 pkgbase=java21-openjdk
 pkgname=(
@@ -19,16 +28,15 @@ pkgname=(
 # on a majorver change, don't forget to update the misc files that come along this PKGBUILD
 _majorver=21
 _minorver=0
-_securityver=11
-_updatever=10
+_securityver=13.1
+_updatever=2
 pkgver=${_majorver}.${_minorver}.${_securityver}.u${_updatever}
 pkgrel=1
  _git_tag=jdk-${_majorver}.${_minorver}.${_securityver}+${_updatever}
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=('x86_64' powerpc64le)
 url='https://openjdk.java.net/'
 license=('LicenseRef-Java')
 makedepends=(
-  'java-environment=21'
   alsa-lib
   bash
   cpio
@@ -55,11 +63,14 @@ makedepends=(
   zip
 )
 makedepends_x86_64=(
+  'java-environment=21'
   pandoc
+)
+makedepends_powerpc64le=(
+  jdk21-openjdk
 )
 # https://bugs.openjdk.org/browse/JDK-8340215
 options=(
-  !ccache
   !lto
 )
 source=(
@@ -67,27 +78,22 @@ source=(
   freedesktop-java.desktop
   freedesktop-jconsole.desktop
   freedesktop-jshell.desktop
-  ppc64-elfv2.patch
 )
-sha256sums=('18edf62aa95c99325725475c0ad5621d8de61f4c84fdb8d2b7efd015a6de8e42'
+sha256sums=('2f00670ffe781881c6fdb60f49ecdfd12a6c0f5e2943b94d17b1f4bc714397f9'
             '72111743ab6ab36854b0c85a504172983715d0798fce10bc4e35689b7d15fd93'
             '8ecdf5c1605bafa58b3f7da615e6d8d3d943e3a2d3831930d6efa7815aacce07'
-            '50fc0d677489b73d549df2f08d759d5f057f200adbbab83ea5e87456152ee03e'
-            'ec2f8d27c9c519c3d895da0f60e84e6c1679dc18b9e4ac824b7e7c0cd886b719')
+            '50fc0d677489b73d549df2f08d759d5f057f200adbbab83ea5e87456152ee03e')
 
 case "${CARCH}" in
   x86_64) _JARCH='x86_64';;
-  i686)   _JARCH='x86';;
   riscv64)_JARCH='riscv64';;
   aarch64)_JARCH='aarch64';;
-  powerpc64le) _JARCH=ppc64le; _DOC_ARCH=ppc64le; _JVM_TYPE=server ;;
-  powerpc64) _JARCH=ppc64; _DOC_ARCH=ppc; _JVM_TYPE=server ;;
-  powerpc) _JARCH=ppc; _DOC_ARCH=ppc; _JVM_TYPE=zero ;;
+  powerpc64le) _JARCH='ppc64le';;
 esac
 
 _jvmdir=/usr/lib/jvm/java-${_majorver}-openjdk
 _jdkdir=jdk${_majorver}u-${_git_tag//+/-}
-_imgdir=${_jdkdir}/build/linux-${_JARCH}-${_JVM_TYPE}-release/images
+_imgdir=${_jdkdir}/build/linux-${_JARCH}-server-release/images
 
 _nonheadless=(
   lib/libawt_xawt.so
@@ -114,11 +120,6 @@ _commondeps=(
   nss
 )
 
-prepare() {
-  cd ${_jdkdir}
-  patch -Np0 -i ${srcdir}/ppc64-elfv2.patch
-}
-
 build() {
   cd ${_jdkdir}
 
@@ -136,8 +137,8 @@ build() {
   # /usr/bin/ld: /build/java-openjdk/src/jdk17u-jdk-17.0.3-2/build/linux-x86_64-server-release/hotspot/variant-server/libjvm/objs/zPhysicalMemory.o: in function `ZList<ZMemory>::~ZList()':
   # /build/java-openjdk/src/jdk17u-jdk-17.0.3-2/src/hotspot/share/gc/z/zList.hpp:54: undefined reference to `ZListNode<ZMemory>::~ZListNode()'
   # collect2: error: ld returned 1 exit status
-  _CFLAGS=${CFLAGS/-fexceptions/}
-  _CXXFLAGS=${CXXFLAGS/-fexceptions/}
+  _CFLAGS=${_CFLAGS/-fexceptions/}
+  _CXXFLAGS=${_CXXFLAGS/-fexceptions/}
 
   # CFLAGS, CXXFLAGS and LDFLAGS are ignored as shown by a warning
   # in the output of ./configure unless used like such:
@@ -149,23 +150,29 @@ build() {
   unset CXXFLAGS
   unset LDFLAGS
 
-  case "${CARCH}" in
-    x86_64)
-      JVM_FEATURES="--with-jvm-features=zgc,shenandoahgc"
-      ;;
-    powerpc)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-variants=zero"
-      ;;
-    powerpc64)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-variants=server"
-      _CLFAGS+=' -DABI_ELFv2'
-      ;;
-    powerpc64le)
-      JVM_FEATURES="--build=${CHOST} --with-jvm-features=zgc,shenandoahgc --with-jvm-variants=server"
-      ;;
-    *)
-      JVM_FEATURES=""
-  esac
+  if check_option "lto" "y"; then
+    jvm_features="zgc,shenandoahgc,link-time-opt"
+  else
+    jvm_features="zgc,shenandoahgc"
+  fi
+
+  # Name the boot JDK outright: bq's sysroot never runs the archlinux-java
+  # hook, and the host's other JDKs are visible under /usr/lib/jvm too.
+  local _ppc64le_opts=()
+  if [[ ${CARCH} = powerpc64le ]]; then
+    _ppc64le_opts=(
+      --build="${CHOST}"
+      --with-boot-jdk=/usr/lib/jvm/java-21-openjdk
+    )
+    [[ -n ${MAKEFLAG_J} ]] && _ppc64le_opts+=(--with-jobs="${MAKEFLAG_J}")
+    # configure refuses a compiler that is a ccache symlink, which is how bq
+    # provides ccache; take it off PATH and use OpenJDK's own ccache support.
+    if [[ :$PATH: == *:/usr/lib/ccache/bin:* ]]; then
+      PATH=$(tr ':' '\n' <<<"$PATH" | grep -vx /usr/lib/ccache/bin | paste -sd:)
+      export PATH
+      command -v ccache >/dev/null && _ppc64le_opts+=(--enable-ccache)
+    fi
+  fi
 
   bash configure \
     --with-version-build="${_updatever}" \
@@ -181,11 +188,12 @@ build() {
     --with-lcms=system \
     --with-zlib=system \
     --with-harfbuzz=system \
+    --with-jvm-features="${jvm_features}" \
     --with-native-debug-symbols=internal \
     --enable-unlimited-crypto \
     --disable-warnings-as-errors \
-    --with-vendor-name="Arch POWER" \
-    ${JVM_FEATURES}
+    --with-vendor-name="Arch Linux" \
+    "${_ppc64le_opts[@]}"
 
   make images legacy-jre-image docs
 
