@@ -22,7 +22,9 @@ installed', not 'no build'") with:
 Also, from ppc64le-native-dev, which is merged into that branch: 693205f08
 (development environments from native packages), 47a1b4813 and 7c4c554e7
 (VS Code, Cursor, ChatGPT and Chrome built on each machine, with an omarchy
-update step) and 41021f959 (kernel headers with the Xbox driver). All with:
+update step) and 41021f959 (kernel headers with the Xbox driver).
+Also 21caf6430 (signed Omarchy repositories on POWER; the installer's
+pool and Arch POWER fallback markers). All with:
 
     git diff v4.5.0..ppc64le-platform -- bin/
 
@@ -40,6 +42,53 @@ index e5d1a8087..baadbfa42 100755
 +  export POWERARM_HOSTSHELL="${POWERARM_HOSTSHELL:-1}"
 +fi
  exec "$agent_binary" "$@"
+diff --git a/bin/omarchy-apply-pacman b/bin/omarchy-apply-pacman
+index 7e7c7dc66..423baad65 100755
+--- a/bin/omarchy-apply-pacman
++++ b/bin/omarchy-apply-pacman
+@@ -47,6 +47,27 @@ esac
+ # Each platform has its own channel templates (install/helpers/pacman.sh).
+ source "$OMARCHY_PATH/install/helpers/pacman.sh"
+ platform=$(omarchy-hw-platform)
++# POWER: the installer's choice of pool and of Arch POWER as a fallback,
++# written into the target as plain-text markers (like region; never sourced).
++# The POWER9 pool is opt-in, so a marker beats the CPU; a system installed
++# before the markers keeps what the CPU picks, and the fallback.
++arch_power_fallback=yes
++if [[ $platform == ppc64le || $platform == ppc64le-power9 ]]; then
++  if [[ -e $etc/omarchy/pacman-platform ]]; then
++    platform=$(<"$etc/omarchy/pacman-platform")
++    case "$platform" in
++      ppc64le|ppc64le-power9) ;;
++      *) echo "Unsupported pacman platform marker: $platform (expected ppc64le or ppc64le-power9)" >&2; exit 1 ;;
++    esac
++  fi
++  if [[ -e $etc/omarchy/arch-power-fallback ]]; then
++    arch_power_fallback=$(<"$etc/omarchy/arch-power-fallback")
++    case "$arch_power_fallback" in
++      yes|no) ;;
++      *) echo "Unsupported Arch POWER fallback marker: $arch_power_fallback (expected yes or no)" >&2; exit 1 ;;
++    esac
++  fi
++fi
+ templates=$(omarchy_pacman_templates "$platform")
+ if [[ ! -f $templates/pacman-$channel.conf || ! -f $templates/mirrorlist-$channel ]]; then
+   echo "Omarchy has no $channel channel for $platform." >&2
+@@ -66,6 +87,14 @@ fi
+ if [[ $region == "global" || $platform != "x86" ]]; then
+   cp "$templates/pacman-$channel.conf" "$staging/pacman.conf"
+   cp "$templates/mirrorlist-$channel" "$staging/mirrorlist"
++  # Without the fallback, Arch POWER's two repositories go: every section from
++  # [base-any] or [base] to the next one.
++  if [[ $arch_power_fallback == no ]]; then
++    awk '/^\[/ { skip = ($0 == "[base-any]" || $0 == "[base]") } !skip' \
++      "$templates/pacman-$channel.conf" > "$staging/pacman.conf"
++    ! grep -qxE '\[(base|base-any)\]' "$staging/pacman.conf" ||
++      { echo "Could not leave Arch POWER's repositories out of pacman.conf" >&2; exit 1; }
++  fi
+ else
+   profile="$OMARCHY_PATH/default/regions/$region/pacman"
+   for fragment in "omarchy-$channel.prepend" "mirrorlist-$channel.prepend"; do
 diff --git a/bin/omarchy-dev-env-packages b/bin/omarchy-dev-env-packages
 new file mode 100755
 index 000000000..96d39f421

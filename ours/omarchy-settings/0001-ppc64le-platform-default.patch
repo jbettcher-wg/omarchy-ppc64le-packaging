@@ -13,7 +13,9 @@ builds") with:
 
 Also, from ppc64le-native-dev, which is merged into that branch: 61aa97c60
 (hide what POWER cannot run) and 62ea3f237 (hide what is not ready; ours only,
-not for upstream). All with:
+not for upstream).
+Also 21caf6430 (signed Omarchy repositories on POWER; the installer's
+pool and Arch POWER fallback markers). All with:
 
     git diff v4.5.0..ppc64le-platform -- default/
 
@@ -917,10 +919,10 @@ index 000000000..3084f3109
 +Server = https://repo.archlinuxpower.org/base/$arch
 diff --git a/default/pacman/ppc64le-power9/pacman-stable.conf b/default/pacman/ppc64le-power9/pacman-stable.conf
 new file mode 100644
-index 000000000..e17f1cf8a
+index 000000000..780f0786c
 --- /dev/null
 +++ b/default/pacman/ppc64le-power9/pacman-stable.conf
-@@ -0,0 +1,38 @@
+@@ -0,0 +1,39 @@
 +# See the pacman.conf(5) manpage for option and repository directives
 +# Arch POWER provides the ppc64le repositories used below.
 +
@@ -944,14 +946,15 @@ index 000000000..e17f1cf8a
 +# pacman searches repositories in the order defined here. The POWER9 builds come
 +# first and the POWER8-legal baseline after them: pacman takes the first
 +# repository carrying a name, so the POWER9 build wins where one exists and the
-+# baseline fills in the rest. Neither is signed yet, so signatures are checked
-+# where present rather than required.
++# baseline fills in the rest. Both are signed with the key
++# omarchy-ppc64le-keyring carries, and every database entry embeds its
++# signature.
 +[omarchy-power9]
-+SigLevel = Optional TrustAll
++SigLevel = Required DatabaseOptional
 +Server = https://omappc64le.download/omarchy-power9
 +
 +[omarchy-ppc64le]
-+SigLevel = Optional TrustAll
++SigLevel = Required DatabaseOptional
 +Server = https://omappc64le.download/omarchy-ppc64le
 +
 +[base-any]
@@ -968,10 +971,10 @@ index 000000000..3084f3109
 +Server = https://repo.archlinuxpower.org/base/$arch
 diff --git a/default/pacman/ppc64le/pacman-stable.conf b/default/pacman/ppc64le/pacman-stable.conf
 new file mode 100644
-index 000000000..5b9d2e9a9
+index 000000000..bb02bd7c1
 --- /dev/null
 +++ b/default/pacman/ppc64le/pacman-stable.conf
-@@ -0,0 +1,33 @@
+@@ -0,0 +1,34 @@
 +# See the pacman.conf(5) manpage for option and repository directives
 +# Arch POWER provides the ppc64le repositories used below.
 +
@@ -994,10 +997,11 @@ index 000000000..5b9d2e9a9
 +
 +# pacman searches repositories in the order defined here. Omarchy's ppc64le
 +# repository comes first, as [omarchy] does on x86_64, so a package it also
-+# publishes is installed from it. Its packages are not signed yet, so its
-+# signatures are checked where present rather than required.
++# publishes is installed from it. Its packages are signed with the key
++# omarchy-ppc64le-keyring carries, and every database entry embeds its
++# signature.
 +[omarchy-ppc64le]
-+SigLevel = Optional TrustAll
++SigLevel = Required DatabaseOptional
 +Server = https://omappc64le.download/omarchy-ppc64le
 +
 +[base-any]
