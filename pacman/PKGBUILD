@@ -3,7 +3,7 @@
 
 pkgname=pacman
 pkgver=7.1.0.r9.g54d9411
-pkgrel=4.2
+pkgrel=4.3
 # use annotated tag and patch level commit from release branch (can be empty for no patches)
 _git_tag=7.1.0
 _git_patch_level_commit=54d94116164b0b2202c6061c4a59c6f3e70820d8
@@ -143,9 +143,11 @@ _power_confs() {
   grep -q target-cpu "$srcdir/rust.conf" ||
     sed -i "s/^RUSTFLAGS=\"/&-C target-cpu=pwr${cpu#power} /" "$srcdir/rust.conf"
 
-  # The pools first, then Arch POWER for what they do not carry yet. The
-  # pools are unsigned until package signing rolls out (PackageNever: a
-  # missing .sig on R2 returns a 404 page larger than pacman accepts).
+  # The pools first, then Arch POWER for what they do not carry yet. Both
+  # pools are signed with the key omarchy-ppc64le-keyring carries (base
+  # requires it), and every db entry embeds its signature, so pacman never
+  # asks R2 for a .sig (a missing one returns a 404 page larger than pacman
+  # accepts, which is why the pools used PackageNever while unsigned).
   local p9='#'
   [[ $cpu == power9 ]] && p9=
   cat > "$srcdir/omarchy-repos" <<EOF
@@ -153,11 +155,11 @@ _power_confs() {
 # [omarchy-power9] holds POWER9-tuned builds and is opt-in: listed above
 # the baseline pool, its build wins where both carry a package.
 ${p9}[omarchy-power9]
-${p9}SigLevel = PackageNever DatabaseOptional TrustAll
+${p9}SigLevel = Required DatabaseOptional
 ${p9}Server = https://omappc64le.download/omarchy-power9
 
 [omarchy-ppc64le]
-SigLevel = PackageNever DatabaseOptional TrustAll
+SigLevel = Required DatabaseOptional
 Server = https://omappc64le.download/omarchy-ppc64le
 
 # Arch POWER, for what the pools above do not carry yet.
