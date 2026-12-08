@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer: Jan Alexander Steffens (heftig) <heftig@archlinux.org>
 # Contributor: Jan de Groot <jgc@archlinux.org>
 # Contributor: Tom Newsom <Jeepster@gmx.co.uk>
@@ -8,11 +7,11 @@ pkgname=(
   glibmm-2.68
   glibmm-2.68-docs
 )
-pkgver=2.88.0
+pkgver=2.90.0
 pkgrel=1
 pkgdesc="C++ bindings for GLib"
 url="https://www.gtkmm.org/"
-arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
+arch=(x86_64 powerpc64le)
 license=(LGPL-2.1-or-later)
 depends=(
   glib2
@@ -25,6 +24,7 @@ depends=(
 makedepends=(
   clang
   git
+  libsigc++-3.0-docs
   meson
   mm-common
   perl-xml-parser
@@ -32,7 +32,7 @@ makedepends=(
 checkdepends=(glib-networking)
 options=(!emptydirs)
 source=("git+https://gitlab.gnome.org/GNOME/glibmm.git#tag=$pkgver")
-b2sums=('5d14ddc6ca064d8352d0a9691f83946af223eeb74b7fff327f5c3d5838626dae1f314022622bd528e67c3f2ef7983e705e0f3fbd5e4e33d377ba94210f2919a7')
+b2sums=('f929f28a4b97024e54c3ae593a69abbe4a3ce971b3954c4ffa4bbd9325dece3e70bcbcbfa7a7e53186c57f29297fff202f5c2f5e4377703c8ad20c50c52d074a')
 
 prepare() {
   cd glibmm
@@ -53,9 +53,9 @@ check() {
 
 package_glibmm-2.68() {
   depends+=(libsigc-3.0.so)
-  provides=(libglibmm-2.68.so)
+  provides=(libg{lib,io}mm-2.68.so)
 
-  meson install -C build --destdir "$pkgdir"
+  meson install -C build --no-rebuild --destdir "$pkgdir"
 
   # Split -docs
   mkdir -p docs/usr/share
