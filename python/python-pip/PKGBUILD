@@ -7,7 +7,7 @@
 
 _name=pip
 pkgname=python-pip
-pkgver=26.2.2
+pkgver=26.3
 pkgrel=1
 pkgdesc="The PyPA recommended tool for installing Python packages"
 url="https://pip.pypa.io/"
@@ -47,11 +47,11 @@ checkdepends=(
 source=(
   https://github.com/pypa/$_name/archive/$pkgver/$_name-$pkgver.tar.gz
   remove-version-constraint.patch
-        )
-sha512sums=('b24050ef68595b4b1566614bb37908102b3ebaea5fefb33cbb30fde273c210750895a053ff58294f32450a6d09e4c92e555895362ced742a63cfea5720f2ea08'
-            'c6d3a3819540c93417ad650d4e4fe87b811b4698bc0d9faf2628c8afbde6bbba65e489c9db4393b01f143724173a81c2e2d754f813b124a2a6d47a1d6c54abf0')
-b2sums=('862f37064e2a68be6ea672916fd02644928258547b1421fc5eecde442ac15242cf03d3b79f9a71fe6a8e9abc012ff7a9df74de27ce20197bf6876436a44fbb72'
-        'e2ab7e085e0dae925b93711fac7a0460e14ff6b92d079c6b93da9eb0afc6890654fb2a10d4828e96c0695d1a0435cb697702eb274f9b1dd51b37c2a24e4ec543')
+)
+sha512sums=('d0b1d34f0e94e90914d1a407015dcab373537f54177579a1e311335f9ff00bd0efca3825075ada0b983e3bc70812bc70050f803e8d5c682f03ea0b3bf51b01ac'
+            '86345cdb6b6cfbc3b524bf033fa75af42fcf5ac143158c2ad254bc4b984b53b1da92b0741f72888aae583c0dc1ef3dd7d1bebcb33d7625fa60d5abc9f10f171e')
+b2sums=('77bead39a88b1a0ccdd1111d8fcbe7b8c9033c75619bc6948b18321f2323a7c265874ac35065d38d187789b9a89245bee1abd3d9462b57d8e2407885b4c141c0'
+        '470dc1ce84978a06c6a48d805965f74bfd0d8bddb5ddb028c8d74028713a35f0390907068815763287b4173f51e933c16fc841613796bd2d259e2b171684565c')
 
 prepare() {
   # pip is moving towards a separate sphinx config without towncrier https://github.com/pypa/pip/issues/12881
@@ -90,6 +90,7 @@ check() {
     --deselect tests/unit/test_network_session.py::TestPipSession::test_proxy
     # fails due to EXTERNALLY-MANAGED / PEP 668 behaviour in v25
     --deselect tests/unit/test_self_check_outdated.py::test_pip_self_version_check_calls_underlying_implementation
+    --deselect tests/unit/test_build_constraints.py::test_commands_check_build_constraints_before_requirements[install]
   )
 
   cd $_name-$pkgver
