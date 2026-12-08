@@ -9,8 +9,8 @@
 # Contributor: TIanyi Cui <tianyicui@gmail.com>
 
 pkgname=nodejs
-pkgver=26.13.1
-pkgrel=2.1
+pkgver=26.14.0
+pkgrel=2
 pkgdesc='Evented I/O for V8 javascript ("Current" release)'
 arch=('x86_64' powerpc64le)
 url='https://nodejs.org/'
@@ -50,7 +50,7 @@ source=("git+https://github.com/nodejs/node.git#tag=v$pkgver?signed"
         revert-drop-power8-support-part-2.patch
         ppc64le-spin-yield-restore-priority.patch)
 
-sha512sums=('97ceb89eac6ac162949ed18bc6b8c11043e3e1327695e28d541ea90978fed737c8ab4890e1bb19d1512b72f7db3a4f2a69588c63cb843d363827182899c43af5'
+sha512sums=('74f1ace810901dd02311ef7deac5aa04628cbd434efdd64e27a2ed066dd42a6d878f18ff2c54cf9c0c3814b07db9e564707703bf1a66695267abbdc78408c086'
             '7d77ee31d1f5959c278da8c06303e7720c62b6aea503dbd154cfec614c74325f868a852d23269f921022a32eb93b38ce7ed6e4338511b2a3b5227ee74e7f5722'
             '1ccf576c49e0f508bd1c6854f5255a761985e774bc43b216a3654f951febef8348db44c3fb28a24ea8c959fb0c6eb5b558accf0f744c9bbea313ec655b2f5d2d'
             '77f51317117558f2fd227d1ca5c88c07d3d0812fd45156ab91bf3162930b4092876d2f8b9c21f8347261dc3518403c4a4e72ff5a54f0357fe1418d7c3d84bdcd')
@@ -182,7 +182,8 @@ check() {
   # https://github.com/nodejs/node/issues/63914
   rm test/parallel/test-snapshot-reproducible.js
 
-  make test-only
+  # Several REPL tests assume a non-dumb terminal (TERM=dumb makes readline skip line splitting)
+  env -u TERM make test-only
 }
 
 package() {
