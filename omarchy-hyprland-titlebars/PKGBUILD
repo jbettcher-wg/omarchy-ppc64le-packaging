@@ -33,7 +33,13 @@ source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
 sha256sums=('cbb0d260447143253cd3979204e6168ffa598341cc70525a5d69233039df3dee')
 
 build() {
-  local pin=${depends_powerpc64le[0]#hyprland=} built_against
+  # makepkg has merged depends_$CARCH into depends and unset it by now.
+  local d pin= built_against
+  for d in "${depends[@]}"; do [[ $d == hyprland=* ]] && pin=${d#hyprland=}; done
+  if [[ $CARCH == powerpc64le && -z $pin ]]; then
+    echo "no hyprland= pin in depends" >&2
+    return 1
+  fi
   built_against=$(pkg-config --modversion hyprland)
   if [[ $CARCH == powerpc64le && $built_against != "$pin" ]]; then
     echo "hyprland.pc reports $built_against, but depends pins hyprland=$pin" >&2
