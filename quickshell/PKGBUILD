@@ -1,22 +1,19 @@
-# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/quickshell at
+# 7c1ffcb8, the version in Omarchy's stable channel (0.3.2.r7.g2b4501a-15).
+# Omarchy 4.6's shell is written against master at 2b4501a. Their three
+# additions come with it: load_qtquick_611.patch (pins an unversioned
+# `import QtQuick` to 6.11 under `//@ pragma OmarchyLoadPatch`, because Qt
+# 6.12's QtQuick Color singleton shadows Omarchy's own), the new
+# quickshell-layershell-cursor.patch (a cursor for Omarchy's startup cover), and
+# a pacman hook that re-checks compatibility after a Qt upgrade.
 #
-# Omarchy's quickshell recipe (github.com/omacom/omarchy-pkgs,
-# pkgbuilds/quickshell at 7feddfd0), replacing the Arch 0.3.1 import this
-# directory held. Omarchy 4.5's shell is written against master at 2b4501a,
-# the version in Omarchy's stable channel (0.3.2.r7.g2b4501a).
-#
-# Their two additions come with it: load_qtquick_611.patch, which pins an
-# unversioned `import QtQuick` to 6.11 under the shell's
-# `//@ pragma OmarchyLoadPatch` because Qt 6.12's QtQuick Color singleton
-# shadows Omarchy's own -- inert on our Qt 6.11 set, needed once it moves --
-# and a pacman hook that re-checks compatibility after a Qt upgrade.
-#
-# ppc64le: powerpc64le added to arch=(). pkgrel restarts at 1: upstream's -2
-# through -11 are rebuilds against their own dependency updates.
+# ppc64le: powerpc64le added to arch=(). pkgrel 15.1 sorts above their 15; our
+# previous -1 was their source at their -1, before -2 to -15 rebuilt it against
+# their own dependency updates and added the cursor patch.
 
 pkgname=quickshell
 pkgver=0.3.2.r7.g2b4501a
-pkgrel=1
+pkgrel=15.1
 pkgdesc='Flexible toolkit for making desktop shells with QtQuick'
 arch=(x86_64 aarch64 powerpc64le)
 url='https://github.com/quickshell-mirror/quickshell'
@@ -59,14 +56,18 @@ _commit=2b4501a282689792b62e94f3fb30d8f512324fe6
 _archive="$pkgname"
 source=("$_archive::git+$url.git#commit=$_commit"
         load_qtquick_611.patch
+        quickshell-layershell-cursor.patch
         quickshell-check.hook)
 sha256sums=('SKIP'
             '23b65d205d825f11a1cd8501acbc6e50250d09a6ce607e2ff8b3cf5d438bd0ce'
+            'a8b6ec580ff3136b37e95def6bc9c5895ceef59e5d47d30ec2d5977860b49df8'
             '8543e21aeaaa5441b73a679160e7601a957f16c433e8d6bd9257e80bd0e94083')
 
 prepare() {
   cd "$_archive"
   patch -Np1 --fuzz=0 -i "$srcdir/load_qtquick_611.patch"
+  # For Omarchy's startup cover, until upstream has a window cursor property
+  patch -Np1 --fuzz=0 -i "$srcdir/quickshell-layershell-cursor.patch"
 }
 
 build() {
