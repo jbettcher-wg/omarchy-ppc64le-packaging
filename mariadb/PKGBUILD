@@ -16,12 +16,15 @@ pkgname=(
   'mariadb-pam')
 pkgdesc='Fast SQL database server, derived from MySQL'
 pkgver=13.1.2
-pkgrel=1
+pkgrel=1.1
 arch=('x86_64' powerpc64le)
 license=('GPL-2.0-only')
 url='https://mariadb.org/'
 makedepends=('git' 'boost' 'bzip2' 'cmake' 'cracklib' 'curl' 'jemalloc' 'judy' 'krb5' 'liburing'
              'libxcrypt' 'libxml2' 'lz4' 'openssl' 'pcre2' 'systemd' 'zlib' 'zstd' 'xz')
+# POWER: these are NUMA machines (an AC922 has two sockets), so InnoDB's
+# --innodb-numa-interleave is worth having. Arch's x86_64 package goes without.
+makedepends_powerpc64le=(numactl)
 validpgpkeys=('177F4010FE56CA3336300305F1656F24C74CD1D8') # MariaDB Signing Key <signing-key@mariadb.org>
 source=("mariadb::git+https://github.com/MariaDB/server.git?signed#tag=mariadb-${pkgver}"
         'git+https://github.com/codership/wsrep-lib.git'
@@ -128,6 +131,13 @@ build() {
     -DWITH_UNIT_TESTS=OFF
     -DWITH_ZLIB=system
   )
+  # WITH_NUMA defaults to AUTO and links libnuma whenever it is found, so the
+  # result follows the build root. Make it explicit and match depends.
+  local _numa=0
+  if [[ $CARCH == powerpc64le ]]; then
+    _cmake_options+=(-DWITH_NUMA=ON)
+    _numa=1
+  fi
 
   # this uses malloc_usable_size, which is incompatible with fortification level 3
   export CFLAGS="${CFLAGS/_FORTIFY_SOURCE=3/_FORTIFY_SOURCE=2}"
@@ -137,6 +147,11 @@ build() {
   cd build
 
   cmake ../mariadb/ "${_cmake_options[@]}"
+
+  if [[ $(grep -cx 'HAVE_LIBNUMA:INTERNAL=1' CMakeCache.txt || true) != "$_numa" ]]; then
+    error "libnuma use does not match depends (want $_numa)"
+    return 1
+  fi
 
   make
 }
@@ -156,6 +171,7 @@ package_mariadb-libs() {
            'pcre2' 'libpcre2-8.so'
            'zlib' 'libz.so'
            'zstd' 'libzstd.so')
+  depends_powerpc64le=(numactl)  # libmariadbd; mariadbd gets it through mariadb-libs
   optdepends=('krb5: for gssapi authentication')
   conflicts=('libmysqlclient'
 	     'libmariadbclient'
