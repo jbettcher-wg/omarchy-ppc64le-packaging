@@ -176,7 +176,11 @@ case $_bootstrap in
              '614b6bbeb0974be6205744b00ab99aba5bdfd13ac0b48382476800ff489f87d7c4dc2d5e5c33c5e72305625177b9a8a4310f33765f81542b4dfd2b4e3ad1ce8d')
     ;;
   0)
-    makedepends+=(dotnet-sdk dotnet-source-built-artifacts)
+    # dotnet-sdk depends only on dotnet-targeting-pack, but the stage-0 copy of
+    # /usr/share/dotnet must be a whole SDK like the seed tarball: the .NET 10
+    # SDK reads package-pruning data from packs/Microsoft.AspNetCore.App.Ref,
+    # and without it the sdk repo stops with NETSDK1226 an hour in.
+    makedepends+=(dotnet-sdk dotnet-source-built-artifacts aspnet-runtime aspnet-targeting-pack)
     ;;
   *)
     printf '==> ERROR: dotnet-core: _bootstrap must be auto, 0 or 1 (got %q)\n' "$_bootstrap" >&2
@@ -227,6 +231,11 @@ prepare() {
     local _art=( "$_dotnet_root"/source-built-artifacts/Private.SourceBuilt.Artifacts.${_seed_sdkver}[-.]*.tar.gz )
     if [[ ! -d $_dotnet_root/sdk/$_seed_sdkver || ! -f ${_art[0]} ]]; then
       error "_bootstrap=0 needs dotnet-sdk $_seed_sdkver and dotnet-source-built-artifacts $_seed_sdkver installed."
+      return 1
+    fi
+    if ! compgen -G "$_dotnet_root/packs/Microsoft.AspNetCore.App.Ref/*/data/PackageOverrides.txt" >/dev/null ||
+       ! compgen -G "$_dotnet_root/shared/Microsoft.AspNetCore.App/*/" >/dev/null; then
+      error "_bootstrap=0 needs aspnet-runtime and aspnet-targeting-pack installed (NETSDK1226 otherwise)."
       return 1
     fi
     cp -a "$_dotnet_root"/{dotnet,host,shared,packs,sdk,sdk-manifests,templates} "$srcdir/stage0-sdk"/ 2>/dev/null || true
