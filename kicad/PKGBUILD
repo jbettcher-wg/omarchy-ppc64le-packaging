@@ -8,12 +8,13 @@
 
 # ppc64le: Omarchy -- Arch's recipe built from the tag archive instead of a git
 # clone (KiCad's history is GBs; the archive is 258 MB), plus
-# kicad-recreatetoolbars-null-settings.patch.
+# kicad-recreatetoolbars-null-settings.patch and
+# kicad-api-getvisiblelayers-enum.patch.
 
 pkgbase=kicad
 pkgname=('kicad' 'kicad-demos')
 pkgver=10.0.8
-pkgrel=1.3
+pkgrel=1.4
 pkgdesc='Electronic schematic and printed circuit board (PCB) design tools'
 arch=(x86_64 powerpc64le)
 url='http://kicad.org/'
@@ -64,10 +65,12 @@ source=(
   "$pkgname-$pkgver.tar.gz::https://gitlab.com/kicad/code/kicad/-/archive/$pkgver/kicad-$pkgver.tar.gz"
   fix-version-string.patch
   kicad-recreatetoolbars-null-settings.patch
+  kicad-api-getvisiblelayers-enum.patch
 )
 sha256sums=('0723fedd82522fcd33cb9d8ad53979a35f6e4d3ec627c4e2e2708dfcba360574'
             'e512fac78720eb31d5a89f9ce4447f33a0a733388e9a8f55db81ca38fb030e07'
-            'af40eb7e27e395a010f6600b3947a89bf91df2e01b3acc36986b041bb66478f1')
+            'af40eb7e27e395a010f6600b3947a89bf91df2e01b3acc36986b041bb66478f1'
+            'ac59602c94282929d7db00a0c37267916f55bc553b94db6bff46d8cd3b6e6a25')
 
 prepare() {
   cd "$pkgname-$pkgver"
@@ -75,6 +78,8 @@ prepare() {
   patch -p1 -i "$srcdir/fix-version-string.patch"
   # Preferences OK segfaulted with the KiPython console open (null toolbar settings).
   patch -p1 -i "$srcdir/kicad-recreatetoolbars-null-settings.patch"
+  # IPC API asserted once per unnamed layer ID in GetVisibleLayers (kicad#25967).
+  patch -p1 -i "$srcdir/kicad-api-getvisiblelayers-enum.patch"
 }
 
 build() {
@@ -106,6 +111,8 @@ build() {
     || { echo "kicad: ${hdr:-kicad_build_version.h} does not carry $pkgver" >&2; return 1; }
   grep -q 'if( !m_toolbarSettings )' "$pkgname-$pkgver/common/eda_base_frame.cpp" \
     || { echo "kicad: the RecreateToolbars null guard is missing" >&2; return 1; }
+  grep -q 'LSET( frame()->GetBoard()->GetEnabledLayers()' "$pkgname-$pkgver/pcbnew/api/api_handler_pcb.cpp" \
+    || { echo "kicad: the GetVisibleLayers enum guard is missing" >&2; return 1; }
 }
 
 package_kicad() {

@@ -1,0 +1,28 @@
+Omarchy: KiCad 10.0.8's IPC API handleGetVisibleLayers() converts every bit of
+BOARD::GetVisibleLayers() with ToProtoEnum<PCB_LAYER_ID>, but the PCB_LAYER_ID
+enum leaves the 32 even IDs from 64 to 126 unnamed (the gap between In30_Cu=62
+and User_45=127).  A visible set holding those bits -- as KiCad's own demo
+projects save, and as boards opened without a .kicad_prl can end up with --
+makes the converter hit its default wxCHECK case once per offending ID.  On
+release builds that surfaces as assertion dialogs which block further API
+requests behind them (upstream issue kicad#25967, closed 2026-11-08); the fix
+landed on master as an enabled-layers mask in pcbnew/api/api_handler_board.cpp.
+Backported here for 10.0.8, whose handler still lives in api_handler_pcb.cpp.
+
+--- a/pcbnew/api/api_handler_pcb.cpp
++++ b/pcbnew/api/api_handler_pcb.cpp
+@@ -2115,7 +2115,13 @@
+ 
+     BoardLayers response;
+ 
+-    for( PCB_LAYER_ID layer : frame()->GetBoard()->GetVisibleLayers() )
++    // The visible-layer set can carry bits for IDs that are not PCB_LAYER_ID
++    // values: the 32 even IDs from 64 to 126 sit between In30_Cu (62) and
++    // User_45 (127) with no enum name, and ToProtoEnum hits its default case
++    // for them (kicad#25967).  Report only enabled layers, the way master's
++    // handleGetVisibleLayers does.
++    for( PCB_LAYER_ID layer : LSET( frame()->GetBoard()->GetEnabledLayers() &
++                                    frame()->GetBoard()->GetVisibleLayers() ) )
+         response.add_layers( ToProtoEnum<PCB_LAYER_ID, board::types::BoardLayer>( layer ) );
+ 
+     return response;
