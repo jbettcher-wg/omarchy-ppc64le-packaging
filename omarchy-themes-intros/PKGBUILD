@@ -2,29 +2,31 @@
 # Upstream maintainer: David Heinemeier Hansson <david@hey.com>
 #
 # The theme intro videos, split out of omarchy in 4.5 so the main package stays
-# small; omarchy 4.5.0 hard-depends on this. 20 MP4s under
-# usr/share/omarchy/themes/*/backgrounds/intros and nothing else.
+# small; omarchy 4.6.0 hard-depends on omarchy-themes-intros>=2026.11.18. 28
+# MP4s under usr/share/omarchy/themes/*/backgrounds/intros and nothing else.
 #
-# Repackaged from Omarchy's stable-channel artifact, as ours/omarchy is, rather
-# than built from upstream's recipe (omacom/omarchy-pkgs), which clones the whole
-# omarchy repository at a pinned commit to copy those 20 files out. The sha256
-# is %SHA256SUM% from https://pkgs.omarchy.org/stable/x86_64/omarchy.db for
-# omarchy-themes-intros-2026.10.14-1-any, so this is pinned to what upstream
+# Repackaged from Omarchy's stable-channel artifact, as ours/omarchy is. When
+# this recipe was written, upstream's recipe cloned the whole omarchy
+# repository to copy the videos out; it now builds from a tag tarball of
+# omacom/omarchy-themes-intros, as omarchy-themes-backgrounds and -loops here
+# do. The sha256 is %SHA256SUM% from
+# https://pkgs.omarchy.org/stable/x86_64/omarchy.db for
+# omarchy-themes-intros-2026.12.03-1-any, so this is pinned to what upstream
 # shipped. Upstream labels it arch=any and it is: package() fails if anything
 # but video turns up.
 
 pkgname=omarchy-themes-intros
-pkgver=2026.10.14
+pkgver=2026.12.03
 pkgrel=1
 pkgdesc='Background intro videos for the Omarchy themes'
 arch=(any)
-url='https://github.com/basecamp/omarchy'
+url='https://github.com/omacom/omarchy-themes-intros'
 license=(MIT)
 makedepends=(file)
 _srcpkg="${pkgname}-${pkgver}-1-any.pkg.tar.zst"
 source=("https://pkgs.omarchy.org/stable/x86_64/${_srcpkg}")
 noextract=("${_srcpkg}")
-sha256sums=('d748591bc725de043f6ce1895b1015af3085037ab4e5f1af58f039305e1d5d9a')
+sha256sums=('1a439995aada1fe2095ae29a23453e70819d927eac630dc6b430b88620eec7f7')
 
 package() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "${pkgdir}" --no-same-owner \

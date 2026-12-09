@@ -5,18 +5,18 @@
 # `omarchy update` runs omarchy-update-keyring, which installs and refreshes
 # omarchy-keyring on every platform and stopped POWER's update at "target not
 # found: omarchy-keyring". It is keys only, so it exists here as it does on
-# x86 and ARM; nothing in our repos is signed with it yet, but it is the key
-# Omarchy proper will sign with once POWER is integrated.
+# x86 and ARM; our repositories sign with our own key, but this is the key
+# Omarchy proper signs with. 20261203 adds their 2026 RSA-4096 signing key.
 #
 # Repackaged from Omarchy's stable-channel artifact, as omarchy-themes-intros
 # is. The sha256 is %SHA256SUM% from
 # https://pkgs.omarchy.org/stable/x86_64/omarchy.db for
-# omarchy-keyring-20251027-1-any, so this is pinned to what upstream shipped.
+# omarchy-keyring-20261203-1-any, so this is pinned to what upstream shipped.
 # omarchy-keyring.install is that package's .INSTALL, unchanged. package()
 # fails on anything but the three keyring files.
 
 pkgname=omarchy-keyring
-pkgver=20251027
+pkgver=20261203
 pkgrel=1
 pkgdesc='Omarchy keyring'
 arch=(any)
@@ -26,7 +26,7 @@ install=omarchy-keyring.install
 _srcpkg="${pkgname}-${pkgver}-1-any.pkg.tar.zst"
 source=("https://pkgs.omarchy.org/stable/x86_64/${_srcpkg}")
 noextract=("${_srcpkg}")
-sha256sums=('f4bc258879f493462736f9a072c4f4c7f753eb559f6b346f5bdf8ed816f75f66')
+sha256sums=('ff593d83b09465e7424e7d1f7be8a4892e9ddd677d95ffb849d2f4c9a896ad95')
 
 package() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "${pkgdir}" --no-same-owner \
