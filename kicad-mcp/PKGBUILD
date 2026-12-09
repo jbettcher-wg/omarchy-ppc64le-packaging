@@ -5,7 +5,7 @@
 
 pkgname=kicad-mcp
 pkgver=0.3.1
-pkgrel=1
+pkgrel=2
 _commit=ad60d6dcf9c8a5ab11648e169a03249f3450aef5
 _id=org.hackinvent.kicad-mcp
 pkgdesc='KiCad IPC plugin and MCP server for the PCB editor'
@@ -29,14 +29,18 @@ makedepends=(
   python-wheel
 )
 source=("$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz"
-        kicad-mcp-protobuf7.patch)
+        kicad-mcp-protobuf7.patch
+        kicad-mcp-getitems-timeout.patch)
 sha256sums=('dfca376f0c3206fe90e4c93009b4f939aab86bba7ff2d8bfc3a10ade85ef675c'
-            'e6b3535a12f3328186b1687ce785e08885f2982502b1490ba88aa4930ae50878')
+            'e6b3535a12f3328186b1687ce785e08885f2982502b1490ba88aa4930ae50878'
+            'a786fdd360503416d93675c385b743d8b7ef92d59b7a765b764d18922d20c2aa')
 
 prepare() {
   cd $pkgname-$_commit
   # protobuf 7 removed FieldDescriptor.label; every footprint move hit it.
   patch -Np1 -i ../kicad-mcp-protobuf7.patch
+  # The hardcoded 2 s IPC recv timeout failed every item read on large boards.
+  patch -Np1 -i ../kicad-mcp-getitems-timeout.patch
 }
 
 build() {

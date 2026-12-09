@@ -1,0 +1,28 @@
+Omarchy: the bridge hardcodes a 2000 ms recv timeout on the KiCad IPC client.
+Every item read is a single GetItems RPC that transfers the whole result set --
+kicad-mcp filters references and net names client-side after the fetch -- so on
+a large board (T4240RDB: 2732 footprints, ~50k tracks, 6470 vias) board_info,
+list_footprints, list_tracks and list_vias all blew past 2 s and failed with
+ApiError while small reads (nets, layers, stackup, selection) succeeded.
+Read the timeout from KICAD_MCP_TIMEOUT_MS instead, default 60000 ms.
+
+--- a/src/kicad_mcp/bridge.py
++++ b/src/kicad_mcp/bridge.py
+@@ -181,11 +181,16 @@
+ 
+     def _kicad(self) -> KiCad:
+         if self._client is None:
++            # GetItems ships every matching item in one RPC (kicad-mcp filters
++            # references and net names client-side after the fetch), so the
++            # fixed 2 s recv timeout failed board_info/list_footprints/
++            # list_tracks/list_vias on large boards.  Configurable via
++            # KICAD_MCP_TIMEOUT_MS.
+             self._client = KiCad(
+                 socket_path=self._socket_path,
+                 kicad_token=self._token,
+                 client_name=self._client_name,
+-                timeout_ms=2000,
++                timeout_ms=int(os.getenv("KICAD_MCP_TIMEOUT_MS", "60000")),
+             )
+         return self._client
+ 
