@@ -17,26 +17,26 @@
 #   2. N-1's Private.SourceBuilt.Artifacts tarball (the previously
 #      source-built NuGet packages: Arcade, ref packs, ILAsm, ...).
 # eng/Versions.props in the source tag names that N-1 as
-# PrivateSourceBuiltSdkVersion. For tag v10.0.112 it is
-# 10.0.111-servicing.26373.116.
+# PrivateSourceBuiltSdkVersion. For tag v10.0.114 it is
+# 10.0.112-servicing.26422.108.
 #
 # On x86_64 and aarch64 prep-source-build.sh downloads both from Microsoft.
 # Microsoft publishes nothing for ppc64le, and CoreCLR has no ppc64le JIT, so
 # ppc64le builds use the Mono runtime flavor. IBM builds .NET for s390x and
 # ppc64le and publishes the SDK and the artifacts tarball with each release at
 #   https://github.com/IBM/dotnet-s390x/releases   (despite the repo name)
-# Release v10.0.111 carries
-#   dotnet-sdk-10.0.111-linux-ppc64le.tar.gz
-#   Private.SourceBuilt.Artifacts.10.0.111-servicing.linux-ppc64le.tar.gz
+# Release v10.0.112 carries
+#   dotnet-sdk-10.0.112-linux-ppc64le.tar.gz
+#   Private.SourceBuilt.Artifacts.10.0.112-servicing.linux-ppc64le.tar.gz
 # The sha256sums below equal the digests GitHub records for those release
-# assets (api.github.com/repos/IBM/dotnet-s390x/releases/tags/v10.0.111,
+# assets (api.github.com/repos/IBM/dotnet-s390x/releases/tags/v10.0.112,
 # field "digest"). IBM publishes no signatures or checksum files; the GitHub
 # asset digest over TLS is the only verification there is.
 #
 # The seed is used only at build time: as the stage-0 SDK (--with-sdk) and
 # as the previously-source-built package feed (prereqs/packages/archive/).
 # Nothing from it is copied into any $pkgdir. The packages below are built
-# entirely from the v10.0.112 source tag.
+# entirely from the v10.0.114 source tag.
 #
 # ---------------------------------------------------------------------------
 # _bootstrap: auto (default) | 1 | 0
@@ -69,10 +69,11 @@
 # validation before prepare() runs.
 #
 # First build on a new ppc64le machine:
-#   makepkg                       # auto -> seed, builds 10.0.12
+#   makepkg                       # auto -> seed, builds 10.0.14
 #   install dotnet-sdk + dotnet-source-built-artifacts from the result
-# Next version (10.0.13, whose Versions.props names 10.0.112):
-#   bump pkgver, set _seed_sdkver=10.0.112, update the git checksum, and
+# Next version (10.0.15, whose Versions.props names 10.0.113 -- a version
+# we skipped, so either build 10.0.13 first or seed from IBM's v10.0.113):
+#   bump pkgver, set _seed_sdkver=10.0.113, update the git checksum, and
 #   makepkg                       # auto -> self-host; IBM is out of the loop
 #
 # Starting from a different N-1: find the IBM release whose tag equals the
@@ -133,7 +134,7 @@ sha256sums=('SKIP'
             '6a78eff9e23d5b2c57cd4bd951987b91912e7fe66db87592c19298f76b1ec666')
 
 # --- bootstrap selection (see header) --------------------------------------
-_seed_sdkver=10.0.111
+_seed_sdkver=10.0.112
 _seed_base=https://github.com/IBM/dotnet-s390x/releases/download/v${_seed_sdkver}
 _seed_sdk=dotnet-sdk-${_seed_sdkver}-linux-ppc64le.tar.gz
 _seed_artifacts=Private.SourceBuilt.Artifacts.${_seed_sdkver}-servicing.linux-ppc64le.tar.gz
@@ -169,10 +170,10 @@ case $_bootstrap in
   1)
     source+=("$_seed_base/$_seed_sdk" "$_seed_base/$_seed_artifacts")
     noextract=("$_seed_sdk" "$_seed_artifacts")
-    sha256sums+=('0e887493a69ff21d4bf9bbdb7e2487f5995c8a772271c47ecf065b732b55cf3b'
-                 '1c39b88c0056176075c040af4b2ab2dc4cee68ecba60d8f69f5d468dfb25b263')
-    b2sums+=('5e8bf28fad6408a59a6e5589a74eb21d6f93b3f526be21096ac1ad3c1b576b4060959297ebdf7da924edbf2f5ec0a8f912d077e3d2dc8c18f53ade2542f51878'
-             'ecb1b85cab679177f5a7079df1de57f957b519902f16f6f2e178162ca35183c5d667ffb398d8a972f41d12de0f44c62618ae4d01e141091f8403db1c7c7be2f2')
+    sha256sums+=('740ea23c02b3956e4d068695a53236179290c0333aed6b1cda5cda364c28e8a5'
+                 '089e6a3b44ea303a99ff5a51622ed1252ef5ed92ae5eb2f321e07cc00da9fa5e')
+    b2sums+=('874e1ebb7ae788d05ba70a05ad6f302dd0c34c8b932455b1f847a38c9f13d774c6b5be9e58c835c0a5604d28d6311c6e7288fd433500c0b11321caa6729a1df0'
+             '614b6bbeb0974be6205744b00ab99aba5bdfd13ac0b48382476800ff489f87d7c4dc2d5e5c33c5e72305625177b9a8a4310f33765f81542b4dfd2b4e3ad1ce8d')
     ;;
   0)
     makedepends+=(dotnet-sdk dotnet-source-built-artifacts)
