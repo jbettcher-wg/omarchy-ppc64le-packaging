@@ -1,10 +1,8 @@
-# ppc64le: added powerpc64le to arch(). That was the only change needed.
-#
 # Maintainer: Caleb Maclennan <caleb@alerque.com>
 
 pkgname=hyprtoolkit
-pkgver=0.5.4
-pkgrel=5
+pkgver=0.8.0
+pkgrel=1
 pkgdesc='A modern C++ Wayland-native GUI toolkit'
 arch=(x86_64 powerpc64le)
 url="https://github.com/hyprwm/$pkgname"
@@ -12,6 +10,7 @@ license=(BSD-3-Clause)
 depends=(
          libgcc
          libstdc++
+         abseil-cpp
          aquamarine libaquamarine.so
          cairo libcairo.so
          glib2 libglib-2.0.so
@@ -28,11 +27,12 @@ depends=(
          pixman libpixman-1.so
          wayland libwayland-client.so
 )
-makedepends=(cmake)
+makedepends=(cmake
+             hyprwayland-scanner)
 provides=(libhyprtoolkit.so)
 _archive="$pkgname-$pkgver"
 source=("$url/archive/v$pkgver/$_archive.tar.gz")
-sha256sums=('2fb59789f231c1c4e9154ceffc1e7524c0cae154807c0d57e6166806255b570f')
+sha256sums=('9dc546ec22210bd0a3a3b4b0dff9418fd322ab63b9a8f6205e81fef302e1b8f3')
 
 build() {
 	cd "$_archive"
