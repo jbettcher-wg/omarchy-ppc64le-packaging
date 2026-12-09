@@ -1,12 +1,31 @@
-# ppc64le: added powerpc64le to arch().
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/hyprland at
+# 91555291, the version in Omarchy's stable channel (0.57.2-12). Their eight
+# patches and README.md are carried verbatim; the README explains each one.
 #
-# 3.1: two upstream-bound fixes (ours, from ~/Development/hyprland branch
-# offload-black-fix) for GTK 4 graphics offload rendering black under
-# decoration:rounding = 0, which Omarchy uses. Epiphany with one tab showed an
-# all-black page: extends() put a phantom box at the toplevel origin for
-# subsurfaces, so WebKit's offloaded subsurface looked like it covered the
-# window, and drawSurface() then drew the main surface's transparent hole
-# without blending. Drop both patches once upstream carries them.
+# ppc64le: powerpc64le added to arch=(), and two patches of ours on top of
+# theirs, applied last with --fuzz=0 like theirs. pkgrel 12.1 sorts above
+# their 12 and below their next integer release.
+#  0001  extends() seeded a subsurface's region with a phantom box at the
+#        toplevel origin, so a subsurface placed under a header bar looked
+#        like it covered the whole window (getSolitaryResource(), findWithCM()).
+#  0002  drawSurface() skipped blending for the main surface whenever the
+#        window counted as opaque, which is also true when a single opaque
+#        subsurface is the solitary resource. GTK 4 graphics offload
+#        (WebKitGTK) then painted the main surface's transparent hole black
+#        under decoration:rounding = 0. Rebased onto 0.57.2, where
+#        CWindow::opaque() became presentation().opaque(workspacePresentation);
+#        the condition is unchanged. Since 0.57.0 upstream's 35751394 (#15958)
+#        already refuses a below-placed subsurface as solitary, which covers
+#        the original Epiphany case by itself; 0002 keeps the narrower rule
+#        that only the measured resource may be drawn unblended.
+# Both are ours (~/Development/hyprland, branches offload-black-fix and
+# offload-black-fix-main) and not upstream yet. Drop each once a release
+# carries an equivalent.
+#
+# Our 0.56.2 recipe also declared numactl/libnuma.so, for an accidental libnuma
+# link seen in September builds. Neither pool's 0.56.2-3.1 links libnuma
+# (readelf of Hyprland, hyprctl, start-hyprland), so it is dropped here, as
+# in Omarchy's and Arch's recipes. needed-deps.py catches it if it returns.
 #
 # Maintainer: Caleb Maclennan <caleb@alerque.com>
 # Contributor: ThatOneCalculator <kainoa@t1c.dev>
@@ -14,61 +33,59 @@
 # Contributor: Gabriel Fox <inbox@gabrielfox.dev>
 
 pkgname=(hyprland hyprpm)
-pkgver=0.56.2
-pkgrel=3.1
+pkgver=0.57.2
+# Above Arch's 0.57.2-2, so an x86_64 machine that took Arch's build moves to this one
+pkgrel=12.1
 pkgdesc='a highly customizable dynamic tiling Wayland compositor'
+# Built for x86_64 too, so PCs get the patches below and move with the titlebars plugin: see README.md
 arch=(x86_64 aarch64 powerpc64le)
 url="https://github.com/hyprwm/${pkgname^}"
 license=(BSD-3-Clause)
-# numactl/libnuma is NOT in upstream's depends. It is a real link-time
-# dependency here: something in the chain detects libnuma when it is present in
-# the build root and links it, and it is present because it is a dependency of
-# other things we build. Undeclared, it takes the whole desktop down -- sddm
-# runs Hyprland as the greeter's compositor, so "cannot open libnuma.so.1"
-# means no greeter, no login, and an sddm restart loop with no obvious cause.
-depends=(numactl libnuma.so
-         cairo # libcairo.so
-         aquamarine libaquamarine.so
+depends=(cairo # libcairo.so
+         'aquamarine>=0.16.0-1.2' # IOutput::showsAdoptedPicture, for the startup hold
          libgcc # libgcc_s.so
          'libstdc++' # libstdc++.so
          glibc # libc.so libm.so
-         glib2 libgio-2.0.so libgobject-2.0.so
+         glib2
          glslang # libglslang-default-resource-limits.so libglslang.so
-         hyprcursor libhyprcursor.so
-         hyprgraphics libhyprgraphics.so
+         hyprcursor
+         hyprgraphics
          hyprland-guiutils
-         hyprlang libhyprlang.so
-         hyprutils libhyprutils.so
-         hyprwire libhyprwire.so
-         lcms2 liblcms2.so
+         hyprlang
+         hyprutils
+         hyprwire
+         lcms2
+         libcanberra
          libdrm # libdrm.so
-         libglvnd libEGL.so libGLESv2.so
+         libei
+         libglvnd
          libinput # libinput.so
          libx11
          libxcb # libxcb-dri3.so libxcb-present.so libxcb-render.so libxcb-res.so libxcb-shm.so libxcb.so libxcb-xfixes.so libxcb-xinput.so
          libxcomposite # libxcb-composite.so
          libxcursor # libXcursor.so
          libxfixes
-         libxkbcommon libxkbcommon.so
+         libxkbcommon
          libxrender
          lua # liblua.so
          mesa # libgbm.so
          muparser # libmuparser.so
          opengl-driver
-         pango libpango-1.0.so libpangocairo-1.0.so
-         pixman libpixman-1.so
-         re2 libre2.so
-         tomlplusplus libtomlplusplus.so
-         util-linux-libs libuuid.so
-         wayland libwayland-server.so
+         pango
+         pixman
+         re2
+         sdbus-cpp
+         tomlplusplus
+         util-linux-libs
+         wayland
          wayland-protocols
          xcb-proto
          xcb-util
          xcb-util-errors # libxcb-errors.so
          xcb-util-image
          xcb-util-keysyms
-         xcb-util-renderutil # libxcb-render-util.so 
-         xcb-util-wm # libxcb-ewmh.so  libxcb-icccm.so 
+         xcb-util-renderutil # libxcb-render-util.so
+         xcb-util-wm # libxcb-ewmh.so  libxcb-icccm.so
          xorg-xwayland)
 makedepends=(cmake
              glaze
@@ -83,17 +100,54 @@ optdepends=('hyprpm: build and install plugins'
 provides=(wayland-compositor)
 _archive="${pkgname^}-$pkgver"
 source=("$_archive.tar.gz::$url/releases/download/v$pkgver/source-v$pkgver.tar.gz"
+        nvidia-egl-teardown.patch
+        wl-output-global-grace.patch
+        monitor-rule-vrr.patch
+        held-pointer-without-keyboard-focus.patch
+        hypr-monitor-added-zoom.patch
+        hypr-startup-hold.patch
+        hypr-startup-cursor.patch
+        modeless-monitor-blur-refresh.patch
         0001-core-compositor-don-t-seed-a-subsurface-s-extends-at.patch
         0002-renderer-only-disable-blending-when-the-main-surface.patch)
-sha256sums=('03ad3f5ef152ff44116ffd56fcf808486211ecabf4f0ba567108ee746ba5cd2e'
-            '062f9fc095bcb13d5336eda23e3a44a61a7cb89531b6f3ab4b257ec862ac09b6'
-            '8e3506dad1d8399124fdc3f4ddcec4dec0fe80135208ea0a7fb6a89517cd996c')
+sha256sums=('34dbec0738ab88c8228caf89385662688ab1601ea58fbe5c60a6b6ab383db46d'
+            '26d62139b8ae55e286bcdff1838a6bc01a021d8f1039b40b8fa523df83f61610'
+            '8fa0f57dc1b3246ab4e30ae81419150f4af7767fb31e739e36c824c6d99fab73'
+            'c14fb0ec02d97100bcfa4e5c8daaf524972fa5c665e04960619744ba01c73c39'
+            '87b9af2452d79ff23c88864dabab962ac361dda8c8e18a2c3bf5289e19cbe9b0'
+            '8dde72284cdddfc7937f1eda9e3fd1c6e1b1392f953ae65ccacee4e3ad43646c'
+            'f1fc3883d8e59acb64439a31c08349915373a6ec890584f872a48bcb6a975e9d'
+            '753ff50093b7f67e28791d38fdc288d9def18c5db33af3b9a5b0eb5bd768ebd0'
+            '7ebff4c4e62f37af181d4bf6397e28b2eeca77ab1cc620af3a466a969f859621'
+            '82dc025c580209f7ac6ef1969cfc3c23e37823f9c990828a624b1fedc1da7d07'
+            'e68858907fa84c49cfc51de56fdac0ae5bbfebc8149f806ce9afa61d677a87aa')
 
 prepare() {
 	ln -sf hyprland-source "$_archive"
 	cd "$_archive"
-	patch -Np1 -i "$srcdir/0001-core-compositor-don-t-seed-a-subsurface-s-extends-at.patch"
-	patch -Np1 -i "$srcdir/0002-renderer-only-disable-blending-when-the-main-surface.patch"
+	# Release the EGL context before teardown; NVIDIA's EGL crashes on exit otherwise
+	patch -Np1 --fuzz=0 -i "$srcdir/nvidia-egl-teardown.patch"
+	# Destroying a wl_output global that clients may still be binding kills every client
+	# when a dock's output flaps; wait before destroying it, as wlroots does
+	patch -Np1 --fuzz=0 -i "$srcdir/wl-output-global-grace.patch"
+	# A reload ignored a monitor rule's vrr unless something else about the rule changed
+	patch -Np1 --fuzz=0 -i "$srcdir/monitor-rule-vrr.patch"
+	# A pressed surface lost the pointer once it left the surface whenever nothing
+	# held keyboard focus, so a drag from a layer over an empty workspace died
+	patch -Np1 --fuzz=0 -i "$srcdir/held-pointer-without-keyboard-focus.patch"
+	# With the monitorAdded zoom-in disabled, a new monitor still drew 5 frames magnified
+	patch -Np1 --fuzz=0 -i "$srcdir/hypr-monitor-added-zoom.patch"
+	# With misc:startup_hold_layer, a monitor keeps the picture aquamarine adopted (the boot splash's
+	# last frame) until that layer is up and opaque on it
+	patch -Np1 --fuzz=0 -i "$srcdir/hypr-startup-hold.patch"
+	# With cursor:hide_at_startup, no cursor shows from startup until the client under the pointer
+	# sets one or the pointer moves, so none appears over that held picture
+	patch -Np1 --fuzz=0 -i "$srcdir/hypr-startup-cursor.patch"
+	# A blur refresh aborted on a monitor with no mode yet, such as one reconnecting on wake
+	patch -Np1 --fuzz=0 -i "$srcdir/modeless-monitor-blur-refresh.patch"
+	# ppc64le tree: GTK 4 graphics offload drew black under rounding = 0 (see the header)
+	patch -Np1 --fuzz=0 -i "$srcdir/0001-core-compositor-don-t-seed-a-subsurface-s-extends-at.patch"
+	patch -Np1 --fuzz=0 -i "$srcdir/0002-renderer-only-disable-blending-when-the-main-surface.patch"
 	sed -i -e '/^release:/{n;s/-D/-DCMAKE_SKIP_RPATH=ON -D/}' Makefile
 	sed -i -e '/find_package.glaze/s/7...<8 //' {.,hyprpm,start}/CMakeLists.txt
 }
@@ -104,6 +158,29 @@ build() {
 }
 
 package_hyprland() {
+	depends+=(libEGL.so
+	          libGLESv2.so
+	          libaquamarine.so
+	          libcanberra.so
+	          libeis.so
+	          libgio-2.0.so
+	          libgobject-2.0.so
+	          libhyprcursor.so
+	          libhyprgraphics.so
+	          libhyprlang.so
+	          libhyprutils.so
+	          libhyprwire.so
+	          liblcms2.so
+	          libpango-1.0.so
+	          libpangocairo-1.0.so
+	          libpixman-1.so
+	          libre2.so
+	          libreadline.so
+	          libsdbus-c++.so
+	          libtomlplusplus.so
+	          libuuid.so
+	          libwayland-server.so
+	          libxkbcommon.so)
 	cd "$_archive"
 	make DESTDIR="$pkgdir" install
 	rm -fv "$pkgdir/usr/include/hyprland/src/version.h.in"
