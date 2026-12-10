@@ -11,12 +11,12 @@ trap 'rm -rf "$work"' EXIT
 fails=0
 fail() { echo "FAIL: $*" >&2; fails=$((fails + 1)); }
 
-fixture() { # name -> a root with linux-omarchy 7.2.9 installed and /boot populated
+fixture() { # name -> a root with linux-omarchy-power 7.2.9 installed and /boot populated
   local r=$work/$1
   mkdir -p "$r/boot" "$r/etc/kernel" "$r/etc/default" "$r/usr/lib/modules/7.2.9-omarchy"
-  echo linux-omarchy >"$r/usr/lib/modules/7.2.9-omarchy/pkgbase"
-  : >"$r/boot/vmlinuz-linux-omarchy"
-  : >"$r/boot/initramfs-linux-omarchy.img"
+  echo linux-omarchy-power >"$r/usr/lib/modules/7.2.9-omarchy/pkgbase"
+  : >"$r/boot/vmlinuz-linux-omarchy-power"
+  : >"$r/boot/initramfs-linux-omarchy-power.img"
   printf '%s\n' "$r"
 }
 run() { # root [args] -> stdout+stderr, sets rc
@@ -44,8 +44,8 @@ run "$r"
 [[ $rc == 0 ]] || fail "basic: exit $rc: $out"
 c=$(cfg "$r")
 grep -qxF "    search --set=root --fs-uuid 1111-2222" <<<"$c" || fail "basic: no search for the boot UUID"
-grep -qxF "    linux /vmlinuz-linux-omarchy root=UUID=aaaa rootflags=subvol=@ rw quiet splash" <<<"$c" || fail "basic: wrong linux line: $c"
-grep -qxF "    initrd /initramfs-linux-omarchy.img" <<<"$c" || fail "basic: no initrd line"
+grep -qxF "    linux /vmlinuz-linux-omarchy-power root=UUID=aaaa rootflags=subvol=@ rw quiet splash" <<<"$c" || fail "basic: wrong linux line: $c"
+grep -qxF "    initrd /initramfs-linux-omarchy-power.img" <<<"$c" || fail "basic: no initrd line"
 grep -q '/boot/' <<<"$c" && fail "basic: a path names /boot, which petitboot resolves against /boot itself"
 grep -qx 'set timeout=5' <<<"$c" || fail "basic: no GRUB timeout"
 statements=$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' "$r/boot/grub/grub.cfg" | awk 'NF { print $1 }' | sort -u |
@@ -78,11 +78,11 @@ grep -qF 'menuentry "old"' <<<"$c" && fail "legacy: the old entry remains"
 r=$(fixture order)
 echo 'root=UUID=aaaa rw' >"$r/etc/kernel/cmdline"
 mkdir -p "$r/usr/lib/modules/7.2.9-omarchy-64k"
-echo linux-omarchy-64k >"$r/usr/lib/modules/7.2.9-omarchy-64k/pkgbase"
-: >"$r/boot/vmlinuz-linux-omarchy-64k"
-echo 'DEFAULT_KERNEL=linux-omarchy-64k' >"$r/etc/default/omarchy-petitboot-entry"
+echo linux-omarchy-power-64k >"$r/usr/lib/modules/7.2.9-omarchy-64k/pkgbase"
+: >"$r/boot/vmlinuz-linux-omarchy-power-64k"
+echo 'DEFAULT_KERNEL=linux-omarchy-power-64k' >"$r/etc/default/omarchy-petitboot-entry"
 run "$r"
-[[ $(grep -m1 '^menuentry' "$r/boot/grub/grub.cfg") == "menuentry 'Omarchy (linux-omarchy-64k)' {" ]] || fail "order: the default kernel is not first"
+[[ $(grep -m1 '^menuentry' "$r/boot/grub/grub.cfg") == "menuentry 'Omarchy (linux-omarchy-power-64k)' {" ]] || fail "order: the default kernel is not first"
 [[ $(grep -c '^menuentry' "$r/boot/grub/grub.cfg") == 2 ]] || fail "order: not one entry per kernel"
 
 # --check changes nothing.
@@ -90,12 +90,12 @@ r=$(fixture check)
 echo 'root=UUID=aaaa rw' >"$r/etc/kernel/cmdline"
 run "$r" --check
 [[ $rc == 0 && ! -e $r/boot/grub/grub.cfg ]] || fail "check: wrote the file"
-grep -qF "linux /vmlinuz-linux-omarchy root=UUID=aaaa rw" <<<"$out" || fail "check: did not print the block"
+grep -qF "linux /vmlinuz-linux-omarchy-power root=UUID=aaaa rw" <<<"$out" || fail "check: did not print the block"
 
 # No kernel in /boot is a failure, not an empty menu.
 r=$(fixture none)
 echo 'root=UUID=aaaa rw' >"$r/etc/kernel/cmdline"
-rm "$r/boot/vmlinuz-linux-omarchy"
+rm "$r/boot/vmlinuz-linux-omarchy-power"
 run "$r"
 [[ $rc == 1 ]] || fail "none: exit $rc with no kernel"
 

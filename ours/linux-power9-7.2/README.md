@@ -47,7 +47,7 @@ of 7.2.10-7.2.15 (btrfs, amdgpu, xHCI and NVMe among them), and frozen there.
   been deriving at build time (`BLK_DEV_INTEGRITY`, `DM_AUDIT`, `CRC64`,
   `CRC_T10DIF=y` from `DM_INTEGRITY`, and `GROUP_SCHED_BANDWIDTH`).
 - No `linux-headers` provide: this kernel stays opt-in, and only
-  `linux-power9`/`linux-omarchy` `-headers` provide it.
+  `linux-power9`/`linux-omarchy-power` `-headers` provide it.
 
 The TCG boot test gives the same result as on 7.2.9: `syscall(-1, x)` returns
 `x` instead of `-ENOSYS` (the `r0 == -1` test in `0004`), so the test init
