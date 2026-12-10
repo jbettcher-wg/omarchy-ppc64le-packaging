@@ -1,16 +1,17 @@
 Subject: [PATCH] ppc64le platform: the detector, its helpers and package routing
 
-omarchy-hw-platform names ppc64le (POWER8-legal baseline) and
-ppc64le-power9 (POWER9 and later) and refuses an unknown CPU; the family
-predicates, the POWERarm guest check and host re-exec; omarchy-pkg-defaults
-composes the POWER lists; omarchy-pkg-add and omarchy-pkg-add-curated build
-vendor apps from powerarm-app's recipes and skip what POWER lists as
-unavailable, ahead of 4.6's deferred queue; the agent CLIs POWER keeps on
-mise install, check and remove through mise; native development
-environments; Chromium as the default browser; the Steam, Xbox and VS Code
-installers and the powerarm-apps update step.
+omarchy-hw-platform names ppc64le (POWER8-legal baseline) and ppc64le-power9
+(POWER9 and later) and refuses an unknown CPU; the family predicates, the
+POWERarm guest check and host re-exec; omarchy-pkg-defaults composes the
+POWER lists; omarchy-pkg-add and omarchy-pkg-add-curated build vendor apps
+from powerarm-app's recipes and skip what POWER lists as unavailable, ahead
+of 4.6's deferred queue; omarchy-pkg-drop removes the one installed package
+providing a name; the agent CLIs POWER keeps on mise install, check and
+remove through mise; native development environments; Chromium as the
+default browser; the Steam, Xbox and VS Code installers and the powerarm-
+apps update step.
 
-Generated from branch ppc64le-platform-4.6 at 78b685fa7 (v4.6.0 1b37ae97a9c2 plus the
+Generated from branch ppc64le-platform-4.6 at 03eadf12a (v4.6.0 1b37ae97a9c2 plus the
 commits below that touch these paths), with:
 
     git diff v4.6.0..ppc64le-platform-4.6 -- bin/
@@ -34,6 +35,7 @@ commits below that touch these paths), with:
   a2f94b1af ppc64le: Chromium stays POWER's default browser
   46bacbe7c ppc64le: one manager per agent CLI, mise for those built nowhere for POWER
   b9ba9f013 ppc64le: build vendor apps from powerarm-app's recipes
+  03eadf12a ppc64le: removing a name goes to the one package that provides it
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr", which lands them on the installed layout.
@@ -1001,7 +1003,7 @@ index 8fa54a25f..afac1be14 100755
      !skip[$0] && !seen[$0]++'
  fi
 diff --git a/bin/omarchy-pkg-drop b/bin/omarchy-pkg-drop
-index 18d35d448..4a2528b01 100755
+index 18d35d448..35671e295 100755
 --- a/bin/omarchy-pkg-drop
 +++ b/bin/omarchy-pkg-drop
 @@ -4,6 +4,19 @@
@@ -1024,6 +1026,65 @@ index 18d35d448..4a2528b01 100755
  installed=()
  declare -A installed_exact=()
  declare -A selected=()
+@@ -19,10 +32,55 @@ while IFS= read -r package_name; do
+   fi
+ done <<< "$installed_packages"
+ 
++# Names match installed packages exactly. POWER, though, ships some apps as
++# native builds under a name of their own that provides Omarchy's (ladybird for
++# ladybird-bin, crush for crush-bin, mise for mise-bin), and omarchy-pkg-present
++# and the menu count such a provider as installed. There a name no installed
++# package carries goes to the package providing it, but only when exactly one
++# installed package does: a name several packages provide is a virtual naming
++# none of them in particular, and is left alone.
++declare -A providers=()
++providers_listed=0
++list_providers() {
++  local provided package
++  (( providers_listed )) && return 0
++  providers_listed=1
++  while IFS=$'\t' read -r provided package; do
++    providers[$provided]+="$package "
++  done < <(LC_ALL=C pacman -Qi 2>/dev/null | awk '
++    /^Name *:/ { sub(/^[^:]*: /, ""); name = $0; provides = 0; next }
++    /^[A-Za-z]/ { provides = ($0 ~ /^Provides *:/); sub(/^[^:]*: /, "") }
++    provides && $0 != "None" {
++      n = split($0, p, " ")
++      for (i = 1; i <= n; i++) {
++        sub(/[<>=].*/, "", p[i])
++        if (p[i] != "" && !seen[p[i] "\t" name]++) print p[i] "\t" name
++      }
++    }')
++}
++
++resolve_providers=false
++if omarchy-hw-ppc64le 2>/dev/null; then
++  resolve_providers=true
++fi
++
+ for pkg in "$@"; do
+-  if [[ -n ${installed_exact[$pkg]} && -z ${selected[$pkg]} ]]; then
+-    installed+=("$pkg")
+-    selected[$pkg]=1
++  target=""
++  if [[ -n ${installed_exact[$pkg]} ]]; then
++    target=$pkg
++  elif $resolve_providers; then
++    list_providers
++    read -r -a found <<<"${providers[$pkg]:-}"
++    if (( ${#found[@]} == 1 )); then
++      target=${found[0]}
++      echo "Removing $target, which provides $pkg"
++    elif (( ${#found[@]} > 1 )); then
++      echo "Not removing $pkg: ${#found[@]} installed packages provide it (${found[*]})" >&2
++    fi
++  fi
++  if [[ -n $target && -z ${selected[$target]} ]]; then
++    installed+=("$target")
++    selected[$target]=1
+   fi
+ done
+ 
 diff --git a/bin/omarchy-provision-user b/bin/omarchy-provision-user
 index 4cf1cf0bb..607f85c5d 100755
 --- a/bin/omarchy-provision-user
