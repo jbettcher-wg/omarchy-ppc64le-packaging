@@ -716,7 +716,13 @@ package() {
   # The compiler path: the installed one compiled in, the build tree's nowhere.
   grep -qaF /opt/ladybird/libexec/cranelift-compiler "$o/libexec/WasmCompiler" ||
     _die "WasmCompiler does not carry /opt/ladybird/libexec/cranelift-compiler"
-  f=$(grep -rlaF -e "$srcdir/build/bin/cranelift-compiler" -e "$srcdir/build/cargo/binaries" "$pkgdir" || true)
+  # Match the executables' own paths, not the cargo tree: cranelift-codegen's
+  # ISLE output lives in OUT_DIR under that tree, and the file!() locations of
+  # its panics are compiled into cranelift-compiler. Those are harmless.
+  local -a cpaths=("$srcdir/build/bin/cranelift-compiler")
+  mapfile -t -O 1 cpaths < <(find "$srcdir/build/cargo/binaries" -type f -name cranelift-compiler -perm -u+x)
+  (( ${#cpaths[@]} > 1 )) || _die "no cranelift-compiler under build/cargo/binaries: the path check would test nothing"
+  f=$(grep -rlaF "${cpaths[@]/#/-e}" "$pkgdir" || true)
   [[ -z $f ]] || _die "build-tree compiler path in: $f"
 
   # Static means static: no ELF may point into the build tree or need a
