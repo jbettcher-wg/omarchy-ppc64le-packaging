@@ -25,8 +25,8 @@
 # per-platform package lists and pacman templates).  Our ppc64le and
 # ppc64le-power9 platforms are carried as patches generated from the
 # ppc64le-platform-4.6 branch of upstream/omarchy-ppc64le-platform (the
-# ppc64le-platform branch rebased onto v4.6.0), kept in upstream's git paths so
-# the same files are what we would send upstream.
+# ppc64le-platform branch rebased onto v4.6.0, plus the 4.6 adaptations), kept
+# in upstream's git paths so the same files are what we would send upstream.
 #
 # Retired at 4.5.0: the Antigravity backport (0001-agent-antigravity.patch and
 # omarchy-agent-usage-agy).  Upstream ships agy in omarchy-default-agent,
@@ -116,10 +116,11 @@ depends=(
   # lists it), so a system without it gets a Hyprland session where
   # SUPER+RETURN and every other launch binding fail silently.
   xdg-terminal-exec
-  # Builds VS Code, Cursor, ChatGPT and Chrome on each machine when they are
-  # picked from the menu, because we may not host them. Small: their libraries
-  # come with the first app.
-  powerarm-apps
+  # Builds VS Code, Cursor, ChatGPT, Chrome and the closed agent CLIs on each
+  # machine when they are picked, because we may not host them. 20261209 adds
+  # the agent CLIs' recipes, which omarchy-pkg-add(-curated) route to by
+  # directory. Small: their libraries come with the first app.
+  "powerarm-apps>=20261209"
 )
 
 optdepends=(
@@ -163,9 +164,9 @@ noextract=("${_srcpkg}")
 sha256sums=('1ff1aff29d8b2ea33c1267c6998f3192f44cddb3a04924469c4964942bae5091'
             'a29f7859a4e737cd691fbcb5da09d0c474ec094008f72e39925b64c54bf74aed'
             '46a884384a9fc4e4cf787e91a4db0c7b5fe691312b5c9ae04690915bc0d7743b'
-            '081384c51911c3eddbf30c8ee0fa49bc83fbe6b742496656bf5693a44998a322'
-            '12ff43223b5107890bb0b21e400cc7781d2fd677ca900e8eac1718582d36f068'
-            'b26e475ca078c710d4ab309288a39af28dc2148697f9970c28abc2dcda339ca6')
+            '525f8ab127ff7ce640a845240f0f45b66740a2b9f02c7893c1bb8277bf8ea64d'
+            '1c5ebf7e2b991f7dc63cae6b73e331aac41ce20c6eddead3805f1584ddfff6f1'
+            '374729e20a883b4a9fa2c0698c3f62f81a68b28d080f1308e1a0b31c0554db0d')
 
 _unpack() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "$1" \
@@ -242,11 +243,11 @@ package() {
   "${ELF_PATHGUARD:-$startdir/../../tools/elf-pathguard.sh}" "$pkgdir"
 
   # Claude Code needs nothing of its own here. It publishes no ppc64le build;
-  # omarchy-settings' POWER mise fragment declares it, with mise's aqua recipe
-  # pointed at the linux/arm64 build, which POWERarm (a default package on POWER)
-  # runs through binfmt_misc. 4.6 ships agents as packages instead; on POWER the
-  # platform patch makes omarchy-install-ai-cli install the ones the fragment
-  # declares through mise, so claude self-updates with auto_update as before.
+  # omarchy-settings' omarchy-tools-ppc64le.toml declares it, with mise's aqua
+  # recipe pointed at the linux/arm64 build, which POWERarm (a default package
+  # on POWER) runs through binfmt_misc. 4.6 ships agents as packages instead; on
+  # POWER mise stays the manager of the agents built nowhere for ppc64le, so
+  # claude self-updates with auto_update as before.
 
   # ppc64le: the ppc64le and ppc64le-power9 platforms.
   #
@@ -318,20 +319,21 @@ package() {
     { echo "omarchy: omarchy-pkg-add reads the unavailable list before building Chrome, so Chrome is refused" >&2; return 1; }
   grep -q 'omarchy-hw-ppc64le' "${pkgdir}/usr/share/omarchy/migrations/1795602376.sh" ||
     { echo "omarchy: 4.6's Chrome offer would ask POWER users to swap native Chromium for emulated Chrome" >&2; return 1; }
-  # Pi stays a mise tool on POWER; base 4.6 lists pi-coding-agent, and
-  # migration 1795318856 installs it under bash -e.
-  grep -qx 'pi-coding-agent' "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le-unavailable.packages" ||
-    { echo "omarchy: pi-coding-agent is not listed unavailable, so 1795318856 stops every later migration" >&2; return 1; }
-  # 4.6 builds no system mise shims; POWER's agents need theirs at install and
-  # once omarchy-settings moves the declarations into POWER's fragment.
-  [ -f "${pkgdir}/usr/share/omarchy/migrations/1796868325.sh" ] ||
-    { echo "omarchy: the 4.6 POWER mise shim migration is missing" >&2; return 1; }
+  # Mise stays the agent CLIs' manager on POWER: 4.6's migrations that turn
+  # mise copies into packages must keep them there, and the install builds the
+  # lazy shims 4.6 no longer does. Pi is a native package on POWER.
+  grep -qF 'omarchy-tools-ppc64le.toml' "${pkgdir}/usr/share/omarchy/migrations/1795441383.sh" ||
+    { echo "omarchy: 1795441383 has no POWER branch, so it would uninstall POWER's mise agents" >&2; return 1; }
+  grep -qF 'omarchy-hw-ppc64le' "${pkgdir}/usr/share/omarchy/migrations/1795318856.sh" ||
+    { echo "omarchy: 1795318856 would uninstall mise's pi on POWER" >&2; return 1; }
+  ! grep -qx 'pi-coding-agent' "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le-unavailable.packages" ||
+    { echo "omarchy: pi-coding-agent is listed unavailable, but POWER builds it" >&2; return 1; }
   grep -qxF 'run_logged "$OMARCHY_INSTALL/user/mise-ppc64le.sh"' "${pkgdir}/usr/share/omarchy/install/user/all.sh" ||
     { echo "omarchy: install/user/all.sh does not build POWER's mise shims" >&2; return 1; }
   # A wait in a POWER migration must be 75: 4.6's omarchy-migrate stops the
   # update on any other failure.
   local _m
-  for _m in 1794867648 1796025600 1796868325; do
+  for _m in 1794867648 1796025600; do
     ! grep -qx '  exit 1' "${pkgdir}/usr/share/omarchy/migrations/${_m}.sh" ||
       { echo "omarchy: POWER migration ${_m} waits with exit 1, which fails the update" >&2; return 1; }
   done
@@ -348,8 +350,10 @@ package() {
   # native languages, the Xbox driver's headers or the user's VS Code settings.
   local _want
   for _want in 'omarchy-pkg-add:powerarm-app install "$pkg" || exit 1' \
-               'omarchy-install-ai-cli:platform-ppc64le.toml' \
-               'omarchy-pkg-add-curated:! /usr/bin/pacman -Si -- "$package"' \
+               'omarchy-install-ai-cli:MISE_MINIMUM_RELEASE_AGE=0 mise install "$mise_tool"' \
+               'omarchy-remove-ai-cli:mise uninstall --all "$mise_tool"' \
+               'omarchy-pkg-add-curated:powerarm-app install "$package"' \
+               'omarchy-mise-default-tools:omarchy-tools-ppc64le.toml' \
                'omarchy-provision-user:default_browser=chromium.desktop' \
                'omarchy-update:omarchy-update-powerarm-apps || powerarm_apps_updated=0' \
                'omarchy-install-dev-env:omarchy-dev-env-packages' \
@@ -373,14 +377,16 @@ package() {
             usr/bin/omarchy-install-gaming-steam usr/bin/omarchy-remove-gaming-steam \
             usr/bin/omarchy-install-ai-cli usr/bin/omarchy-pkg-add-curated \
             usr/bin/omarchy-provision-user usr/bin/omarchy-apply-pacman \
-            usr/bin/omarchy-agent-account-exec \
+            usr/bin/omarchy-agent-account-exec usr/bin/omarchy-remove-ai-cli \
+            usr/bin/omarchy-mise-default-tools \
             usr/share/omarchy/install/helpers/pacman.sh \
             usr/share/omarchy/install/helpers/image-target.sh \
             usr/share/omarchy/install/user/all.sh \
             usr/share/omarchy/install/user/mise-ppc64le.sh \
             usr/share/omarchy/migrations/1794867648.sh \
             usr/share/omarchy/migrations/1796025600.sh \
-            usr/share/omarchy/migrations/1796868325.sh \
+            usr/share/omarchy/migrations/1795441383.sh \
+            usr/share/omarchy/migrations/1795318856.sh \
             usr/share/omarchy/migrations/1795602376.sh; do
     bash -n "${pkgdir}/${_f}"
   done

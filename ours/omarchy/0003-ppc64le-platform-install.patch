@@ -3,10 +3,11 @@ Subject: [PATCH] ppc64le platform: package lists, install helpers and migrations
 The ppc64le and ppc64le-power9 package lists (Chromium, POWERarm,
 fastppcx86 and sleeve, native tools), the packages POWER does not install
 and why, the image-target and pacman helpers, the install step that builds
-the mise shims of POWER's coding agents, and POWER's migrations; 4.6's
-Chrome offer skips POWER.
+the mise shims of POWER's agent CLIs, and POWER's migrations; 4.6's
+agent-package migrations keep mise's copies on POWER, and its Chrome offer
+skips POWER.
 
-Generated from branch ppc64le-platform-4.6 at a2f94b1af (v4.6.0 1b37ae97a9c2 plus the
+Generated from branch ppc64le-platform-4.6 at 58a24573c (v4.6.0 1b37ae97a9c2 plus the
 commits below that touch these paths), with:
 
     git diff v4.6.0..ppc64le-platform-4.6 -- install/ migrations/
@@ -26,6 +27,7 @@ commits below that touch these paths), with:
   0d85b9085 ppc64le: skip the RetroArch cores that are not built yet
   f4fd07cd4 ppc64le: keep agent CLIs on mise under 4.6's packages
   a2f94b1af ppc64le: Chromium stays POWER's default browser
+  46bacbe7c ppc64le: one manager per agent CLI, mise for those built nowhere for POWER
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr/share/omarchy", which lands them on the installed layout.
@@ -90,10 +92,10 @@ index 000000000..a88564046
 +omarchy-nx-gzip
 diff --git a/install/omarchy-ppc64le-unavailable.packages b/install/omarchy-ppc64le-unavailable.packages
 new file mode 100644
-index 000000000..8d640fe87
+index 000000000..c8d5eeaec
 --- /dev/null
 +++ b/install/omarchy-ppc64le-unavailable.packages
-@@ -0,0 +1,73 @@
+@@ -0,0 +1,66 @@
 +# Packages a POWER system does not get. Most have no ppc64le build: they build
 +# for x86_64 and aarch64 but not for POWER. One, at the end, has a build but
 +# would break the platform. omarchy-pkg-defaults leaves them all out of every
@@ -109,13 +111,6 @@ index 000000000..8d640fe87
 +# it would leave no disk usage tool at all. On POWER that name is a
 +# transitional package that installs disktree built from source.
 +mise-bin
-+
-+# Coding agents packaged as x86_64 and arm64 binaries. POWER keeps them as mise
-+# tools fetching their arm64 builds for POWERarm (etc/mise/conf.d/
-+# platform-ppc64le.toml), so these names are skipped rather than installed.
-+# Base lists Pi; migration 1795318856 then removes mise's copy only when no
-+# config declares it, and POWER's fragment does.
-+pi-coding-agent
 +
 +# Apps whose licences do not let anyone share their builds, so no repository
 +# carries them for POWER. omarchy-pkg-add builds each on the machine from the
@@ -264,22 +259,22 @@ index e90a4efe6..fde634052 100644
  run_logged "$OMARCHY_INSTALL/user/hardware/asus/fix-mic.sh"
 diff --git a/install/user/mise-ppc64le.sh b/install/user/mise-ppc64le.sh
 new file mode 100644
-index 000000000..b70fcb3e3
+index 000000000..189b5ded0
 --- /dev/null
 +++ b/install/user/mise-ppc64le.sh
 @@ -0,0 +1,6 @@
-+# POWER keeps the coding agents it has no package for as mise tools, declared in
-+# etc/mise/conf.d/platform-ppc64le.toml (omarchy-settings), which Omarchy 4.6
-+# no longer does anywhere else. Build their lazy shims, as every platform's
++# POWER keeps mise as the manager of the agent CLIs built nowhere for ppc64le,
++# declared in etc/mise/conf.d/omarchy-tools-ppc64le.toml (omarchy-settings);
++# Omarchy 4.6 declares no mise tools anywhere else. Build their lazy shims, as every platform's
 +# install did before 4.6, so Pi and the rest run from the first login.
 +omarchy-hw-ppc64le || exit 0
 +MISE_OFFLINE=true mise reshim --system
 diff --git a/migrations/1794867648.sh b/migrations/1794867648.sh
 new file mode 100644
-index 000000000..984cf3c22
+index 000000000..cb220920a
 --- /dev/null
 +++ b/migrations/1794867648.sh
-@@ -0,0 +1,30 @@
+@@ -0,0 +1,31 @@
 +echo "Use POWER's native tools and arm64 agent builds through mise"
 +
 +# Only POWER ships etc/mise/conf.d/platform-ppc64le.toml.
@@ -298,8 +293,9 @@ index 000000000..984cf3c22
 +# Drops the lazy shims that shadow /usr/bin/gh and the rest with an install
 +# that cannot succeed here, and builds the arm64 replacements. A user who
 +# removed the preinstalls skips Omarchy's declarations and has none to rebuild.
-+# Since 4.6 those are POWER's own fragment's: omarchy-tools.toml declares none.
-+if OMARCHY_MISE_CONFIG_PATH="$fragment" omarchy-mise-default-tools declares claude; then
++# (Since 4.6 omarchy-tools.toml declares nothing, and 1795441383 rebuilds the
++# system shims on POWER instead.)
++if omarchy-mise-default-tools declares claude; then
 +  mise reshim --system
 +fi
 +
@@ -310,6 +306,145 @@ index 000000000..984cf3c22
 +  echo "Your mise config sets its own disable_tools, which replaces POWER's list." >&2
 +  echo "Add gh, crush, bun, npm:@kilocode/cli and npm:freebuff to it, or remove it." >&2
 +fi
+diff --git a/migrations/1795318856.sh b/migrations/1795318856.sh
+index 9b002b7ca..29c147565 100644
+--- a/migrations/1795318856.sh
++++ b/migrations/1795318856.sh
+@@ -12,7 +12,14 @@ omarchy-pkg-add pi-coding-agent
+ # mise's shims come before /usr/bin on PATH, and the shim left by the dropped
+ # declaration fails rather than falling through to the package. A Pi the user
+ # declared in a mise config of their own is theirs and stays.
+-if ! mise ls pi --json | jq -e 'any(.[]; .source)' >/dev/null; then
++#
++# On POWER no mise copy is uninstalled: mise stays the agent CLIs' manager
++# there, and platform-ppc64le.toml hides mise's pi, so /usr/bin/pi wins and the
++# old copy stays on disk. Rebuilding the shims drops pi's.
++if omarchy-hw-ppc64le; then
++  mise reshim --system
++  mise reshim
++elif ! mise ls pi --json | jq -e 'any(.[]; .source)' >/dev/null; then
+   mise uninstall --all pi
+   mise reshim
+ fi
+diff --git a/migrations/1795441383.sh b/migrations/1795441383.sh
+index 1998294ff..c78ea2765 100644
+--- a/migrations/1795441383.sh
++++ b/migrations/1795441383.sh
+@@ -7,6 +7,29 @@ if [[ -n $(omarchy-mise-default-tools list) ]]; then
+   exit 75
+ fi
+ 
++# POWER keeps mise as the manager for agent CLIs: omarchy-tools-ppc64le.toml
++# declares them (arm64 builds under POWERarm, npm ones on native Node), so no
++# mise copy is uninstalled here and none is swapped for a package. What POWER
++# does ship as a package hides mise's copy (platform-ppc64le.toml
++# disable_tools), so a user who had that copy gets the package instead and the
++# command stays. The copy itself stays installed.
++if omarchy-hw-ppc64le; then
++  if [[ ! -f ${MISE_SYSTEM_DIR:-/etc/mise}/conf.d/omarchy-tools-ppc64le.toml ]]; then
++    echo "Waiting for the omarchy-settings package that keeps POWER's agent CLIs on mise" >&2
++    exit 75
++  fi
++
++  # A user who opted out of Omarchy's mise tools on 4.5 skips POWER's agent
++  # declarations too: the exact line omarchy-mise-default-tools wrote gains
++  # the POWER file. Any other form of the setting is the user's own.
++  miserc=$HOME/.config/mise/miserc.toml
++  one='ignored_config_paths = ["/etc/mise/conf.d/omarchy-tools.toml"]'
++  two='ignored_config_paths = ["/etc/mise/conf.d/omarchy-tools.toml", "/etc/mise/conf.d/omarchy-tools-ppc64le.toml"]'
++  if [[ -f $miserc ]] && grep -qxF "$one" "$miserc"; then
++    awk -v a="$one" -v b="$two" '$0 == a { $0 = b } 1' "$miserc" >"$miserc.new" && mv "$miserc.new" "$miserc"
++  fi
++fi
++
+ # Wrappers older releases wrote in ~/.local/bin run `mise use -g`, and would
+ # count as the user's own install of the agent. Only an exact copy goes.
+ omarchy-mise-install npm:@moonshot-ai/kimi-code kimi
+@@ -22,6 +45,38 @@ installed_version() {
+   mise ls "$1" --json | jq -r 'map(.version) | last'
+ }
+ 
++if omarchy-hw-ppc64le; then
++  # A tool mise really installed (a lazy shim alone is not one): a version
++  # directory with files in it. mise names the directory after the tool's
++  # short name, or its full name with ':', '/' and '@' made into dashes.
++  mise_installed() {
++    local d=${MISE_DATA_DIR:-${XDG_DATA_HOME:-$HOME/.local/share}/mise}/installs/$1
++    compgen -G "$d/*/*" >/dev/null
++  }
++
++  packages=(playwright-cli uv)
++  if omarchy-pkg-missing nodejs; then
++    packages+=(nodejs)
++  fi
++  while read -r dir package; do
++    if mise_installed "$dir"; then
++      packages+=("$package")
++    fi
++  done <<'LIST'
++gh github-cli
++basecamp basecamp-cli
++hey-cli hey-cli
++crush crush-bin
++grok grok-cli
++qwen qwen-code
++npm-minimax-ai-code minimax-code
++LIST
++  # github-copilot-cli is not here on purpose: on POWER it builds on the
++  # machine with powerarm-app, which a migration should not start, and mise
++  # never managed to install copilot here. Install > AI > CLI offers it.
++  omarchy-pkg-add "${packages[@]}" || exit 1
++else
++# Upstream's section, unchanged, for every other platform.
+ # Everyone gets these. gh comes with Setup > Git, Hunk, Basecamp, HEY and
+ # Cloudflare from Install > CLI, and each coding agent from Install > AI > CLI,
+ # so one of them becomes its package only if it was in use. The lists are read
+@@ -88,6 +143,7 @@ for tool in "${retired[@]}"; do
+     mise uninstall --all "$tool"
+   fi
+ done
++fi
+ 
+ # Node is a runtime projects build on, so one in use stays, at the version it
+ # was, in the user's own config, as Install > Development > Node.js sets it up.
+@@ -98,6 +154,13 @@ for tool in node ghui; do
+   fi
+ done
+ 
++# POWER's copy of Kiro CLI is its arm64 build: the moved spec keeps that URL, or
++# the copy could not be installed again from the user's config.
++kiro_power=""
++if omarchy-hw-ppc64le; then
++  kiro_power=",platforms_linux_powerpc64_url=https://prod.download.cli.kiro.dev/stable/{{version}}/kirocli-aarch64-linux.tar.gz"
++fi
++
+ # Command Code's and Kiro CLI's terms don't allow Omarchy to ship them, so they
+ # are no longer Omarchy's agents. A copy in use moves to the user's own mise
+ # config at the version it was, and a launcher or default pointing at one goes.
+@@ -110,9 +173,9 @@ while read -r tool agent spec name <&3; do
+   if [[ -f $HOME/.config/omarchy/defaults/agent ]] && grep -qx "$agent" "$HOME/.config/omarchy/defaults/agent"; then
+     rm -f "$HOME/.config/omarchy/defaults/agent"
+   fi
+-done 3<<'EOF'
++done 3<<EOF
+ npm:command-code commandcode npm:command-code Command Code
+-http:kiro-cli kiro-cli http:kiro-cli[platforms_linux_x64_url=https://prod.download.cli.kiro.dev/stable/{{version}}/kirocli-x86_64-linux.tar.gz,platforms_linux_arm64_url=https://prod.download.cli.kiro.dev/stable/{{version}}/kirocli-aarch64-linux.tar.gz,version_list_url=https://prod.download.cli.kiro.dev/stable/latest/manifest.json,version_json_path=.version] Kiro CLI
++http:kiro-cli kiro-cli http:kiro-cli[platforms_linux_x64_url=https://prod.download.cli.kiro.dev/stable/{{version}}/kirocli-x86_64-linux.tar.gz,platforms_linux_arm64_url=https://prod.download.cli.kiro.dev/stable/{{version}}/kirocli-aarch64-linux.tar.gz${kiro_power},version_list_url=https://prod.download.cli.kiro.dev/stable/latest/manifest.json,version_json_path=.version] Kiro CLI
+ EOF
+ 
+ # Account switching for claude, codex and grok is Omarchy's own dispatchers
+@@ -135,6 +198,10 @@ if grep -qxF "$old_path" "$pam_env"; then
+ fi
+ 
+ # The shims of what mise no longer has go first, so only a CLI really there
+-# gets an account dispatcher.
++# gets an account dispatcher. On POWER the system shims too: those of the tools
++# now hidden go, and those of POWER's declarations exist.
++if omarchy-hw-ppc64le; then
++  mise reshim --system
++fi
+ mise reshim
+ omarchy-agent-account-dispatch
 diff --git a/migrations/1795602376.sh b/migrations/1795602376.sh
 index 1681399e5..659637c7c 100644
 --- a/migrations/1795602376.sh
@@ -329,10 +464,10 @@ index 1681399e5..659637c7c 100644
  # covers an update run from a TTY or over SSH.
 diff --git a/migrations/1796025600.sh b/migrations/1796025600.sh
 new file mode 100644
-index 000000000..66bd9e397
+index 000000000..ba9565938
 --- /dev/null
 +++ b/migrations/1796025600.sh
-@@ -0,0 +1,22 @@
+@@ -0,0 +1,23 @@
 +echo "Install native bun and refresh POWER's mise agent environment"
 +
 +# Only POWER ships etc/mise/conf.d/platform-ppc64le.toml.
@@ -351,36 +486,8 @@ index 000000000..66bd9e397
 +omarchy-pkg-add bun
 +
 +# Rebuild system shims so any stale bun shim is dropped and agent wrappers pick
-+# up the updated fragment. Since 4.6 the declarations are the fragment's own.
-+if OMARCHY_MISE_CONFIG_PATH="$fragment" omarchy-mise-default-tools declares claude; then
-+  mise reshim --system
-+fi
-diff --git a/migrations/1796868325.sh b/migrations/1796868325.sh
-new file mode 100644
-index 000000000..2334db23b
---- /dev/null
-+++ b/migrations/1796868325.sh
-@@ -0,0 +1,23 @@
-+echo "Keep POWER's coding agents as mise tools now that Omarchy ships them as packages"
-+
-+# Only POWER ships etc/mise/conf.d/platform-ppc64le.toml.
-+omarchy-hw-ppc64le || exit 0
-+
-+# 4.6 declares no mise tools in omarchy-tools.toml, and omarchy-settings moves
-+# the agents POWER has no package for into POWER's own fragment, with the
-+# settings that put their installs and shims in the home. Until it has, stay
-+# pending: the shims would be rebuilt from the old declarations.
-+fragment="${MISE_SYSTEM_DIR:-/etc/mise}/conf.d/platform-ppc64le.toml"
-+if ! grep -qF 'system_shims_dir' "$fragment" 2>/dev/null; then
-+  echo "Waiting for the omarchy-settings package that keeps POWER's agents as mise tools" >&2
-+  exit 75
-+fi
-+
-+# 1795441383 rebuilds the user's shims once omarchy-tools.toml is empty, which
-+# drops the lazy shims of the agents still declared here, and nothing in 4.6
-+# builds system shims any more. Build them again, so an agent installed or not
-+# yet installed runs as it did on 4.5. A user who opted out of POWER's
-+# declarations has none to rebuild.
-+if OMARCHY_MISE_CONFIG_PATH="$fragment" omarchy-mise-default-tools declares claude; then
++# up the updated fragment. (Since 4.6 omarchy-tools.toml declares nothing, and
++# 1795441383 rebuilds the system shims on POWER instead.)
++if omarchy-mise-default-tools declares claude; then
 +  mise reshim --system
 +fi
