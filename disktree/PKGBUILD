@@ -10,9 +10,11 @@
 # prebuilt x86_64/aarch64 release tarball (github.com/omacom/omarchy-pkgs,
 # pkgbuilds/disktree-bin at 9fe60302264d), and Omarchy 4.5's migration runs
 # `omarchy-pkg-add disktree-bin`. That helper checks the result with
-# `pacman -Q disktree-bin`, which matches package names only and never
-# resolves provides, so a source-built disktree that merely provided
-# disktree-bin would install and still fail the migration. Hence:
+# `pacman -Q disktree-bin`. This split was made believing that -Q matches
+# package names only; pacman 7.1.0's -Q does resolve a provided name
+# (measured 2026-12-09 with a scratch local db), so `provides=(disktree-bin)`
+# alone would also pass. The split stays: installs already carry the
+# transitional package, and it costs nothing. It is:
 #  - disktree: the real build, from the v0.11.0 source tag. It does not
 #    conflict with disktree-bin; on Omarchy's own repo the two conflict
 #    because both carry the binary.
@@ -50,7 +52,9 @@
 pkgbase=disktree
 pkgname=(disktree disktree-bin)
 pkgver=0.11.0
-pkgrel=1
+# Omarchy's -2 and -3 are pkgrel-only republishes (a1ad25bb, 9fe60302); 3.1
+# sorts above their 3.
+pkgrel=3.1
 pkgdesc="Disk space treemap for Omarchy: see what fills a disk by kind, mark what should go, and remove it"
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url="https://github.com/tobi/disktree"
