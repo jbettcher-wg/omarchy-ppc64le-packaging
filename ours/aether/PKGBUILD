@@ -159,12 +159,24 @@ build() {
   done
 
   # @tailwindcss/oxide's wasm fallback, which npm will not install on its own
-  # because the package declares "cpu": ["wasm32"].  --force is what gets past
-  # that check; --cpu=wasm32 is what makes it install the right artifact.
-  local oxidever
+  # because the package declares "cpu": ["wasm32"].  It bundles all of its
+  # dependencies, so unpack the published tarball into place.  Installing it
+  # with `npm install --force --cpu=wasm32` worked until npm 12, which then
+  # prunes every optional dependency that does not match wasm32, rolldown's
+  # @rolldown/binding-linux-ppc64-gnu among them; vite then dies with
+  # "Cannot find module '@rolldown/binding-linux-ppc64-gnu'".
+  local oxidever oxidetgz oxidedir=node_modules/@tailwindcss/oxide-wasm32-wasi
   oxidever=$(node -p 'require("./node_modules/@tailwindcss/oxide/package.json").version')
-  npm install --no-audit --no-fund --force --cpu=wasm32 \
-    "@tailwindcss/oxide-wasm32-wasi@${oxidever}"
+  mkdir -p "${srcdir}/oxide-wasm"
+  oxidetgz=$(npm pack --silent --pack-destination "${srcdir}/oxide-wasm" \
+    "@tailwindcss/oxide-wasm32-wasi@${oxidever}")
+  rm -rf "$oxidedir"
+  mkdir -p "$oxidedir"
+  tar -xzf "${srcdir}/oxide-wasm/${oxidetgz}" -C "$oxidedir" --strip-components=1
+  if [[ ! -d node_modules/@rolldown/binding-${nodeplat}-gnu ]]; then
+    printf '%s: @rolldown/binding-%s-gnu is not installed\n' "$pkgname" "$nodeplat" >&2
+    return 1
+  fi
 
   npm run build
   [ -f dist/index.html ] || { printf '%s: frontend build produced no dist\n' "$pkgname" >&2; return 1; }
