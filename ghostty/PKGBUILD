@@ -1,27 +1,37 @@
-# ppc64le: added powerpc64le to arch() and dropped the documentation build.
-# Imported with tools/fetch.sh ghostty; Arch POWER does not carry this pkgbase.
+# ppc64le: powerpc64le added to arch(), a lowdown stand-in for pandoc, and
+# highway kept to the POWER8 target in the baseline pool. Arch's 1.4.0-2 tag
+# (imported with tools/fetch.sh ghostty originally; Arch POWER does not carry
+# this pkgbase). pkgrel 2.1 sorts above Arch's 2.
 #
 # Why this is packaged at all: omarchy's menu offers four terminals and installs
 # them as system packages (omarchy-install-terminal -> omarchy-pkg-add).
 # alacritty, foot and kitty are already in the pool, so ghostty was the only one
 # of the four whose menu entry could not succeed. Building it is the fix rather
 # than hiding the entry -- unlike the x86-only browser binaries this is open
-# source, and the zig it asks for is already packaged.
+# source, and the zig it asks for is packaged.
 #
-# Note the ISA floor needs nothing from us: upstream already passes
-# -Dcpu=baseline in build(). Without it zig's standardTargetOptions() resolves
-# the NATIVE cpu (its own comment says it returns "a more specific cpu like
-# apple_a15"), which on this POWER9 host would emit ISA 3.0 and SIGILL on POWER8.
-# Arch pinning it for their own reasons happens to make this POWER8-legal, so one
-# artifact serves both pools. Do not drop it.
+# zig: 1.4.0 declares minimum_zig_version = "0.17.0", so this builds with our
+# zig 0.17.1-1.1 (Arch's makedepends, unchanged), not zig0.15 as 1.3.1 did.
+#
+# Note the ISA floor needs nothing from us for ghostty's own code: upstream
+# already passes -Dcpu=baseline in build(). Without it zig's
+# standardTargetOptions() resolves the NATIVE cpu, which on this POWER9 host
+# would emit ISA 3.0 and SIGILL on POWER8. Do not drop it. Its vendored
+# highway is a different matter; see prepare().
+#
+# libghostty-vt: like Arch, package_ghostty() drops the library ghostty's
+# build also installs (Arch ships it as its own pkgbase, libghostty-vt). The
+# ghostty executable does not link it (Arch's depends do not list it), no
+# package in either of our pools depends on it, and herdr builds its own
+# static copy, so no libghostty-vt package is needed here.
 #
 # Maintainer: Caleb Maclennan <caleb@alerque.com>
 # Maintainer: Peter Jung <ptr1337@archlinux.org>
 
 pkgbase=ghostty
 pkgname=(ghostty ghostty-shell-integration ghostty-terminfo ghostty-nautilus)
-pkgver=1.3.1
-pkgrel=3.1
+pkgver=1.4.0
+pkgrel=2.1
 pkgdesc='Fast, native, feature-rich terminal emulator pushing modern features'
 arch=(x86_64 aarch64 i686 powerpc64le)
 url="https://github.com/ghostty-org/$pkgbase"
@@ -42,7 +52,7 @@ depends=(bzip2
          wayland libwayland-client.so
          zlib)
 makedepends=(blueprint-compiler
-             zig0.15)
+             zig)
 # pandoc is Haskell and has no ppc64le build in any repo reachable from here, but
 # it is only used to convert markdown that ghostty generates itself. lowdown is C,
 # is packaged, and does both conversions ghostty asks for, so a small stand-in on
@@ -52,70 +62,63 @@ if [[ $CARCH == powerpc64le ]]; then
 else
 	makedepends+=(pandoc-cli)
 fi
-
-# zig0.15, not zig. ghostty 1.3.1 declares minimum_zig_version = "0.15.2", and
-# 1.3.1 is upstream's newest release -- main wants 0.16.0 but is untagged. zig
-# changed its package-hash format between those versions, so building 1.3.1 with
-# zig 0.16 fetches all 36 dependencies successfully and then fails in build()
-# with "package not found at .../p/<hash>", because the hashes recorded in
-# build.zig.zon were computed by 0.15 and 0.16 computes different ones.
-#
-# zig0.15 also happens to be the one that works here for a second reason: it
-# needs llvm20, which our pool carries, where zig 0.16 needs llvm21, which lives
-# only in Arch POWER's repos and so has to be installed on the build host by hand.
-# Both sysroots already stage libclang-cpp.so.20.1.
-#
-# Revisit when upstream tags a release that wants 0.16.
-_zig=zig-0.15
 optdepends=()
 _archive="$pkgname-$pkgver"
 source=("$url/archive/v$pkgver/$_archive.tar.gz"
         pandoc-lowdown-shim)
-sha256sums=('265837d3026b433f0e6b4e49d43153b915b0a19513f7edd8a8e693c559bd415b'
+sha256sums=('2e2a2516f9bea89a4991ad7c9401b77682eed366387a5b1d7c629472b5d11a43'
             'e95cf52dd28cb0a307069c8eace2f34310cbfeb25082b5c1166d39871d7081ad')
 
 prepare() {
+	local zigdir="$srcdir/zig-global-cache" f d n
 	cd "$_archive"
-
-	# The fetch loop is inlined below rather than calling
+	# The fetch loop is inlined rather than calling
 	# ./nix/build-support/fetch-zig-cache.sh, for one reason: their script runs
 	# `zig fetch "$url" >/dev/null 2>&1`, which throws away the error and leaves
 	# only "Failed to fetch: <url>". That cost three build cycles and two wrong
-	# diagnoses here -- the real cause was that zig could not execute at all
-	# (missing libclang-cpp.so.21.1; zig 0.16 pins LLVM 21, which has to be present
-	# on the build host because it lives in Arch POWER's repos, not our pool) and
-	# the one-line reason was being discarded the whole time. Same list, same order,
-	# stderr kept.
-	export ZIG_GLOBAL_CACHE_DIR="$srcdir/zig-global-cache/"
-	echo "ghostty: zig version: $($_zig version 2>&1)"
-	echo "ghostty: cache dir: $ZIG_GLOBAL_CACHE_DIR"
+	# diagnoses here when zig itself could not start. Same list, same order,
+	# stderr kept; Arch's unpacking loop below is unchanged.
+	echo "ghostty: zig version: $(zig version 2>&1)"
 	while IFS= read -r _url; do
 		[[ -n $_url ]] || continue
 		echo "Fetching: $_url"
-		$_zig fetch "$_url" >/dev/null || {
+		ZIG_GLOBAL_CACHE_DIR="$zigdir/" zig fetch "$_url" >/dev/null || {
 			echo "ghostty: zig fetch failed for $_url (error above)" >&2
 			return 1
 		}
 	done < build.zig.zon.txt
+	for f in "$zigdir"/p/*.tar.gz; do
+		d="${f%.tar.gz}"
+		mkdir -- "$d"
+		case ${d##*/} in
+			N-V-__8AAIC5lwAVPJJzxnCAahSvZTIlG-HhtOvnM1uh-66x) n=1 ;;
+			N-V-__8AAMVLTABmYkLqhZPLXnMl-KyN38R8UVYqGrxqO26s) n=1 ;;
+			N-V-__8AANT61wB--nJ95Gj_ctmzAtcjloZ__hRqNw5lC1Kr) n=1 ;;
+			aro-* | zigimg-*) n=1 ;;
+			*) n=2 ;;
+		esac
+		bsdtar -C "$d" -xf "$f" --strip-components=$n
+	done
 
 	# Baseline pool only: _power8_compat comes from tools/makepkg.conf.d/
 	# 00-power8.conf. -Dcpu=baseline keeps ghostty's own code POWER8, but its
 	# vendored highway still compiles POWER9 and POWER10 kernels beside the
-	# POWER8 one (1.3.1-3's libghostty-vt exports ghostty::N_PPC9:: and
+	# POWER8 one (1.3.1-3's libghostty-vt exported ghostty::N_PPC9:: and
 	# N_PPC10:: IndexOf, DecodeUTF8, CodepointWidth). That is the layout that
 	# left POWER9 code on an ordinary call path in libjxl 0.12.0-1, which
 	# SIGILLed as a POWER8. The drop-in answers it lane-wide with
 	# -DHWY_COMPILE_ONLY_STATIC, but zig never reads CFLAGS, so put the define
 	# in the two flag lists that compile highway code: highway itself, and
-	# ghostty's src/simd C++ (x86_64 has its own list there; this edits the
-	# other arm). build() checks the result.
+	# ghostty's src/simd C++ (SharedDeps.addSimd, which both the executable
+	# and libghostty-vt use; 1.4.0 builds that list with flags.append, so the
+	# define is a second append after -std=c++17). build() checks the result.
 	if (( ${_power8_compat:-0} )); then
 		sed -i 's|^\(\s*\)"-fmerge-all-constants",$|&\n\1"-DHWY_COMPILE_ONLY_STATIC",|' \
 			pkg/highway/build.zig
-		sed -i 's|} else &.{},$|} else \&.{"-DHWY_COMPILE_ONLY_STATIC"},|' \
+		perl -0pi -e 's/(\n(\s*)try flags\.append\(\n\s*b\.allocator,\n\s*"-std=c\+\+17",\n\s*\);\n)/$1$2try flags.append(b.allocator, "-DHWY_COMPILE_ONLY_STATIC");\n/' \
 			src/build/SharedDeps.zig
 		grep -q '^\s*"-DHWY_COMPILE_ONLY_STATIC",$' pkg/highway/build.zig &&
-		grep -q '} else &.{"-DHWY_COMPILE_ONLY_STATIC"},$' src/build/SharedDeps.zig || {
+		[[ $(grep -c '^\s*try flags.append(b.allocator, "-DHWY_COMPILE_ONLY_STATIC");$' src/build/SharedDeps.zig) == 1 ]] || {
 			echo "ghostty: HWY_COMPILE_ONLY_STATIC did not apply; upstream moved" >&2
 			return 1
 		}
@@ -125,27 +128,16 @@ prepare() {
 build() {
 	cd "$_archive"
 
-	local _docs=(-Demit-docs)
 	if [[ $CARCH == powerpc64le ]]; then
 		# Put a lowdown-backed pandoc on PATH. ghostty runs pandoc only to convert
-		# markdown its own mdgen produced, with two fixed invocations; the shim maps
-		# those onto lowdown and refuses anything else. See pandoc-lowdown-shim.
-		#
-		# Note that NOT passing -Demit-docs would not avoid needing pandoc: ghostty's
-		# default is not "true if pandoc exists" as its own comment claims --
-		# src/build/Config.zig has
-		#
-		#     // We always emit docs in system package mode.
-		#     if (system_package) break :emit_docs true;
-		#
-		# and this recipe passes --system for the dependency cache, so docs are
-		# emitted either way. Omitting the flag just produced
-		# "failed to spawn and capture stdio from pandoc: FileNotFound".
+		# markdown its own mdgen produced, with two fixed invocations (still the
+		# same two in 1.4.0's GhosttyDocs.zig); the shim maps those onto lowdown
+		# and refuses anything else. See pandoc-lowdown-shim.
 		install -Dm755 "$srcdir/pandoc-lowdown-shim" "$srcdir/shim/pandoc"
 		export PATH="$srcdir/shim:$PATH"
 	fi
 
-	DESTDIR=build $_zig build \
+	DESTDIR=build zig build \
 		--summary all \
 		--prefix "/usr" \
 		--system "$srcdir/zig-global-cache/p" \
@@ -153,13 +145,15 @@ build() {
 		-Dgtk-x11=true \
 		-Dcpu=baseline \
 		-Dpie=true \
-		"${_docs[@]}" \
+		-Demit-docs \
 		-Dversion-string="$pkgver-arch$pkgrel" \
 		--build-id=sha1
 
 	# Here, not in check(): bq builds with --nocheck. libghostty-vt exports its
-	# per-target SIMD entry points, so a POWER9 or POWER10 namespace in its
-	# dynamic symbols means highway still compiled those targets.
+	# per-target SIMD entry points, so a POWER9 or POWER10 namespace in it
+	# means highway still compiled those targets. It is built (then left out
+	# of the package, as in Arch), so it is still the witness for the
+	# executable, which compiles the same highway with the same flags.
 	if (( ${_power8_compat:-0} )); then
 		local _vt
 		_vt=$(find build/usr/lib -name 'libghostty-vt.so.*' -type f | head -1)
@@ -185,6 +179,8 @@ package_ghostty() {
 	rm -r "$pkgdir"/usr/share/terminfo
 	rm -r "$pkgdir"/usr/share/ghostty/shell-integration
 	rm -r "$pkgdir"/usr/share/nautilus-python/
+	# provided by libghostty-vt
+	rm -r "$pkgdir"/usr/{include,lib/libghostty-vt.*}
 }
 
 package_ghostty-shell-integration() {
