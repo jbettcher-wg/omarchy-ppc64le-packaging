@@ -2,9 +2,9 @@
 #
 # Omarchy 4's base package, repackaged for ppc64le.
 #
-# There is no port here.  The content is architecture-independent: as of 4.5.0
-# all 1,652 shipped files are shell, Lua, QML, TOML, desktop entries and images,
-# with zero machine code.  Upstream labelled 4.0.2 arch=any and
+# There is no port here.  The content is architecture-independent: as of 4.6.0
+# all 2,493 shipped files (and 682 symlinks) are shell, Lua, QML, TOML, desktop
+# entries and images, with zero machine code.  Upstream labelled 4.0.2 arch=any and
 # relabelled 4.0.3 arch=x86_64 without changing that -- see the note at source=.
 # Unlike omarchy-nvim, which declared any while vendoring two x86-64 ELF
 # binaries, the content here is honest even where the label is not.
@@ -12,9 +12,9 @@
 # the build fails instead of shipping a foreign one.
 #
 # What this package needs instead is dependency surgery, and it is not
-# cosmetic.  Upstream depends on limine, limine-mkinitcpio-hook,
-# limine-snapper-sync and snapper.  limine is an x86/aarch64 UEFI+BIOS
-# bootloader; POWER9 boots through OPAL/petitboot.  So limine is not merely
+# cosmetic.  Upstream depends on omarchy-boot, the meta package that brings
+# Limine and its mkinitcpio and snapper hooks.  Limine is an x86/aarch64
+# UEFI+BIOS bootloader; POWER boots through OPAL/petitboot.  So it is not merely
 # unpackaged for this architecture, it is the wrong component -- the one
 # dependency here that could never be satisfied by porting harder.
 #
@@ -24,73 +24,72 @@
 # 4.5.0 is the first release with a platform model (omarchy-hw-platform,
 # per-platform package lists and pacman templates).  Our ppc64le and
 # ppc64le-power9 platforms are carried as patches generated from the
-# ppc64le-platform branch of upstream/omarchy-ppc64le-platform, kept in
-# upstream's git paths so the same files are what we would send upstream.
+# ppc64le-platform-4.6 branch of upstream/omarchy-ppc64le-platform (the
+# ppc64le-platform branch rebased onto v4.6.0), kept in upstream's git paths so
+# the same files are what we would send upstream.
 #
 # Retired at 4.5.0: the Antigravity backport (0001-agent-antigravity.patch and
 # omarchy-agent-usage-agy).  Upstream ships agy in omarchy-default-agent,
 # omarchy-agent and its own omarchy-agent-usage-agy now.
 #
-# Note for whoever next reads omarchy-other.packages: 4.0.4 renamed upstream's
-# own kernel package from linux-ptl to **linux-omarchy**, which is the name our
-# baseline POWER8 kernel already uses (ours/linux-omarchy).  Nothing breaks --
-# the names only collide across repositories we do not serve together, and the
-# arch differs -- but the collision is now real and worth knowing before anyone
-# wires the two package sets together.
+# Retired at 4.6.0: 0001-agent-distro-package.patch, which let a distribution
+# package satisfy omarchy-default-agent before mise.  4.6 installs every agent
+# through omarchy-install-ai-cli, whose presence check is the command on PATH,
+# so /usr/bin/crush counts as installed with no patch.  The patches keep their
+# numbers 0002-0004.
 #
-# Upstream publishes no PKGBUILD -- the Omarchy repo distributes built packages
-# only -- so the source *is* the upstream package, exactly as for omarchy-nvim.
-# Its sha256 is the one recorded in https://pkgs.omarchy.org/x86_64/omarchy.db,
-# so this recipe is pinned to the artifact upstream actually published.
+# Kernel names: 4.0.4 renamed upstream's own x86/aarch64 kernel package from
+# linux-ptl to linux-omarchy, the name our baseline POWER8 kernel then had.
+# 4.6.0's migrations and installers key on it (`omarchy-pkg-present
+# linux-omarchy`, pkgbase == linux-omarchy) to swap DKMS modules for upstream's
+# prebuilt ones, and on POWER that would wait forever for a module package that
+# cannot exist.  So our baseline kernel is now linux-omarchy-power (and
+# linux-omarchy-power-64k), which replaces and conflicts with the old names but
+# does not provide them: pacman -Q resolves provides, so providing linux-omarchy
+# would match those checks again.  The POWER9 kernel keeps its name,
+# linux-power9.  The platform patches name no kernel.
+#
+# Upstream publishes its recipe (omacom/omarchy-pkgs, pkgbuilds/omarchy), but
+# this one repackages the artifact it published to the stable channel rather
+# than rebuilding the tag, exactly as for omarchy-nvim: its sha256 is the one
+# recorded in https://pkgs.omarchy.org/stable/x86_64/omarchy.db, so this recipe
+# is pinned to what upstream actually shipped.  _commit records the upstream
+# commit that artifact was built from.
 #
 # arch=(any) was correct as it stood.  No architecture change was needed.
 
 pkgname=omarchy
-pkgver=4.5.0
+pkgver=4.6.0
 # pkgrel above upstream's marks this as locally modified: upstream's own build
-# is 4.5.0-3 (_upstream_rel below).
-pkgrel=17
-pkgdesc='Beautiful, modern, and opinionated Arch Linux by DHH (ppc64le: limine and update-guard removed)'
+# is 4.6.0-1 (_upstream_rel below). Never restart at 1: migrations compare
+# against upstream's pkgrel.
+pkgrel=1.1
+pkgdesc='Beautiful, modern, and opinionated Arch Linux by DHH (ppc64le: omarchy-boot and update-guard removed)'
 arch=(any)
-url='https://github.com/basecamp/omarchy'
+url='https://github.com/omacom/omarchy'
 license=(MIT)
 makedepends=(file)
 
-# Upstream's depends, minus four entries. (omarchy-keyring was a fifth until
-# 4.5.0-8: 4.5's `omarchy update` installs and refreshes it on every platform,
-# so it is packaged here now and depended on as upstream does.)
+# Upstream's depends, minus one entry, plus two.
 #
-#   limine                   x86/aarch64 bootloader.  POWER9 boots via
-#   limine-mkinitcpio-hook   OPAL/petitboot.  Wrong component, not a missing
-#   limine-snapper-sync      port.
-#   snapper                  Present only to feed limine-snapper-sync's boot
-#                            entries.  Not in the ppc64le repos, and without
-#                            limine there is nothing to sync snapshots to.
-#                            Demoted to optdepends: snapper itself is useful,
-#                            the boot integration is what does not apply.
+#   omarchy-boot   Upstream's boot meta package: Limine, limine-mkinitcpio-hook,
+#                  limine-snapper-sync and snapper.  POWER boots via
+#                  OPAL/petitboot.  Wrong component, not a missing port.
+#                  (Through 4.5 these were four direct depends.)  snapper itself
+#                  is useful and stays an optdepend.
 #
-# Everything else is either installed on this machine or already built in this
-# repo (hyprland, quickshell, uwsm, xdg-desktop-portal-hyprland), so the
-# dependency closure genuinely resolves on ppc64le.
+# Everything else resolves in both POWER pools.  New in 4.6.0: greetd, sway,
+# seatd and Omarchy's wlroots0.20 draw the boot splash and login screen in place
+# of SDDM (migration 1795834060), inotify-tools and python, and minimum theme
+# packages.
 depends=(
-  "omarchy-settings=${pkgver}"
   omarchy-keyring
-  # New in 4.5.0: the theme intro videos ship separately, the network speed
-  # test runs its own client, and omarchy-update needs the sudo-grant library
-  # that omarchy-settings now provides.
-  omarchy-themes-intros
-  omarchy-speedtest
-  omarchy-security-functions
+  "omarchy-themes-intros>=2026.11.18"
+  "omarchy-themes-backgrounds>=2026.11.25"
+  "omarchy-settings=${pkgver}"
   hyprland
   quickshell
   uwsm
-  # Every app binding goes through omarchy-launch-*, and 11 of those scripts
-  # exec `uwsm-app -- xdg-terminal-exec ...`. Upstream never declares it, so a
-  # system without it gets a Hyprland session where SUPER+RETURN and every other
-  # launch binding fail silently -- the compositor is fine, nothing starts, and
-  # there is no error anywhere the user will look.
-  xdg-terminal-exec
-  sddm
   xdg-desktop-portal-hyprland
   wireplumber
   pipewire
@@ -99,9 +98,24 @@ depends=(
   jq
   git
   perl
+  omarchy-speedtest
   fakeroot
   pacman-contrib
   ttf-jetbrains-mono-nerd-basic
+  omarchy-security-functions
+  greetd
+  sway
+  seatd
+  wlroots0.20
+  inotify-tools
+  python
+  # POWER additions.
+  #
+  # Every app binding goes through omarchy-launch-*, and 11 of those scripts
+  # exec `uwsm-app -- xdg-terminal-exec ...`. Upstream never declares it (base
+  # lists it), so a system without it gets a Hyprland session where
+  # SUPER+RETURN and every other launch binding fail silently.
+  xdg-terminal-exec
   # Builds VS Code, Cursor, ChatGPT and Chrome on each machine when they are
   # picked from the menu, because we may not host them. Small: their libraries
   # come with the first app.
@@ -116,35 +130,42 @@ optdepends=(
 
 conflicts=(omarchy-dev)
 
+# Upstream's scriptlet, verbatim (_assert_upstream compares it with the
+# artifact's): it only resets package directories older ISO builds left at
+# 0775 to 0755.
+install=omarchy.install
+
 # Upstream's published artifact, from the stable channel. Upstream labels it
 # arch=x86_64 (4.0.2 shipped as -any), but the content did not change class:
-# re-verified for 4.5.0-3 -- sha256 matches
-# https://pkgs.omarchy.org/stable/x86_64/omarchy.db, 1,652 files, zero ELF or
-# object files. Every file the patches below touch was checked byte-identical
-# to the v4.5.0 tag before generating them, and every sed/awk anchor in
-# package() was re-checked against the 4.5.0-3 tree.
+# re-verified for 4.6.0-1 -- sha256 matches
+# https://pkgs.omarchy.org/stable/x86_64/omarchy.db, 2,493 files, zero ELF or
+# object files. The patches below apply to it at fuzz 0, and every file they
+# touch then equals the ppc64le-platform-4.6 branch byte for byte; every
+# sed/awk anchor in package() was re-checked against the 4.6.0-1 tree.
 #
 # The relabel is in their build pipeline, not the source. _assert_upstream()
 # keeps enforcing zero machine code, so this stays arch=(any); if upstream ever ships a real
 # binary here, the build fails instead of trusting the label.
+# The v4.6.0 tag, which omarchy-pkgs' recipe pins for this build.
+_commit=1b37ae97a9c2f52ed8ad156182f6b6505175d10e
 _upstream_arch=x86_64
-_upstream_rel=3
+_upstream_rel=1
 _srcpkg="${pkgname}-${pkgver}-${_upstream_rel}-${_upstream_arch}.pkg.tar.zst"
 source=("https://pkgs.omarchy.org/stable/${_upstream_arch}/${_srcpkg}"
+        omarchy.install
         omarchy-pkg-aur-precheck
-        0001-agent-distro-package.patch
         0002-ppc64le-platform-bin.patch
         0003-ppc64le-platform-install.patch
         0004-ppc64le-platform-shell.patch)
 noextract=("${_srcpkg}")
 # The first from %SHA256SUM% in the upstream omarchy.db, not computed from a
 # local copy.
-sha256sums=('bfe75d086c8b5c919280372afdd72e8cc7b0f66745f052d826b5a588fdad33eb'
+sha256sums=('1ff1aff29d8b2ea33c1267c6998f3192f44cddb3a04924469c4964942bae5091'
+            'a29f7859a4e737cd691fbcb5da09d0c474ec094008f72e39925b64c54bf74aed'
             '46a884384a9fc4e4cf787e91a4db0c7b5fe691312b5c9ae04690915bc0d7743b'
-            '4dbcc6e5b77bd530d5493bc7523ef346a8c4d3653c5e2c93581bae43afbc2a8b'
-            '4ab25cf1020a8fe4e5f3336e0963bf9c5b1ea2e4288e714569860ff02d11d649'
-            'a9806a1ce7e28557e8ebe5f4d6c12760254ca2ad419578e5e0dce5714b4c8c6a'
-            '21606c31777051b62b2ae499cafb2598d8c48284ab7bf9e6a239921405e8678e')
+            '081384c51911c3eddbf30c8ee0fa49bc83fbe6b742496656bf5693a44998a322'
+            '12ff43223b5107890bb0b21e400cc7781d2fd677ca900e8eac1718582d36f068'
+            'b26e475ca078c710d4ab309288a39af28dc2148697f9970c28abc2dcda339ca6')
 
 _unpack() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "$1" \
@@ -180,6 +201,12 @@ _assert_upstream() {
   # renames or drops them, the removal below would silently no-op and this
   # package would quietly regain the behaviour it exists to remove.
   [ -f "${srcdir}/upstream/usr/share/libalpm/hooks/00-omarchy-update-guard.hook" ]
+
+  # omarchy.install is upstream's scriptlet, carried verbatim; stop if upstream
+  # changes it rather than ship a stale copy.
+  bsdtar -xf "${srcdir}/${_srcpkg}" -C "${srcdir}/upstream" .INSTALL
+  cmp -s "${srcdir}/upstream/.INSTALL" "${srcdir}/omarchy.install" ||
+    { echo "omarchy: upstream's .INSTALL changed; re-copy it into omarchy.install" >&2; return 1; }
 }
 
 package() {
@@ -214,40 +241,17 @@ package() {
   # itself the assertion worth keeping, and costs nothing.
   "${ELF_PATHGUARD:-$startdir/../../tools/elf-pathguard.sh}" "$pkgdir"
 
-  # Claude Code needs nothing of its own here any more. It publishes no ppc64le
-  # build; omarchy-settings' POWER mise fragment points mise's aqua recipe for
-  # it at the linux/arm64 build, which POWERarm (a default package on POWER)
-  # runs through binfmt_misc. So claude installs through mise like every other
-  # agent, keeps the agent-account wrapper, and self-updates with auto_update.
-  # omarchy-install-claude-powerarm and its agent_installer routing are retired.
-
-  # ppc64le: let a packaged agent satisfy omarchy-default-agent.
-  #
-  # Without this, selecting Crush from the menu runs `mise use -g crush`, whose
-  # aqua backend resolves release assets by platform and finds none for
-  # powerpc64le -- "no asset found: crush_0.98.1_Linux_powerpc64.tar.gz" -- even
-  # though /usr/bin/crush is installed and current from our own pool. Upstream
-  # already refuses to shadow an install mise did not make (see user_install);
-  # this extends the same rule to a distribution package, after the user's own
-  # install and before mise.
-  #
-  # Carried as a real patch rather than sed: its paths are upstream's git paths
-  # (bin/...), so `-p1 -d "$pkgdir/usr"` lands them on the installed layout and
-  # the same file is what we would send upstream, and patch(1) fails loudly when
-  # upstream moves the context. Rebased onto 4.5.0, where presence is
-  # `mise where "$agent_tool"` and install goes through omarchy-mise-default-tools.
-  patch -p1 -d "${pkgdir}/usr" < "${srcdir}/0001-agent-distro-package.patch"
-  grep -q 'distro_install()' "${pkgdir}/usr/bin/omarchy-default-agent" ||
-    { echo "omarchy: distro-package patch applied but distro_install is absent" >&2; return 1; }
-  grep -qF 'user_install || distro_install || mise where' "${pkgdir}/usr/bin/omarchy-default-agent" ||
-    { echo "omarchy: distro_install present but not wired into agent_present" >&2; return 1; }
-  grep -qF '{ user_install || distro_install; } && return' "${pkgdir}/usr/bin/omarchy-default-agent" ||
-    { echo "omarchy: distro_install present but not wired into agent_install" >&2; return 1; }
+  # Claude Code needs nothing of its own here. It publishes no ppc64le build;
+  # omarchy-settings' POWER mise fragment declares it, with mise's aqua recipe
+  # pointed at the linux/arm64 build, which POWERarm (a default package on POWER)
+  # runs through binfmt_misc. 4.6 ships agents as packages instead; on POWER the
+  # platform patch makes omarchy-install-ai-cli install the ones the fragment
+  # declares through mise, so claude self-updates with auto_update as before.
 
   # ppc64le: the ppc64le and ppc64le-power9 platforms.
   #
-  # Generated from the ppc64le-platform branch; each patch's header names the
-  # commits and the command. bin/ lands under usr/, install/ and migrations/
+  # Generated from the ppc64le-platform-4.6 branch; each patch's header names
+  # the commits and the command. bin/ lands under usr/, install/ and migrations/
   # under usr/share/omarchy/, as upstream's own package() lays them out. Without this,
   # omarchy-hw-platform calls a POWER machine x86, omarchy-pkg-defaults hands
   # it the x86 package set, and the pacman helpers have no template for it.
@@ -302,6 +306,35 @@ package() {
   ! grep -qxE 'retroarch|libretro-(gambatte|mgba|snes9x|bsnes|picodrive|fbneo-git|core-info)' \
     "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le-unavailable.packages" ||
     { echo "omarchy: a RetroArch package we ship is listed as unavailable" >&2; return 1; }
+  # 4.6 dropped chromium from base for google-chrome, which POWER only builds
+  # on the machine under POWERarm: Chromium must stay in POWER's set, and Chrome
+  # out of it (pacman installs the set) while omarchy-pkg-add still builds it.
+  grep -qx 'chromium' "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le.packages" ||
+    { echo "omarchy: chromium is missing from omarchy-ppc64le.packages" >&2; return 1; }
+  grep -qx 'google-chrome' "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le-unavailable.packages" ||
+    { echo "omarchy: google-chrome would be in POWER's default set, which no repository serves" >&2; return 1; }
+  [[ $(grep -n 'powerarm-app install' "${pkgdir}/usr/bin/omarchy-pkg-add" | head -1 | cut -d: -f1) -lt \
+     $(grep -n 'omarchy-ppc64le-unavailable.packages' "${pkgdir}/usr/bin/omarchy-pkg-add" | head -1 | cut -d: -f1) ]] ||
+    { echo "omarchy: omarchy-pkg-add reads the unavailable list before building Chrome, so Chrome is refused" >&2; return 1; }
+  grep -q 'omarchy-hw-ppc64le' "${pkgdir}/usr/share/omarchy/migrations/1795602376.sh" ||
+    { echo "omarchy: 4.6's Chrome offer would ask POWER users to swap native Chromium for emulated Chrome" >&2; return 1; }
+  # Pi stays a mise tool on POWER; base 4.6 lists pi-coding-agent, and
+  # migration 1795318856 installs it under bash -e.
+  grep -qx 'pi-coding-agent' "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le-unavailable.packages" ||
+    { echo "omarchy: pi-coding-agent is not listed unavailable, so 1795318856 stops every later migration" >&2; return 1; }
+  # 4.6 builds no system mise shims; POWER's agents need theirs at install and
+  # once omarchy-settings moves the declarations into POWER's fragment.
+  [ -f "${pkgdir}/usr/share/omarchy/migrations/1796868325.sh" ] ||
+    { echo "omarchy: the 4.6 POWER mise shim migration is missing" >&2; return 1; }
+  grep -qxF 'run_logged "$OMARCHY_INSTALL/user/mise-ppc64le.sh"' "${pkgdir}/usr/share/omarchy/install/user/all.sh" ||
+    { echo "omarchy: install/user/all.sh does not build POWER's mise shims" >&2; return 1; }
+  # A wait in a POWER migration must be 75: 4.6's omarchy-migrate stops the
+  # update on any other failure.
+  local _m
+  for _m in 1794867648 1796025600 1796868325; do
+    ! grep -qx '  exit 1' "${pkgdir}/usr/share/omarchy/migrations/${_m}.sh" ||
+      { echo "omarchy: POWER migration ${_m} waits with exit 1, which fails the update" >&2; return 1; }
+  done
   # platform-ppc64le.toml disables mise's bun in favour of our native ppc64le
   # build, so every POWER install and upgrade must install /usr/bin/bun.
   grep -qx 'bun' "${pkgdir}/usr/share/omarchy/install/omarchy-ppc64le.packages" ||
@@ -315,7 +348,9 @@ package() {
   # native languages, the Xbox driver's headers or the user's VS Code settings.
   local _want
   for _want in 'omarchy-pkg-add:powerarm-app install "$pkg" || exit 1' \
-               'omarchy-install-browser:omarchy-pkg-add google-chrome || exit 1' \
+               'omarchy-install-ai-cli:platform-ppc64le.toml' \
+               'omarchy-pkg-add-curated:! /usr/bin/pacman -Si -- "$package"' \
+               'omarchy-provision-user:default_browser=chromium.desktop' \
                'omarchy-update:omarchy-update-powerarm-apps || powerarm_apps_updated=0' \
                'omarchy-install-dev-env:omarchy-dev-env-packages' \
                'omarchy-install-gaming-xbox-controllers:/usr/lib/modules/*/pkgbase' \
@@ -336,10 +371,17 @@ package() {
             usr/bin/omarchy-hw-powerarm-guest usr/bin/omarchy-agent-account-exec \
             usr/bin/omarchy-pkg-add usr/bin/omarchy-pkg-drop usr/bin/omarchy-update \
             usr/bin/omarchy-install-gaming-steam usr/bin/omarchy-remove-gaming-steam \
+            usr/bin/omarchy-install-ai-cli usr/bin/omarchy-pkg-add-curated \
+            usr/bin/omarchy-provision-user usr/bin/omarchy-apply-pacman \
+            usr/bin/omarchy-agent-account-exec \
             usr/share/omarchy/install/helpers/pacman.sh \
             usr/share/omarchy/install/helpers/image-target.sh \
+            usr/share/omarchy/install/user/all.sh \
+            usr/share/omarchy/install/user/mise-ppc64le.sh \
             usr/share/omarchy/migrations/1794867648.sh \
-            usr/share/omarchy/migrations/1796025600.sh; do
+            usr/share/omarchy/migrations/1796025600.sh \
+            usr/share/omarchy/migrations/1796868325.sh \
+            usr/share/omarchy/migrations/1795602376.sh; do
     bash -n "${pkgdir}/${_f}"
   done
 

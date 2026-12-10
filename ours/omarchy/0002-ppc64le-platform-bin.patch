@@ -1,49 +1,55 @@
-Subject: [PATCH] ppc64le platform: the detector, its helpers and package defaults
+Subject: [PATCH] ppc64le platform: the detector, its helpers and package routing
 
-omarchy-hw-platform names ppc64le (POWER8-legal baseline) and ppc64le-power9
-(POWER9 and later, from /proc/cpuinfo), and refuses an unknown CPU instead
-of falling through to x86. omarchy-hw-ppc64le and omarchy-hw-ppc64le-power9
-are the family predicates. omarchy-pkg-defaults composes base + ppc64le
-(+ ppc64le-power9) and skips the x86_64-only and ppc64le-unavailable lists.
-omarchy-hw-powerarm-guest detects a shell running as an AArch64 guest under
-POWERarm, and omarchy-migrate refuses to run there, since the guest's pacman
-database is not this system's.
+omarchy-hw-platform names ppc64le (POWER8-legal baseline) and
+ppc64le-power9 (POWER9 and later) and refuses an unknown CPU; the family
+predicates, the POWERarm guest check and host re-exec; omarchy-pkg-defaults
+composes the POWER lists; omarchy-pkg-add skips what POWER lists as
+unavailable and builds the vendor apps on the machine, ahead of 4.6's
+deferred queue; curated apps with no POWER repository package go through
+it; coding agents POWER keeps as mise tools install through mise; native
+development environments; Chromium as the default browser; the Steam, Xbox
+and VS Code installers and the powerarm-apps update step.
 
-Generated from the ppc64le-platform branch (v4.5.0 + 380bd7170 "Add the
-ppc64le platform", 296d4d7ee "Refuse an unsupported CPU instead of calling
-it x86", 9d077ad8d "Skip a platform's unavailable packages in
-omarchy-pkg-add", a6cc8fc83 "Install base's disktree-bin on POWER",
-8f89ed9d4 "Install POWERarm on every POWER platform", 53bfb9e91 "Run agent
-CLIs with no POWER build as their arm64 builds", 5187c8230 "Install
-sleeve on POWER", bb2372aca "Refuse to run migrations inside a POWERarm
-guest" and 5840011c3 "omarchy-pkg-add: an unavailable package is 'not
-installed', not 'no build'") with:
+Generated from branch ppc64le-platform-4.6 at a2f94b1af (v4.6.0 1b37ae97a9c2 plus the
+commits below that touch these paths), with:
 
-Also, from ppc64le-native-dev, which is merged into that branch: 693205f08
-(development environments from native packages), 47a1b4813 and 7c4c554e7
-(VS Code, Cursor, ChatGPT and Chrome built on each machine, with an omarchy
-update step) and 41021f959 (kernel headers with the Xbox driver).
-Also 21caf6430 (signed Omarchy repositories on POWER; the installer's
-pool and Arch POWER fallback markers). All with:
+    git diff v4.6.0..ppc64le-platform-4.6 -- bin/
 
-    git diff v4.5.0..ppc64le-platform -- bin/
+  b66401065 Add the ppc64le platform
+  4752c4e78 Refuse an unsupported CPU instead of calling it x86
+  1fac51d76 Skip a platform's unavailable packages in omarchy-pkg-add
+  eb0f0e9fd Refuse to run migrations inside a POWERarm guest
+  2f0bac5aa omarchy-pkg-add: an unavailable package is "not installed", not "no build"
+  06bb2a383 ppc64le: native agent shells, native bun, and host re-exec from a POWERarm guest
+  6ac0a6cae ppc64le: install fastppcx86 and wire turnkey Steam installer via sleeve
+  5ded9b994 Polish Steam install UX, menu state, and Emulated Apps menu on POWER
+  880b0f942 ppc64le: install development environments from native packages
+  22b05f666 ppc64le: build VS Code, Cursor, ChatGPT and Chrome on each machine
+  141673c6a ppc64le: install kernel headers with the Xbox controller driver
+  e1feeea60 VS Code: keep existing settings; powerarm-app comes with Omarchy on POWER
+  a62d07c1a omarchy-install-gaming-steam: self-heal base ld.so.cache and systemd hook masks
+  f2a89408e ppc64le: signed Omarchy repositories; the installer's pool and fallback markers
+  f4fd07cd4 ppc64le: keep agent CLIs on mise under 4.6's packages
+  285d4f681 ppc64le: curated apps with no POWER repository package go through omarchy-pkg-add
+  a2f94b1af ppc64le: Chromium stays POWER's default browser
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr", which lands them on the installed layout.
+
 diff --git a/bin/omarchy-agent-account-exec b/bin/omarchy-agent-account-exec
-index e5d1a8087..baadbfa42 100755
+index 8b05fea56..cbaaf5f29 100755
 --- a/bin/omarchy-agent-account-exec
 +++ b/bin/omarchy-agent-account-exec
-@@ -53,4 +53,7 @@ if [[ :$PATH: != *":$mise_data_dir/shims:"* ]]; then
-   PATH="$PATH:$mise_data_dir/shims"
- fi
- export PATH
+@@ -48,4 +48,7 @@ fi
+ # The agent's own subprocesses dispatch too, so another provider they start
+ # runs as its selected account.
+ export PATH="$dispatchers:$cli_path"
 +if omarchy-hw-ppc64le 2>/dev/null; then
 +  export POWERARM_HOSTSHELL="${POWERARM_HOSTSHELL:-1}"
 +fi
  exec "$agent_binary" "$@"
 diff --git a/bin/omarchy-apply-pacman b/bin/omarchy-apply-pacman
-index 7e7c7dc66..423baad65 100755
+index dd007739a..9ac350db9 100755
 --- a/bin/omarchy-apply-pacman
 +++ b/bin/omarchy-apply-pacman
 @@ -47,6 +47,27 @@ esac
@@ -74,8 +80,8 @@ index 7e7c7dc66..423baad65 100755
  templates=$(omarchy_pacman_templates "$platform")
  if [[ ! -f $templates/pacman-$channel.conf || ! -f $templates/mirrorlist-$channel ]]; then
    echo "Omarchy has no $channel channel for $platform." >&2
-@@ -66,6 +87,14 @@ fi
- if [[ $region == "global" || $platform != "x86" ]]; then
+@@ -68,6 +89,14 @@ profile="$OMARCHY_PATH/default/regions/$region/pacman$suffix"
+ if [[ $region == "global" ]] || [[ -n $suffix && ! -d $profile ]]; then
    cp "$templates/pacman-$channel.conf" "$staging/pacman.conf"
    cp "$templates/mirrorlist-$channel" "$staging/mirrorlist"
 +  # Without the fallback, Arch POWER's two repositories go: every section from
@@ -87,8 +93,8 @@ index 7e7c7dc66..423baad65 100755
 +      { echo "Could not leave Arch POWER's repositories out of pacman.conf" >&2; exit 1; }
 +  fi
  else
-   profile="$OMARCHY_PATH/default/regions/$region/pacman"
    for fragment in "omarchy-$channel.prepend" "mirrorlist-$channel.prepend"; do
+     [[ -r $profile/$fragment ]] || { echo "Region $region lacks $profile/$fragment" >&2; exit 1; }
 diff --git a/bin/omarchy-dev-env-packages b/bin/omarchy-dev-env-packages
 new file mode 100755
 index 000000000..96d39f421
@@ -126,7 +132,7 @@ index 000000000..96d39f421
 +  printf '%s\n' "${packages[@]}"
 +fi
 diff --git a/bin/omarchy-hw-platform b/bin/omarchy-hw-platform
-index d912986b1..f8a02cfff 100755
+index ab8bd5a0a..084db154b 100755
 --- a/bin/omarchy-hw-platform
 +++ b/bin/omarchy-hw-platform
 @@ -1,12 +1,22 @@
@@ -155,7 +161,7 @@ index d912986b1..f8a02cfff 100755
  #
  # Device-tree ARM laptops have no DMI, so the board identity is the root node of
  # the device tree the firmware hands the kernel: "apple,<model>" from Asahi's
-@@ -147,7 +157,7 @@ image_platform() {
+@@ -154,7 +164,7 @@ image_platform() {
      generic) platform=x86 ;;
      qualcomm) platform=aarch64-qualcomm ;;
    esac
@@ -164,7 +170,7 @@ index d912986b1..f8a02cfff 100755
      echo "Error: the image manifest $manifest names no known platform: ${platform:-none}" >&2
      return 1
    fi
-@@ -157,11 +167,11 @@ image_platform() {
+@@ -164,11 +174,11 @@ image_platform() {
  
  if [[ -n $image_dir ]] && [[ -e $manifest || -L $manifest ]] && ! booted; then
    platform=$(image_platform) || exit 1
@@ -181,7 +187,7 @@ index d912986b1..f8a02cfff 100755
    echo "$platform"
    exit 0
  fi
-@@ -243,6 +253,26 @@ if [[ -n $gb10_source ]]; then
+@@ -245,6 +255,26 @@ if [[ -n $gb10_source ]]; then
    exit 0
  fi
  
@@ -208,7 +214,7 @@ index d912986b1..f8a02cfff 100755
  case $vendor in
    apple | qcom)
      [[ $machine == "aarch64" ]] || contradiction "$vendor_source names $vendor hardware but the CPU is $machine"
-@@ -253,10 +283,13 @@ case $vendor in
+@@ -257,10 +287,13 @@ case $vendor in
      fi
      ;;
    *)
@@ -290,26 +296,56 @@ index 000000000..eb9dd2ea0
 +[[ $dir != "${BASH_SOURCE[0]}" ]] || dir=.
 +platform=$("$dir/omarchy-hw-platform") || exit 1
 +[[ $platform == "ppc64le-power9" ]]
-diff --git a/bin/omarchy-install-browser b/bin/omarchy-install-browser
-index 196e89ccc..8b84aaeec 100755
---- a/bin/omarchy-install-browser
-+++ b/bin/omarchy-install-browser
-@@ -56,7 +56,12 @@ chromium)
-   ;;
- chrome)
-   echo "Installing Chrome..."
--  omarchy-pkg-aur-add google-chrome || exit 1
-+  # The AUR package has no POWER build, and omarchy-pkg-add does
-+  if omarchy-hw-ppc64le 2>/dev/null; then
-+    omarchy-pkg-add google-chrome || exit 1
-+  else
-+    omarchy-pkg-aur-add google-chrome || exit 1
-+  fi
+diff --git a/bin/omarchy-install-ai-cli b/bin/omarchy-install-ai-cli
+index f1a3914c5..d25ceb3fb 100755
+--- a/bin/omarchy-install-ai-cli
++++ b/bin/omarchy-install-ai-cli
+@@ -59,6 +59,43 @@ if [[ $mode == "install" && -z ${OMARCHY_INSTALL_AI_CLI_BASE:-} ]]; then
+   fi
+ fi
  
-   setup_chromium_policy_directory /etc/opt/chrome/policies/managed
-   copy_chromium_flags ~/.config/chrome-flags.conf
++# POWER has no package for most agents: their publishers build x86_64 and arm64
++# only. It keeps those as mise tools, declared in its own mise fragment, which
++# sends mise to their arm64 builds for POWERarm to run. An agent declared there
++# installs, and counts as installed, through mise; any other is a package, as
++# everywhere else. Its lazy shim is on PATH before mise has installed it, so
++# presence is mise's own answer, or an install of the user's outside mise.
++if omarchy-hw-ppc64le 2>/dev/null; then
++  case "$agent" in
++  agy) mise_tool=antigravity-cli ;;
++  omp) mise_tool=oh-my-pi ;;
++  kimi) mise_tool=npm:@moonshot-ai/kimi-code ;;
++  dsh) mise_tool=npm:@deepseek-ai/dsh ;;
++  mcode) mise_tool=npm:@minimax-ai/code ;;
++  freebuff) mise_tool=http:freebuff ;;
++  kilo) mise_tool=github:Kilo-Org/kilocode ;;
++  devin) mise_tool=http:devin ;;
++  *) mise_tool=$agent ;;
++  esac
++  if OMARCHY_MISE_CONFIG_PATH="${OMARCHY_MISE_PLATFORM_CONFIG_PATH:-/etc/mise/conf.d/platform-ppc64le.toml}" \
++    omarchy-mise-default-tools declares "$mise_tool"; then
++    if mise where "$mise_tool" &>/dev/null ||
++      type -aP "$agent" | grep -vF -e /omarchy/agent-accounts/bin/ -e /mise/shims/ | grep -q .; then
++      [[ $mode == "install" ]] && omarchy-agent-account-dispatch "$agent"
++      exit 0
++    elif [[ $mode == "check" ]]; then
++      exit 1
++    fi
++    mise install "$mise_tool" || exit 1
++    mise where "$mise_tool" &>/dev/null || exit 1
++    omarchy-agent-account-dispatch "$agent"
++    omarchy-agent-integrate-herdr "$agent"
++    omarchy-agent-launcher "$agent" || true
++    omarchy-agent-instructions "$agent" >/dev/null || true
++    exit 0
++  fi
++fi
++
+ # Installed is the command on PATH: Omarchy's package, or an install of the
+ # user's own, such as the link Cursor's installer leaves in ~/.local/bin or an
+ # agent the user's own mise config asks for. An account dispatcher isn't the CLI
 diff --git a/bin/omarchy-install-dev-env b/bin/omarchy-install-dev-env
-index 3bfb9e608..56eeb8561 100755
+index a6f4318a4..4dd244512 100755
 --- a/bin/omarchy-install-dev-env
 +++ b/bin/omarchy-install-dev-env
 @@ -11,11 +11,41 @@ if [[ -z $1 ]]; then
@@ -358,7 +394,7 @@ index 3bfb9e608..56eeb8561 100755
  }
  
  install_node() {
-@@ -32,12 +62,21 @@ install_node() {
+@@ -26,14 +56,25 @@ install_node() {
  case "$1" in
  ruby)
    echo -e "Installing Ruby on Rails...\n"
@@ -366,11 +402,15 @@ index 3bfb9e608..56eeb8561 100755
 -  mise settings add ruby.compile false
 -  mise settings add idiomatic_version_file_enable_tools ruby
 -  mise use --global ruby@latest
--  echo "gem: --no-document" >~/.gemrc
+-  # Added to, not replaced, so a region's mirror (docs/regions.md) or the
+-  # user's own settings stay.
+-  grep -qxF "gem: --no-document" ~/.gemrc 2>/dev/null || echo "gem: --no-document" >>~/.gemrc
 -  mise x ruby -- gem install rails --no-document
 +  if (( ${#native_packages[@]} > 0 )); then
 +    install_tools
-+    echo "gem: --no-document" >~/.gemrc
++    # Added to, not replaced, so a region's mirror (docs/regions.md) or the
++    # user's own settings stay.
++    grep -qxF "gem: --no-document" ~/.gemrc 2>/dev/null || echo "gem: --no-document" >>~/.gemrc
 +    # The system gem directory belongs to pacman, so Rails goes in the user's,
 +    # with its commands in a directory that is on PATH.
 +    mkdir -p "$HOME/.local/bin"
@@ -380,13 +420,15 @@ index 3bfb9e608..56eeb8561 100755
 +    mise settings add ruby.compile false
 +    mise settings add idiomatic_version_file_enable_tools ruby
 +    mise use --global ruby@latest
-+    echo "gem: --no-document" >~/.gemrc
++    # Added to, not replaced, so a region's mirror (docs/regions.md) or the
++    # user's own settings stay.
++    grep -qxF "gem: --no-document" ~/.gemrc 2>/dev/null || echo "gem: --no-document" >>~/.gemrc
 +    mise x ruby -- gem install rails --no-document
 +  fi
    echo -e "\nYou can now run: rails new myproject"
    ;;
  node)
-@@ -45,7 +84,7 @@ node)
+@@ -41,7 +82,7 @@ node)
    ;;
  bun)
    echo -e "Installing Bun...\n"
@@ -395,7 +437,7 @@ index 3bfb9e608..56eeb8561 100755
    ;;
  deno)
    echo -e "Installing Deno...\n"
-@@ -53,7 +92,7 @@ deno)
+@@ -49,7 +90,7 @@ deno)
    ;;
  go)
    echo -e "Installing Go...\n"
@@ -404,7 +446,7 @@ index 3bfb9e608..56eeb8561 100755
    ;;
  php)
    echo -e "Installing PHP...\n"
-@@ -63,7 +102,7 @@ laravel)
+@@ -59,7 +100,7 @@ laravel)
    echo -e "Installing PHP and Laravel...\n"
    install_php
    install_node
@@ -413,16 +455,12 @@ index 3bfb9e608..56eeb8561 100755
    echo -e "\nYou can now run: laravel new myproject"
    ;;
  symfony)
-@@ -74,7 +113,7 @@ symfony)
+@@ -70,24 +111,22 @@ symfony)
    ;;
  python)
    echo -e "Installing Python...\n"
 -  mise use --global python@latest
 +  install_tools python@latest
-   echo -e "\nInstalling uv...\n"
-   # Omarchy declares uv as a default tool. A user who removed the preinstalls,
-   # like one without Omarchy's declarations, selects it in their own config.
-@@ -86,20 +125,18 @@ python)
    ;;
  elixir)
    echo -e "Installing Elixir...\n"
@@ -449,7 +487,7 @@ index 3bfb9e608..56eeb8561 100755
    echo -e "\nYou can now run: mix phx.new my_app"
    ;;
  rust)
-@@ -111,12 +148,11 @@ rust)
+@@ -99,12 +138,11 @@ rust)
    ;;
  java)
    echo -e "Installing Java...\n"
@@ -464,7 +502,7 @@ index 3bfb9e608..56eeb8561 100755
    ;;
  ocaml)
    echo -e "Installing OCaml...\n"
-@@ -127,17 +163,17 @@ ocaml)
+@@ -115,17 +153,17 @@ ocaml)
    ;;
  dotnet)
    echo -e "Installing .NET...\n"
@@ -659,32 +697,30 @@ index 6837878b9..4c98186d1 100755
  # lib32-vulkan-driver, and omarchy-pkg-add runs pacman with --noconfirm, which
  # resolves an unsatisfied virtual dependency to the first provider without
 diff --git a/bin/omarchy-install-gaming-xbox-controllers b/bin/omarchy-install-gaming-xbox-controllers
-index e9f8c2b4e..aa49a165f 100755
+index a1e2107c2..b6a9b8552 100755
 --- a/bin/omarchy-install-gaming-xbox-controllers
 +++ b/bin/omarchy-install-gaming-xbox-controllers
-@@ -9,8 +9,19 @@ set -e
+@@ -26,7 +26,17 @@ elif [[ $kernels == "linux-omarchy" && -n $kernel && $offered == "linux-omarchy=
+   # Both packages conflict with xpadneo-dkms, so --ask 4 swaps out a DKMS install in one transaction.
+   sudo pacman -S --noconfirm --needed --ask 4 linux-omarchy-xpadneo xpadneo
+ else
+-  omarchy-pkg-add xpadneo-dkms
++  # DKMS builds xpadneo for every installed kernel, and needs each one's headers.
++  # On POWER those are separate packages that nothing else installs.
++  packages=(xpadneo-dkms)
++  if omarchy-hw-ppc64le 2>/dev/null; then
++    for pkgbase in /usr/lib/modules/*/pkgbase; do
++      [[ -r $pkgbase ]] || continue
++      headers="$(<"$pkgbase")-headers"
++      pacman -Si -- "$headers" &>/dev/null && packages+=("$headers")
++    done
++  fi
++  omarchy-pkg-add "${packages[@]}"
+ fi
  
- echo "Installing Xbox controller Bluetooth support..."
- 
-+# DKMS builds xpadneo for every installed kernel, and needs each one's headers.
-+# On POWER those are separate packages that nothing else installs.
-+packages=(xpadneo-dkms)
-+if omarchy-hw-ppc64le 2>/dev/null; then
-+  for pkgbase in /usr/lib/modules/*/pkgbase; do
-+    [[ -r $pkgbase ]] || continue
-+    headers="$(<"$pkgbase")-headers"
-+    pacman -Si -- "$headers" &>/dev/null && packages+=("$headers")
-+  done
-+fi
-+
- # Install xpadneo to ensure controllers work out of the box
--omarchy-pkg-add xpadneo-dkms
-+omarchy-pkg-add "${packages[@]}"
- 
- # Prevent xpad/xpadneo driver conflict
- echo blacklist xpad | sudo tee /etc/modprobe.d/blacklist-xpad.conf >/dev/null
+ # Load xpadneo for Bluetooth controllers while keeping xpad available for USB controllers
 diff --git a/bin/omarchy-migrate b/bin/omarchy-migrate
-index e64aae32d..748a29c14 100755
+index 9e36030a6..358cde3b3 100755
 --- a/bin/omarchy-migrate
 +++ b/bin/omarchy-migrate
 @@ -65,6 +65,23 @@ if [[ $mode == "pending" ]]; then
@@ -712,10 +748,10 @@ index e64aae32d..748a29c14 100755
    local lock_file=/var/lib/pacman/db.lck
  
 diff --git a/bin/omarchy-pkg-add b/bin/omarchy-pkg-add
-index 1f5e40913..337838708 100755
+index 2e8451585..2811ea583 100755
 --- a/bin/omarchy-pkg-add
 +++ b/bin/omarchy-pkg-add
-@@ -5,6 +5,61 @@
+@@ -5,6 +5,64 @@
  # omarchy:examples=omarchy pkg add jq ripgrep
  # omarchy:requires-sudo=true
  
@@ -732,33 +768,12 @@ index 1f5e40913..337838708 100755
 +  exit 1
 +fi
 +
-+# A platform names the packages it does not install (no build for it, or one
-+# that would break it) in its unavailable list, the one omarchy-pkg-defaults
-+# leaves out of the platform's set. Asking for one there is not an install
-+# failure: say so and install the rest, so a migration that adds it alongside
-+# others carries on instead of stopping every migration after it.
-+case $(omarchy-hw-platform 2>/dev/null) in
-+  ppc64le | ppc64le-power9) unavailable="${OMARCHY_PATH:-/usr/share/omarchy}/install/omarchy-ppc64le-unavailable.packages" ;;
-+  *) unavailable="" ;;
-+esac
-+if [[ -n $unavailable && -r $unavailable ]]; then
-+  available=()
-+  for pkg in "$@"; do
-+    if sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' "$unavailable" | grep -Fxq -- "$pkg"; then
-+      echo "Skipping $pkg: not installed on this platform (see $unavailable)" >&2
-+    else
-+      available+=("$pkg")
-+    fi
-+  done
-+  set -- "${available[@]}"
-+  (($#)) || exit 0
-+fi
-+
 +# These apps' licences do not let us share them, so there is no package to
 +# install. On POWER, each machine builds its own from the vendor's arm64
 +# download, with powerarm-app, which comes with Omarchy there. Elsewhere they
-+# are ordinary packages.
-+if omarchy-hw-ppc64le 2>/dev/null; then
++# are ordinary packages. This comes before the unavailable list below, which
++# names Chrome to keep it out of POWER's default set, not to refuse it.
++if (( $# > 0 )) && omarchy-hw-ppc64le 2>/dev/null; then
 +  packages=()
 +  for pkg in "$@"; do
 +    case $pkg in
@@ -774,9 +789,50 @@ index 1f5e40913..337838708 100755
 +  (($#)) || exit 0
 +fi
 +
- if omarchy-pkg-missing "$@"; then
-   if (( EUID == 0 )); then
-     pacman -S --noconfirm --needed -- "$@" || exit 1
++# A platform names the packages it does not install (no build for it, or one
++# that would break it) in its unavailable list, the one omarchy-pkg-defaults
++# leaves out of the platform's set. Asking for one there is not an install
++# failure: say so and install the rest, so a migration that adds it alongside
++# others carries on instead of stopping every migration after it. A deferred
++# request is filtered here, before it is queued, so the flush (no arguments)
++# has nothing to filter and goes straight to the queue.
++case $(omarchy-hw-platform 2>/dev/null) in
++  ppc64le | ppc64le-power9) unavailable="${OMARCHY_PATH:-/usr/share/omarchy}/install/omarchy-ppc64le-unavailable.packages" ;;
++  *) unavailable="" ;;
++esac
++if (( $# > 0 )) && [[ -n $unavailable && -r $unavailable ]]; then
++  available=()
++  for pkg in "$@"; do
++    if sed -e 's/[[:space:]]*#.*$//' -e '/^[[:space:]]*$/d' "$unavailable" | grep -Fxq -- "$pkg"; then
++      echo "Skipping $pkg: not installed on this platform (see $unavailable)" >&2
++    else
++      available+=("$pkg")
++    fi
++  done
++  set -- "${available[@]}"
++  (($#)) || exit 0
++fi
++
+ if [[ ${OMARCHY_PKG_DEFER:-} == "1" && -n ${OMARCHY_PKG_QUEUE_FILE:-} ]]; then
+   (( $# == 0 )) && exit 0
+   printf '%s\n' "$@" >>"$OMARCHY_PKG_QUEUE_FILE" || exit 1
+diff --git a/bin/omarchy-pkg-add-curated b/bin/omarchy-pkg-add-curated
+index a29700f96..5c321985f 100755
+--- a/bin/omarchy-pkg-add-curated
++++ b/bin/omarchy-pkg-add-curated
+@@ -44,6 +44,12 @@ others=()
+ for package in "$@"; do
+   if omarchy-pkg-present "$package"; then
+     continue
++  # POWER has no repository package for most curated apps. omarchy-pkg-add
++  # builds the vendor ones on the machine (ChatGPT's openai-codex-desktop) and
++  # skips the ones the platform lists as unavailable; pacman can do neither,
++  # with a terminal or without.
++  elif omarchy-hw-ppc64le 2>/dev/null && ! /usr/bin/pacman -Si -- "$package" &>/dev/null; then
++    omarchy-pkg-add "$package" || exit
+   # A checkout linked before the package that ships the policy has landed has
+   # nothing to match yet, so it installs the way anything else does.
+   elif curated "$package" && [[ -x /usr/bin/omarchy-pkg-add-curated ]]; then
 diff --git a/bin/omarchy-pkg-defaults b/bin/omarchy-pkg-defaults
 index 8fa54a25f..afac1be14 100755
 --- a/bin/omarchy-pkg-defaults
@@ -849,6 +905,25 @@ index 18d35d448..4a2528b01 100755
  installed=()
  declare -A installed_exact=()
  declare -A selected=()
+diff --git a/bin/omarchy-provision-user b/bin/omarchy-provision-user
+index 4cf1cf0bb..607f85c5d 100755
+--- a/bin/omarchy-provision-user
++++ b/bin/omarchy-provision-user
+@@ -121,7 +121,13 @@ if (( first_install )); then
+   done
+ fi
+ omarchy-refresh-applications
+-XDG_CURRENT_DESKTOP= xdg-mime default google-chrome.desktop \
++# POWER's default browser is its native Chromium: Chrome's arm64 build runs
++# there only under POWERarm, and is built on the machine when it is picked.
++default_browser=google-chrome.desktop
++if omarchy-hw-ppc64le 2>/dev/null; then
++  default_browser=chromium.desktop
++fi
++XDG_CURRENT_DESKTOP= xdg-mime default "$default_browser" \
+   text/html x-scheme-handler/http x-scheme-handler/https x-scheme-handler/about x-scheme-handler/unknown
+ 
+ if (( first_install )); then
 diff --git a/bin/omarchy-remove-dev-env b/bin/omarchy-remove-dev-env
 index f91b0ab26..3f082132f 100755
 --- a/bin/omarchy-remove-dev-env
@@ -954,10 +1029,10 @@ index f91b0ab26..3f082132f 100755
 +
  echo -e "\nDone!"
 diff --git a/bin/omarchy-remove-gaming-steam b/bin/omarchy-remove-gaming-steam
-index 16a2570a8..0114153bc 100755
+index bfef5930d..9dc7da923 100755
 --- a/bin/omarchy-remove-gaming-steam
 +++ b/bin/omarchy-remove-gaming-steam
-@@ -5,8 +5,41 @@
+@@ -5,6 +5,19 @@
  
  set -e
  
@@ -974,9 +1049,14 @@ index 16a2570a8..0114153bc 100755
 +  exit 1
 +fi
 +
+ echo "Removing Steam..."
  omarchy-lifecycle-dispatch pre-remove steam
+ 
+@@ -23,7 +36,26 @@ if pgrep -u "$uid" -x "$steam_procs" >/dev/null; then
+   fi
+ fi
+ 
 -omarchy-pkg-drop steam
-+
 +if omarchy-hw-ppc64le; then
 +  ROOTFS_NAME="ArchLinux-x86_64-vk"
 +  ROOTFS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/fex-emu/RootFS/$ROOTFS_NAME"
@@ -998,10 +1078,10 @@ index 16a2570a8..0114153bc 100755
 +  omarchy-pkg-drop steam
 +fi
  
- rm -rf \
-   "$HOME/.steam" \
+ # Keep the default locations in case XDG settings changed after Steam was installed.
+ steam_dirs=("$HOME/.steam" "$HOME/.local/share/Steam" "$HOME/.config/steam" "$HOME/.cache/steam")
 diff --git a/bin/omarchy-update b/bin/omarchy-update
-index 8fdef4d65..e0005b48e 100755
+index 37f4d08e0..0928e005d 100755
 --- a/bin/omarchy-update
 +++ b/bin/omarchy-update
 @@ -8,6 +8,19 @@
@@ -1024,7 +1104,7 @@ index 8fdef4d65..e0005b48e 100755
  update_stay_awake_stopped=0
  sudo_keepalive_pid=""
  
-@@ -124,6 +137,11 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
+@@ -139,6 +152,11 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
    mise_updated=1
    omarchy-update-mise || mise_updated=0
  
@@ -1034,10 +1114,10 @@ index 8fdef4d65..e0005b48e 100755
 +  omarchy-update-powerarm-apps || powerarm_apps_updated=0
 +
    # AUR packages build against the upgraded system, so they go after it, and
-   # share the update's one authorization like every step before them.
-   omarchy-update-aur-pkgs
-@@ -146,6 +164,10 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
-     echo -e "\e[33m\nSome mise tools could not be updated. Review the errors above and run 'omarchy update mise' to retry.\e[0m" >&2
+   # share the update's one authorization like every step before them. One
+   # broken AUR package must not skip boot verification or the reboot prompt.
+@@ -171,6 +189,10 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
+     echo -e "\e[33m\n$(omarchy-i18n update.aurFailed "'omarchy update aur pkgs'")\e[0m" >&2
    fi
  
 +  if (( powerarm_apps_updated == 0 )); then

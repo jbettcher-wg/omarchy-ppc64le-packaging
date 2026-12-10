@@ -1,28 +1,35 @@
 Subject: [PATCH] ppc64le platform: package lists, install helpers and migrations
 
-The ppc64le and ppc64le-power9 package lists (POWERarm and sleeve on every
-POWER machine), the list of Omarchy packages with no POWER build (and why),
-the image-target and pacman helpers taught both platform names, defaulting
-to the stable channel. The migration rebuilds mise's system shims once
-omarchy-settings ships POWER's mise fragment.
+The ppc64le and ppc64le-power9 package lists (Chromium, POWERarm,
+fastppcx86 and sleeve, native tools), the packages POWER does not install
+and why, the image-target and pacman helpers, the install step that builds
+the mise shims of POWER's coding agents, and POWER's migrations; 4.6's
+Chrome offer skips POWER.
 
-Generated from the ppc64le-platform branch (v4.5.0 + 380bd7170 "Add the
-ppc64le platform", 296d4d7ee "Refuse an unsupported CPU instead of calling
-it x86", 9d077ad8d "Skip a platform's unavailable packages in
-omarchy-pkg-add", a6cc8fc83 "Install base's disktree-bin on POWER",
-8f89ed9d4 "Install POWERarm on every POWER platform", 53bfb9e91 "Run agent
-CLIs with no POWER build as their arm64 builds", 5187c8230 "Install
-sleeve on POWER", 63b58bfc5 "Install Superwhisper on POWER", bf3ec9bb5
-"Install fcitx5-mozc on POWER", dca5f5d7b "Install LocalSend on POWER" and
-b936c463e "Keep qemu-user-static-binfmt off POWER") with:
+Generated from branch ppc64le-platform-4.6 at a2f94b1af (v4.6.0 1b37ae97a9c2 plus the
+commits below that touch these paths), with:
 
-Also, from ppc64le-native-dev, which is merged into that branch: 354fd7f76
-(skip the RetroArch cores that are not built yet). All with:
+    git diff v4.6.0..ppc64le-platform-4.6 -- install/ migrations/
 
-    git diff v4.5.0..ppc64le-platform -- install/ migrations/
+  b66401065 Add the ppc64le platform
+  1fac51d76 Skip a platform's unavailable packages in omarchy-pkg-add
+  0b7b69a89 Install base's disktree-bin on POWER
+  1c8cfbdfe Install POWERarm on every POWER platform
+  28aef820a Run agent CLIs with no POWER build as their arm64 builds
+  32a38b36c Install sleeve on POWER
+  c5c6ae54c Install Superwhisper on POWER
+  61f3bd3ab Install fcitx5-mozc on POWER
+  94d413f05 Install LocalSend on POWER
+  3c74a637e Keep qemu-user-static-binfmt off POWER
+  06bb2a383 ppc64le: native agent shells, native bun, and host re-exec from a POWERarm guest
+  6ac0a6cae ppc64le: install fastppcx86 and wire turnkey Steam installer via sleeve
+  0d85b9085 ppc64le: skip the RetroArch cores that are not built yet
+  f4fd07cd4 ppc64le: keep agent CLIs on mise under 4.6's packages
+  a2f94b1af ppc64le: Chromium stays POWER's default browser
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr/share/omarchy", which lands them on the installed layout.
+
 diff --git a/install/helpers/image-target.sh b/install/helpers/image-target.sh
 index 50c4440c6..0cb3ea65a 100644
 --- a/install/helpers/image-target.sh
@@ -83,10 +90,10 @@ index 000000000..a88564046
 +omarchy-nx-gzip
 diff --git a/install/omarchy-ppc64le-unavailable.packages b/install/omarchy-ppc64le-unavailable.packages
 new file mode 100644
-index 000000000..c5a5fa451
+index 000000000..8d640fe87
 --- /dev/null
 +++ b/install/omarchy-ppc64le-unavailable.packages
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,73 @@
 +# Packages a POWER system does not get. Most have no ppc64le build: they build
 +# for x86_64 and aarch64 but not for POWER. One, at the end, has a build but
 +# would break the platform. omarchy-pkg-defaults leaves them all out of every
@@ -102,6 +109,20 @@ index 000000000..c5a5fa451
 +# it would leave no disk usage tool at all. On POWER that name is a
 +# transitional package that installs disktree built from source.
 +mise-bin
++
++# Coding agents packaged as x86_64 and arm64 binaries. POWER keeps them as mise
++# tools fetching their arm64 builds for POWERarm (etc/mise/conf.d/
++# platform-ppc64le.toml), so these names are skipped rather than installed.
++# Base lists Pi; migration 1795318856 then removes mise's copy only when no
++# config declares it, and POWER's fragment does.
++pi-coding-agent
++
++# Apps whose licences do not let anyone share their builds, so no repository
++# carries them for POWER. omarchy-pkg-add builds each on the machine from the
++# vendor's arm64 download when it is asked for one (Install > Browser > Chrome);
++# listing it here keeps it out of the default set, which pacman installs. POWER's
++# default browser is its native Chromium (omarchy-ppc64le.packages).
++google-chrome
 +
 +# RetroArch cores not built for ppc64le yet. omarchy-install-gaming-retroarch
 +# asks for every core in one go, so a single missing one would stop them all.
@@ -148,10 +169,10 @@ index 000000000..c5a5fa451
 +qemu-user-static-binfmt
 diff --git a/install/omarchy-ppc64le.packages b/install/omarchy-ppc64le.packages
 new file mode 100644
-index 000000000..8062e145a
+index 000000000..2aa6a04e4
 --- /dev/null
 +++ b/install/omarchy-ppc64le.packages
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,65 @@
 +# Additions for every POWER (ppc64le) platform, composed after
 +# omarchy-base.packages (omarchy-pkg-defaults). ppc64le-power9 composes this
 +# list too, then its own.
@@ -172,6 +193,12 @@ index 000000000..8062e145a
 +powerarm
 +fastppcx86
 +sleeve
++
++# The browser. Base installs Google Chrome, whose arm64 build runs here only
++# under POWERarm and which each machine has to build for itself from Google's
++# download (omarchy-ppc64le-unavailable.packages); POWER's own Chromium is a
++# native build, so it is the default browser here, as it was in base until 4.6.
++chromium
 +
 +# omarchy-settings configures swap on zram, and the x86_64 installer provides
 +# zram-generator for it; POWER gets it here, as aarch64 does.
@@ -212,22 +239,47 @@ index 000000000..8062e145a
 +# The generic PowerPC themes.
 +omarchy-theme-powerpc
 diff --git a/install/omarchy-x86_64-only.packages b/install/omarchy-x86_64-only.packages
-index 7d773629f..dfde55d85 100644
+index 002e012cc..370a6309e 100644
 --- a/install/omarchy-x86_64-only.packages
 +++ b/install/omarchy-x86_64-only.packages
-@@ -1,2 +1,4 @@
+@@ -1,3 +1,5 @@
 -# Base packages with no aarch64 build in any repository Omarchy configures.
 -# omarchy-pkg-defaults leaves them out of every aarch64 platform's set.
 +# Base packages that only x86_64 builds: no aarch64 or ppc64le build in any
 +# repository Omarchy configures. omarchy-pkg-defaults leaves them out of every
 +# other architecture's set. A package that builds for aarch64 but not for
 +# ppc64le belongs in omarchy-ppc64le-unavailable.packages instead.
+ omarchy-boot-secure
+diff --git a/install/user/all.sh b/install/user/all.sh
+index e90a4efe6..fde634052 100644
+--- a/install/user/all.sh
++++ b/install/user/all.sh
+@@ -5,6 +5,7 @@ run_logged "$OMARCHY_INSTALL/user/language.sh"
+ run_logged "$OMARCHY_INSTALL/user/region.sh"
+ run_logged "$OMARCHY_INSTALL/user/input-method.sh"
+ run_logged "$OMARCHY_INSTALL/user/mise-work.sh"
++run_logged "$OMARCHY_INSTALL/user/mise-ppc64le.sh"
+ 
+ run_logged "$OMARCHY_INSTALL/user/hardware/asus/fix-audio-mixer.sh"
+ run_logged "$OMARCHY_INSTALL/user/hardware/asus/fix-mic.sh"
+diff --git a/install/user/mise-ppc64le.sh b/install/user/mise-ppc64le.sh
+new file mode 100644
+index 000000000..b70fcb3e3
+--- /dev/null
++++ b/install/user/mise-ppc64le.sh
+@@ -0,0 +1,6 @@
++# POWER keeps the coding agents it has no package for as mise tools, declared in
++# etc/mise/conf.d/platform-ppc64le.toml (omarchy-settings), which Omarchy 4.6
++# no longer does anywhere else. Build their lazy shims, as every platform's
++# install did before 4.6, so Pi and the rest run from the first login.
++omarchy-hw-ppc64le || exit 0
++MISE_OFFLINE=true mise reshim --system
 diff --git a/migrations/1794867648.sh b/migrations/1794867648.sh
 new file mode 100644
-index 000000000..7a38990a1
+index 000000000..984cf3c22
 --- /dev/null
 +++ b/migrations/1794867648.sh
-@@ -0,0 +1,28 @@
+@@ -0,0 +1,30 @@
 +echo "Use POWER's native tools and arm64 agent builds through mise"
 +
 +# Only POWER ships etc/mise/conf.d/platform-ppc64le.toml.
@@ -237,15 +289,17 @@ index 000000000..7a38990a1
 +# in favour of the distribution's, and points the agent CLIs with no ppc64le
 +# build at their arm64 builds. Until it has, stay pending so the shims
 +# are rebuilt once it arrives.
-+if [[ ! -f /etc/mise/conf.d/platform-ppc64le.toml ]]; then
++fragment="${MISE_SYSTEM_DIR:-/etc/mise}/conf.d/platform-ppc64le.toml"
++if [[ ! -f $fragment ]]; then
 +  echo "Waiting for the omarchy-settings package that ships POWER's mise settings" >&2
-+  exit 1
++  exit 75
 +fi
 +
 +# Drops the lazy shims that shadow /usr/bin/gh and the rest with an install
 +# that cannot succeed here, and builds the arm64 replacements. A user who
 +# removed the preinstalls skips Omarchy's declarations and has none to rebuild.
-+if omarchy-mise-default-tools declares claude; then
++# Since 4.6 those are POWER's own fragment's: omarchy-tools.toml declares none.
++if OMARCHY_MISE_CONFIG_PATH="$fragment" omarchy-mise-default-tools declares claude; then
 +  mise reshim --system
 +fi
 +
@@ -256,9 +310,26 @@ index 000000000..7a38990a1
 +  echo "Your mise config sets its own disable_tools, which replaces POWER's list." >&2
 +  echo "Add gh, crush, bun, npm:@kilocode/cli and npm:freebuff to it, or remove it." >&2
 +fi
+diff --git a/migrations/1795602376.sh b/migrations/1795602376.sh
+index 1681399e5..659637c7c 100644
+--- a/migrations/1795602376.sh
++++ b/migrations/1795602376.sh
+@@ -2,6 +2,12 @@ echo "Offer to switch the default browser from Chromium to Google Chrome"
+ 
+ [[ $(omarchy-cmd-default-browser) == "chromium.desktop" ]] || exit 0
+ 
++# POWER's Chromium is native, while Chrome's arm64 build runs there only under
++# POWERarm, so Chromium stays its default and there is nothing to offer.
++if omarchy-hw-ppc64le; then
++  exit 0
++fi
++
+ # The update that brings this ends by asking for a reboot, and an offer shown
+ # now competes with that prompt. Make it at the next login instead, which also
+ # covers an update run from a TTY or over SSH.
 diff --git a/migrations/1796025600.sh b/migrations/1796025600.sh
 new file mode 100644
-index 000000000..ff30b9d51
+index 000000000..66bd9e397
 --- /dev/null
 +++ b/migrations/1796025600.sh
 @@ -0,0 +1,22 @@
@@ -272,7 +343,7 @@ index 000000000..ff30b9d51
 +fragment="${MISE_SYSTEM_DIR:-/etc/mise}/conf.d/platform-ppc64le.toml"
 +if [[ ! -f $fragment ]] || ! grep -qF 'POWERARM_HOSTSHELL' "$fragment"; then
 +  echo "Waiting for the omarchy-settings package that updates POWER's mise settings" >&2
-+  exit 1
++  exit 75
 +fi
 +
 +# Ensure native /usr/bin/bun is present now that platform-ppc64le.toml disables
@@ -280,7 +351,36 @@ index 000000000..ff30b9d51
 +omarchy-pkg-add bun
 +
 +# Rebuild system shims so any stale bun shim is dropped and agent wrappers pick
-+# up the updated fragment.
-+if omarchy-mise-default-tools declares claude; then
++# up the updated fragment. Since 4.6 the declarations are the fragment's own.
++if OMARCHY_MISE_CONFIG_PATH="$fragment" omarchy-mise-default-tools declares claude; then
++  mise reshim --system
++fi
+diff --git a/migrations/1796868325.sh b/migrations/1796868325.sh
+new file mode 100644
+index 000000000..2334db23b
+--- /dev/null
++++ b/migrations/1796868325.sh
+@@ -0,0 +1,23 @@
++echo "Keep POWER's coding agents as mise tools now that Omarchy ships them as packages"
++
++# Only POWER ships etc/mise/conf.d/platform-ppc64le.toml.
++omarchy-hw-ppc64le || exit 0
++
++# 4.6 declares no mise tools in omarchy-tools.toml, and omarchy-settings moves
++# the agents POWER has no package for into POWER's own fragment, with the
++# settings that put their installs and shims in the home. Until it has, stay
++# pending: the shims would be rebuilt from the old declarations.
++fragment="${MISE_SYSTEM_DIR:-/etc/mise}/conf.d/platform-ppc64le.toml"
++if ! grep -qF 'system_shims_dir' "$fragment" 2>/dev/null; then
++  echo "Waiting for the omarchy-settings package that keeps POWER's agents as mise tools" >&2
++  exit 75
++fi
++
++# 1795441383 rebuilds the user's shims once omarchy-tools.toml is empty, which
++# drops the lazy shims of the agents still declared here, and nothing in 4.6
++# builds system shims any more. Build them again, so an agent installed or not
++# yet installed runs as it did on 4.5. A user who opted out of POWER's
++# declarations has none to rebuild.
++if OMARCHY_MISE_CONFIG_PATH="$fragment" omarchy-mise-default-tools declares claude; then
 +  mise reshim --system
 +fi

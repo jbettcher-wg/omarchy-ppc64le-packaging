@@ -1,23 +1,22 @@
-Subject: [PATCH] ppc64le platform: pacman templates, runtime profile, mise overlay
+Subject: [PATCH] ppc64le platform: pacman templates, runtime profile, mise overlay, menu
 
-pacman-stable.conf and mirrorlist-stable for both POWER platforms: our pool
-(and the POWER9 pool first on ppc64le-power9), then Arch POWER's base-any
-and base. Architecture is powerpc64le, not auto, which resolves to ppc64le.
-default/mise/aqua-powerpc64.yaml is the aqua registry overlay POWER's mise
-fragment names: agent CLIs mapped to their arm64 builds, uv to its native one.
+pacman-stable.conf and mirrorlist-stable for both POWER platforms (signed
+Omarchy repositories, Arch POWER as fallback), the aqua registry overlay
+POWER's mise fragment names, and the menu rows POWER hides: what it cannot
+run, and (ours only, not for upstream) what is not ready there yet.
 
-Generated from the ppc64le-platform branch (v4.5.0 + 380bd7170 "Add the
-ppc64le platform", 296d4d7ee "Refuse an unsupported CPU instead of calling
-it x86" and 53bfb9e91 "Run agent CLIs with no POWER build as their arm64
-builds") with:
+Generated from branch ppc64le-platform-4.6 at a2f94b1af (v4.6.0 1b37ae97a9c2 plus the
+commits below that touch these paths), with:
 
-Also, from ppc64le-native-dev, which is merged into that branch: 61aa97c60
-(hide what POWER cannot run) and 62ea3f237 (hide what is not ready; ours only,
-not for upstream).
-Also 21caf6430 (signed Omarchy repositories on POWER; the installer's
-pool and Arch POWER fallback markers). All with:
+    git diff v4.6.0..ppc64le-platform-4.6 -- default/
 
-    git diff v4.5.0..ppc64le-platform -- default/
+  b66401065 Add the ppc64le platform
+  28aef820a Run agent CLIs with no POWER build as their arm64 builds
+  5ded9b994 Polish Steam install UX, menu state, and Emulated Apps menu on POWER
+  880b0f942 ppc64le: install development environments from native packages
+  d85f9554d Menu: hide what POWER cannot run
+  a284f4256 Menu: hide what is not ready on POWER (ours, not for upstream)
+  f2a89408e ppc64le: signed Omarchy repositories; the installer's pool and fallback markers
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr/share/omarchy", which lands them on the installed layout.
@@ -675,31 +674,10 @@ index 000000000..27fbbe43f
 +    github_artifact_attestations:
 +      signer_workflow: astral-sh/uv/.github/workflows/release.yml
 diff --git a/default/omarchy/omarchy-menu.jsonc b/default/omarchy/omarchy-menu.jsonc
-index 98a7e1fdb..9f56d8fae 100644
+index d96a1ac7a..187b81a9c 100644
 --- a/default/omarchy/omarchy-menu.jsonc
 +++ b/default/omarchy/omarchy-menu.jsonc
-@@ -205,16 +205,16 @@
-   "setup.default.agent.cursor-agent": {"icon":"","iconFont":"omarchy","label":"Cursor CLI","checked":"[[ \"$(omarchy-default-agent)\" == \"cursor-agent\" ]]","action":"omarchy-default-agent cursor-agent"},
-   "setup.default.agent.dsh": {"icon":"","iconFont":"omarchy","label":"DeepSeek Harness","checked":"[[ \"$(omarchy-default-agent)\" == \"dsh\" ]]","action":"omarchy-default-agent dsh"},
-   "setup.default.agent.devin": {"icon":"","iconFont":"omarchy","label":"Devin CLI","checked":"[[ \"$(omarchy-default-agent)\" == \"devin\" ]]","action":"omarchy-default-agent devin"},
--  "setup.default.agent.freebuff": {"icon":"","iconFont":"omarchy","label":"Freebuff","checked":"[[ \"$(omarchy-default-agent)\" == \"freebuff\" ]]","action":"omarchy-default-agent freebuff"},
-+  "setup.default.agent.freebuff": {"icon":"","iconFont":"omarchy","label":"Freebuff","checked":"[[ \"$(omarchy-default-agent)\" == \"freebuff\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-default-agent freebuff"},
-   "setup.default.agent.grok": {"icon":"","iconFont":"omarchy","label":"Grok","checked":"[[ \"$(omarchy-default-agent)\" == \"grok\" ]]","action":"omarchy-default-agent grok"},
--  "setup.default.agent.hermes": {"icon":"","iconFont":"omarchy","label":"Hermes","checked":"[[ \"$(omarchy-default-agent)\" == \"hermes\" ]]","action":"omarchy-default-agent hermes"},
--  "setup.default.agent.kilo": {"icon":"","iconFont":"omarchy","label":"Kilo","checked":"[[ \"$(omarchy-default-agent)\" == \"kilo\" ]]","action":"omarchy-default-agent kilo"},
-+  "setup.default.agent.hermes": {"icon":"","iconFont":"omarchy","label":"Hermes","checked":"[[ \"$(omarchy-default-agent)\" == \"hermes\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-default-agent hermes"},
-+  "setup.default.agent.kilo": {"icon":"","iconFont":"omarchy","label":"Kilo","checked":"[[ \"$(omarchy-default-agent)\" == \"kilo\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-default-agent kilo"},
-   "setup.default.agent.kimi": {"icon":"","iconFont":"omarchy","label":"Kimi","checked":"[[ \"$(omarchy-default-agent)\" == \"kimi\" ]]","action":"omarchy-default-agent kimi"},
-   "setup.default.agent.kiro-cli": {"icon":"","iconFont":"omarchy","label":"Kiro CLI","checked":"[[ \"$(omarchy-default-agent)\" == \"kiro-cli\" ]]","action":"omarchy-default-agent kiro-cli"},
-   "setup.default.agent.mcode": {"icon":"","iconFont":"omarchy","label":"MiniMax Code","checked":"[[ \"$(omarchy-default-agent)\" == \"mcode\" ]]","action":"omarchy-default-agent mcode"},
-   "setup.default.agent.muse": {"icon":"","iconFont":"omarchy","label":"Muse Code","checked":"[[ \"$(omarchy-default-agent)\" == \"muse\" ]]","action":"omarchy-default-agent muse"},
-   "setup.default.agent.omp": {"icon":"","iconFont":"omarchy","label":"omp","checked":"[[ \"$(omarchy-default-agent)\" == \"omp\" ]]","action":"omarchy-default-agent omp"},
--  "setup.default.agent.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","checked":"[[ \"$(omarchy-default-agent)\" == \"openclaw\" ]]","action":"omarchy-default-agent openclaw"},
-+  "setup.default.agent.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","checked":"[[ \"$(omarchy-default-agent)\" == \"openclaw\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-default-agent openclaw"},
-   "setup.default.agent.opencode": {"icon":"","iconFont":"omarchy","label":"OpenCode","checked":"[[ \"$(omarchy-default-agent)\" == \"opencode\" ]]","action":"omarchy-default-agent opencode"},
-   "setup.default.agent.ori": {"icon":"","iconFont":"omarchy","label":"Ori","checked":"[[ \"$(omarchy-default-agent)\" == \"ori\" ]]","action":"omarchy-default-agent ori"},
-   "setup.default.agent.pi": {"icon":"","iconFont":"omarchy","label":"Pi","checked":"[[ \"$(omarchy-default-agent)\" == \"pi\" ]]","action":"omarchy-default-agent pi"},
-@@ -222,11 +222,11 @@
+@@ -192,11 +192,11 @@
    "setup.default.browser": {"icon":"","label":"Browser","title":"Default Browser"},
    "setup.default.browser.chromium": {"icon":"","label":"Chromium","checked":"[[ \"$(omarchy-default-browser)\" == \"chromium\" ]]","action":"omarchy-default-browser chromium"},
    "setup.default.browser.chrome": {"icon":"󰊯","label":"Chrome","checked":"[[ \"$(omarchy-default-browser)\" == \"chrome\" ]]","action":"omarchy-default-browser chrome"},
@@ -712,13 +690,13 @@ index 98a7e1fdb..9f56d8fae 100644
    "setup.default.browser.firefox": {"icon":"","label":"Firefox","checked":"[[ \"$(omarchy-default-browser)\" == \"firefox\" ]]","action":"omarchy-default-browser firefox"},
 -  "setup.default.browser.zen": {"icon":"󰖟","label":"Zen","checked":"[[ \"$(omarchy-default-browser)\" == \"zen\" ]]","action":"omarchy-default-browser zen"},
 +  "setup.default.browser.zen": {"icon":"󰖟","label":"Zen","checked":"[[ \"$(omarchy-default-browser)\" == \"zen\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-default-browser zen"},
+   "setup.default.browser.ladybird": {"icon":"","iconFont":"omarchy","label":"Ladybird","checked":"[[ \"$(omarchy-default-browser)\" == \"ladybird\" ]]","action":"omarchy-default-browser ladybird"},
    "setup.default.dictation": {"icon":"","label":"Dictation","title":"Default Dictation"},
-   "setup.default.dictation.superwhisper": {"icon":"","label":"Superwhisper","checked":"[[ \"$(omarchy-default-dictation)\" == \"superwhisper\" ]]","action":"omarchy-default-dictation superwhisper"},
-   "setup.default.dictation.voxtype": {"icon":"","label":"Voxtype","checked":"[[ \"$(omarchy-default-dictation)\" == \"voxtype\" ]]","action":"omarchy-default-dictation voxtype"},
-@@ -239,8 +239,8 @@
+   "setup.default.dictation.hex": {"icon":"","label":"Hex","checked":"[[ \"$(omarchy-default-dictation)\" == \"hex\" ]]","action":"omarchy-default-dictation hex"},
+@@ -212,8 +212,8 @@
    "setup.default.editor.neovim": {"icon":"","label":"Neovim","checked":"[[ \"$(omarchy-default-editor)\" == \"nvim\" ]]","action":"omarchy-default-editor nvim"},
    "setup.default.editor.vscode": {"icon":"","label":"VSCode","checked":"[[ \"$(omarchy-default-editor)\" == \"code\" ]]","action":"omarchy-default-editor code"},
-   "setup.default.editor.cursor": {"icon":"","iconFont":"omarchy","label":"Cursor","checked":"[[ \"$(omarchy-default-editor)\" == \"cursor\" ]]","action":"omarchy-default-editor cursor"},
+   "setup.default.editor.cursor": {"icon":"","iconFont":"omarchy","label":"Grok Build","checked":"[[ \"$(omarchy-default-editor)\" == \"cursor\" ]]","action":"omarchy-default-editor cursor"},
 -  "setup.default.editor.zed": {"icon":"","label":"Zed","checked":"[[ \"$(omarchy-default-editor)\" == \"zeditor\" ]]","action":"omarchy-default-editor zed"},
 -  "setup.default.editor.sublime": {"icon":"","label":"Sublime Text","checked":"[[ \"$(omarchy-default-editor)\" == \"subl\" ]]","action":"omarchy-default-editor sublime_text"},
 +  "setup.default.editor.zed": {"icon":"","label":"Zed","checked":"[[ \"$(omarchy-default-editor)\" == \"zeditor\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-default-editor zed"},
@@ -726,20 +704,18 @@ index 98a7e1fdb..9f56d8fae 100644
    "setup.default.editor.helix": {"icon":"","label":"Helix","checked":"[[ \"$(omarchy-default-editor)\" == \"helix\" ]]","action":"omarchy-default-editor helix"},
    "setup.default.editor.vim": {"icon":"","label":"Vim","checked":"[[ \"$(omarchy-default-editor)\" == \"vim\" ]]","action":"omarchy-default-editor vim"},
    "setup.default.editor.emacs": {"icon":" ","label":"Emacs","checked":"[[ \"$(omarchy-default-editor)\" == \"emacs\" ]]","action":"omarchy-default-editor emacs"},
-@@ -262,7 +262,10 @@
-   "setup.config.hyprland": {"icon":"","label":"Hyprland","action":"omarchy-launch-config-editor \"$HOME/.config/hypr/hyprland.lua\""},
-   "setup.config.hyprsunset": {"icon":"","label":"Hyprsunset","action":"omarchy-launch-config-editor ~/.config/hypr/hyprsunset.conf && omarchy-restart-hyprsunset"},
-   "setup.config.xcompose": {"icon":"󰞅","label":"XCompose","action":"omarchy-launch-config-editor ~/.XCompose && omarchy-restart-xcompose"},
--  "setup.direct-boot": {"icon":"","label":"Direct Boot","when":"! omarchy-hw-aarch64-apple && [[ ! -f /etc/limine-entry-tool.d/zz-omarchy-dgx-spark.conf ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-setup-direct-boot"},
+@@ -237,6 +237,9 @@
+   "setup.config.hyprland": {"icon":"","label":"Hyprland","action":"omarchy-launch-editor \"$HOME/.config/hypr/hyprland.lua\""},
+   "setup.config.hyprsunset": {"icon":"","label":"Hyprsunset","action":"omarchy-launch-editor ~/.config/hypr/hyprsunset.conf && omarchy-restart-hyprsunset"},
+   "setup.config.xcompose": {"icon":"󰞅","label":"XCompose","action":"omarchy-launch-editor ~/.XCompose && omarchy-restart-xcompose"},
 +  "setup.emulated-apps": {"icon":"󰍛","label":"Emulated Apps","when":"omarchy-hw-ppc64le && omarchy-cmd-present sleeve"},
 +  "setup.emulated-apps.fastppcx86": {"icon":"","label":"x86_64 Apps & Games (FastPPCx86)","when":"omarchy-hw-ppc64le && omarchy-cmd-present sleeve","action":"setsid uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal --title='Sleeve (FastPPCx86)' -e sleeve --backend fastppcx86"},
 +  "setup.emulated-apps.powerarm": {"icon":"󰍛","label":"ARM64 Apps (POWERarm)","when":"omarchy-hw-ppc64le && omarchy-cmd-present sleeve","action":"setsid uwsm-app -- xdg-terminal-exec --app-id=org.omarchy.terminal --title='Sleeve (POWERarm)' -e sleeve --backend powerarm"},
-+  "setup.direct-boot": {"icon":"","label":"Direct Boot","when":"! omarchy-hw-ppc64le && ! omarchy-hw-aarch64-apple && [[ ! -f /etc/limine-entry-tool.d/zz-omarchy-dgx-spark.conf ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-setup-direct-boot"},
-   "setup.reset": {"icon":"󰑓","label":"Reset Computer","when":"[[ $(findmnt -no FSTYPE /) == btrfs ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-system-factory-reset"},
- 
-   // Install
-@@ -291,26 +294,26 @@
-   "install.preinstalls": {"icon":"󰏓","label":"Preinstalls","disabled":"[[ ! -f $HOME/.local/state/omarchy/preinstalls-removed ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-preinstalls"},
+   "setup.keyboard": {"icon":"","label":"Keyboard"},
+   "setup.keyboard.keybindings": {"icon":"","label":"Keybindings","when":"[[ -f ~/.config/hypr/bindings.lua ]]","action":"omarchy-launch-editor \"$HOME/.config/hypr/bindings.lua\""},
+   "setup.keyboard.inputs": {"icon":"","label":"Keyboard Inputs","action":"omarchy-setup-keyboard"},
+@@ -291,27 +294,27 @@
+   "install.browser.chromium": {"icon":"","label":"Chromium","disabled":"omarchy-pkg-present chromium","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser chromium'"},
    "install.browser.chrome": {"icon":"","label":"Chrome","disabled":"omarchy-pkg-present google-chrome","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser chrome'"},
    "install.browser.edge": {"icon":"󰇩","label":"Edge","when":"omarchy-hw-x86","disabled":"omarchy-pkg-present microsoft-edge-stable-bin","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser edge'"},
 -  "install.browser.brave": {"icon":"","label":"Brave","disabled":"omarchy-pkg-present brave-bin","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser brave'"},
@@ -748,68 +724,77 @@ index 98a7e1fdb..9f56d8fae 100644
 +  "install.browser.brave-origin": {"icon":"","label":"Brave Origin","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present brave-origin-bin","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser brave-origin'"},
    "install.browser.firefox": {"icon":"","label":"Firefox","disabled":"omarchy-pkg-present firefox","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser firefox'"},
 -  "install.browser.zen": {"icon":"󰖟","label":"Zen","disabled":"omarchy-pkg-present zen-browser-bin","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser zen'"},
++  "install.browser.zen": {"icon":"󰖟","label":"Zen","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present zen-browser-bin","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser zen'"},
+   "install.browser.ladybird": {"icon":"","iconFont":"omarchy","label":"Ladybird","disabled":"omarchy-pkg-present ladybird-bin","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser ladybird'"},
 -  "install.service.1password": {"icon":"󰢁","label":"1Password","disabled":"omarchy-pkg-present 1password","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-1password"},
 -  "install.service.bitwarden": {"icon":"󰟵","label":"Bitwarden","disabled":"omarchy-pkg-present bitwarden","action":"omarchy-install-and-launch Bitwarden 'bitwarden bitwarden-cli' bitwarden"},
-+  "install.browser.zen": {"icon":"󰖟","label":"Zen","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present zen-browser-bin","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-browser zen'"},
+-  "install.service.dropbox": {"icon":"","label":"Dropbox","when":"[[ $(getconf PAGESIZE) == 4096 ]] && omarchy-region-global","disabled":"omarchy-pkg-present dropbox","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-dropbox"},
 +  "install.service.1password": {"icon":"󰢁","label":"1Password","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present 1password","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-1password"},
 +  "install.service.bitwarden": {"icon":"󰟵","label":"Bitwarden","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present bitwarden","action":"omarchy-install-and-launch Bitwarden 'bitwarden bitwarden-cli' bitwarden"},
-   "install.service.chromium-account": {"icon":"","label":"Chromium Account","when":"[[ -f ~/.config/chromium-flags.conf ]]","disabled":"grep -q oauth2-client-id ~/.config/chromium-flags.conf","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-chromium-google-account"},
--  "install.service.dropbox": {"icon":"","label":"Dropbox","when":"[[ $(getconf PAGESIZE) == 4096 ]]","disabled":"omarchy-pkg-present dropbox","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-dropbox"},
-+  "install.service.dropbox": {"icon":"","label":"Dropbox","when":"! omarchy-hw-ppc64le && [[ $(getconf PAGESIZE) == 4096 ]]","disabled":"omarchy-pkg-present dropbox","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-dropbox"},
-   "install.service.microsoft": {"icon":"󰍲","label":"Microsoft","disabled":"[[ -f \"$HOME/.local/share/applications/Microsoft Outlook.desktop\" && -f \"$HOME/.local/share/applications/Microsoft Word.desktop\" && -f \"$HOME/.local/share/applications/Microsoft Excel.desktop\" && -f \"$HOME/.local/share/applications/Microsoft PowerPoint.desktop\" && -f \"$HOME/.local/share/applications/Microsoft Teams.desktop\" && -f \"$HOME/.local/share/applications/Microsoft OneDrive.desktop\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-microsoft"},
--  "install.service.nordvpn": {"icon":"󱇱","label":"NordVPN","disabled":"omarchy-pkg-present nordvpn-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-nordvpn"},
++  "install.service.dropbox": {"icon":"","label":"Dropbox","when":"! omarchy-hw-ppc64le && [[ $(getconf PAGESIZE) == 4096 ]] && omarchy-region-global","disabled":"omarchy-pkg-present dropbox","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-dropbox"},
+   "install.service.dingtalk": {"icon":"󰍡","label":"DingTalk","when":"omarchy-hw-x86 && omarchy-region-cn","disabled":"omarchy-pkg-present dingtalk-bin","action":"omarchy-install-and-launch DingTalk dingtalk-bin dingtalk"},
+   "install.service.microsoft": {"icon":"󰍲","label":"Microsoft","when":"omarchy-region-global","disabled":"[[ -f \"$HOME/.local/share/applications/Microsoft Outlook.desktop\" && -f \"$HOME/.local/share/applications/Microsoft Word.desktop\" && -f \"$HOME/.local/share/applications/Microsoft Excel.desktop\" && -f \"$HOME/.local/share/applications/Microsoft PowerPoint.desktop\" && -f \"$HOME/.local/share/applications/Microsoft Teams.desktop\" && -f \"$HOME/.local/share/applications/Microsoft OneDrive.desktop\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-microsoft"},
+-  "install.service.nordvpn": {"icon":"󱇱","label":"NordVPN","when":"omarchy-region-global","disabled":"omarchy-pkg-present nordvpn-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-nordvpn"},
 -  "install.service.notion": {"icon":"","label":"Notion","disabled":"omarchy-pkg-present notion-desktop","action":"omarchy-install-and-launch Notion notion-desktop com.notion.app.desktop.notion"},
 -  "install.service.once": {"icon":"󰏖","label":"ONCE","disabled":"omarchy-pkg-present once-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-once"},
--  "install.service.signal": {"icon":"󰭹","label":"Signal","disabled":"omarchy-pkg-present signal-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-signal"},
--  "install.service.slack": {"icon":"󰒱","label":"Slack","disabled":"omarchy-pkg-present slack-desktop","action":"omarchy-install-and-launch Slack slack-desktop slack"},
--  "install.service.spotify": {"icon":"󰓇","label":"Spotify","disabled":"omarchy-pkg-present spotify || [[ -f $HOME/.local/share/applications/Spotify.desktop ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-spotify"},
-+  "install.service.nordvpn": {"icon":"󱇱","label":"NordVPN","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present nordvpn-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-nordvpn"},
+-  "install.service.signal": {"icon":"󰭹","label":"Signal","when":"omarchy-region-global","disabled":"omarchy-pkg-present signal-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-signal"},
+-  "install.service.slack": {"icon":"󰒱","label":"Slack","when":"omarchy-region-global","disabled":"omarchy-pkg-present slack-desktop","action":"omarchy-install-and-launch Slack slack-desktop slack"},
++  "install.service.nordvpn": {"icon":"󱇱","label":"NordVPN","when":"! omarchy-hw-ppc64le && omarchy-region-global","disabled":"omarchy-pkg-present nordvpn-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-nordvpn"},
 +  "install.service.notion": {"icon":"","label":"Notion","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present notion-desktop","action":"omarchy-install-and-launch Notion notion-desktop com.notion.app.desktop.notion"},
 +  "install.service.once": {"icon":"󰏖","label":"ONCE","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present once-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-once"},
-+  "install.service.signal": {"icon":"󰭹","label":"Signal","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present signal-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-signal"},
-+  "install.service.slack": {"icon":"󰒱","label":"Slack","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present slack-desktop","action":"omarchy-install-and-launch Slack slack-desktop slack"},
-+  "install.service.spotify": {"icon":"󰓇","label":"Spotify","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present spotify || [[ -f $HOME/.local/share/applications/Spotify.desktop ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-spotify"},
++  "install.service.signal": {"icon":"󰭹","label":"Signal","when":"! omarchy-hw-ppc64le && omarchy-region-global","disabled":"omarchy-pkg-present signal-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-signal"},
++  "install.service.slack": {"icon":"󰒱","label":"Slack","when":"! omarchy-hw-ppc64le && omarchy-region-global","disabled":"omarchy-pkg-present slack-desktop","action":"omarchy-install-and-launch Slack slack-desktop slack"},
    "install.service.tailscale": {"icon":"","iconFont":"omarchy","label":"Tailscale","disabled":"omarchy-pkg-present tailscale","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-service-tailscale"},
+   "install.service.wechat": {"icon":"󰘑","label":"WeChat","when":"omarchy-hw-x86","disabled":"omarchy-pkg-present wechat-bin","action":"omarchy-install-and-launch WeChat wechat-bin wechat"},
    "install.editor.vscode": {"icon":"","label":"VSCode","disabled":"omarchy-pkg-present visual-studio-code-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-editor-vscode"},
-   "install.editor.cursor": {"icon":"","iconFont":"omarchy","label":"Cursor","disabled":"omarchy-pkg-present cursor-bin","action":"omarchy-install-and-launch Cursor cursor-bin cursor"},
+   "install.editor.cursor": {"icon":"","iconFont":"omarchy","label":"Grok Build","when":"omarchy-region-global","disabled":"omarchy-pkg-present cursor-bin","action":"omarchy-install-and-launch 'Grok Build' cursor-bin cursor"},
 -  "install.editor.zed": {"icon":"","label":"Zed","disabled":"omarchy-pkg-present zed","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-editor-zed"},
--  "install.editor.sublime": {"icon":"","label":"Sublime Text","disabled":"omarchy-pkg-present sublime-text-4","action":"omarchy-install-and-launch 'Sublime Text' sublime-text-4 sublime_text"},
+-  "install.editor.sublime": {"icon":"","label":"Sublime Text","disabled":"omarchy-pkg-present sublime-text-4","action":"omarchy-install-and-launch 'Sublime Text' sublime-text-4 sublime_text"},
 +  "install.editor.zed": {"icon":"","label":"Zed","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present zed","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-editor-zed"},
-+  "install.editor.sublime": {"icon":"","label":"Sublime Text","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present sublime-text-4","action":"omarchy-install-and-launch 'Sublime Text' sublime-text-4 sublime_text"},
++  "install.editor.sublime": {"icon":"","label":"Sublime Text","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present sublime-text-4","action":"omarchy-install-and-launch 'Sublime Text' sublime-text-4 sublime_text"},
    "install.editor.helix": {"icon":"","label":"Helix","disabled":"omarchy-pkg-present helix","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-editor-helix"},
    "install.editor.vim": {"icon":"","label":"Vim","disabled":"omarchy-pkg-present vim","action":"omarchy-install-app Vim vim"},
-   "install.editor.emacs": {"icon":"","label":"Emacs","disabled":"omarchy-pkg-present omarchy-emacs","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-editor-emacs"},
-@@ -318,17 +321,17 @@
+   "install.editor.emacs": {"icon":" ","label":"Emacs","disabled":"omarchy-pkg-present omarchy-emacs","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-editor-emacs"},
+@@ -319,14 +322,14 @@
    "install.terminal.foot": {"icon":"","label":"Foot","disabled":"omarchy-pkg-present foot","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-terminal foot'"},
    "install.terminal.ghostty": {"icon":"","label":"Ghostty","disabled":"omarchy-pkg-present ghostty","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-terminal ghostty'"},
    "install.terminal.kitty": {"icon":"","label":"Kitty","disabled":"omarchy-pkg-present kitty","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-terminal kitty'"},
--  "install.ai.amp": {"icon":"","iconFont":"omarchy","label":"Amp Desktop","disabled":"omarchy-pkg-present amp-desktop-bin","action":"omarchy-install-and-launch 'Amp Desktop' amp-desktop-bin amp-desktop"},
-+  "install.ai.amp": {"icon":"","iconFont":"omarchy","label":"Amp Desktop","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present amp-desktop-bin","action":"omarchy-install-and-launch 'Amp Desktop' amp-desktop-bin amp-desktop"},
-   "install.ai.chatgpt": {"icon":"","iconFont":"omarchy","label":"ChatGPT Desktop","disabled":"omarchy-pkg-present openai-codex-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-chatgpt"},
--  "install.ai.claude": {"icon":"","iconFont":"omarchy","label":"Claude Desktop","disabled":"omarchy-pkg-present claude-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-claude"},
--  "install.ai.grok-bot": {"icon":"","iconFont":"omarchy","label":"Grok Bot","disabled":"omarchy-pkg-present grok-bot","action":"omarchy-install-and-launch 'Grok Bot' grok-bot grok-bot"},
--  "install.ai.hermes": {"icon":"","iconFont":"omarchy","label":"Hermes Desktop","disabled":"omarchy-pkg-present hermes-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-hermes"},
--  "install.ai.lm-studio": {"icon":"","iconFont":"omarchy","label":"LM Studio","disabled":"omarchy-pkg-present lmstudio-bin","action":"omarchy-install-app 'LM Studio' lmstudio-bin"},
-+  "install.ai.claude": {"icon":"","iconFont":"omarchy","label":"Claude Desktop","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present claude-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-claude"},
-+  "install.ai.grok-bot": {"icon":"","iconFont":"omarchy","label":"Grok Bot","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present grok-bot","action":"omarchy-install-and-launch 'Grok Bot' grok-bot grok-bot"},
-+  "install.ai.hermes": {"icon":"","iconFont":"omarchy","label":"Hermes Desktop","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present hermes-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-hermes"},
-+  "install.ai.lm-studio": {"icon":"","iconFont":"omarchy","label":"LM Studio","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present lmstudio-bin","action":"omarchy-install-app 'LM Studio' lmstudio-bin"},
-   "install.ai.ollama": {"icon":"","iconFont":"omarchy","label":"Ollama","disabled":"omarchy-cmd-present ollama","action":"if omarchy-cmd-present nvidia-smi; then ollama_pkg=ollama-cuda; elif omarchy-cmd-present rocminfo; then ollama_pkg=ollama-rocm; else ollama_pkg=ollama; fi; omarchy-install-app Ollama \"$ollama_pkg\""},
--  "install.ai.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","disabled":"omarchy-pkg-present openclaw","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-openclaw"},
--  "install.ai.perplexity": {"icon":"","iconFont":"omarchy","label":"Perplexity","disabled":"omarchy-pkg-present perplexity","action":"omarchy-install-and-launch Perplexity perplexity perplexity"},
--  "install.ai.t3-code": {"icon":"","iconFont":"omarchy","label":"T3 Code","disabled":"[[ -f \"$HOME/.local/share/t3code/T3-Code.AppImage\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-t3-code"},
+-  "install.ai.desktop.amp": {"icon":"","iconFont":"omarchy","label":"Amp Desktop","when":"omarchy-region-global","disabled":"omarchy-pkg-present amp-desktop-bin","action":"omarchy-install-and-launch 'Amp Desktop' amp-desktop-bin amp-desktop"},
++  "install.ai.desktop.amp": {"icon":"","iconFont":"omarchy","label":"Amp Desktop","when":"! omarchy-hw-ppc64le && omarchy-region-global","disabled":"omarchy-pkg-present amp-desktop-bin","action":"omarchy-install-and-launch 'Amp Desktop' amp-desktop-bin amp-desktop"},
+   "install.ai.desktop.antigravity": {"icon":"","iconFont":"omarchy","label":"Antigravity Desktop","when":"omarchy-region-global","disabled":"omarchy-pkg-present antigravity","action":"omarchy-install-and-launch 'Antigravity Desktop' antigravity antigravity"},
+   "install.ai.desktop.chatgpt": {"icon":"","iconFont":"omarchy","label":"ChatGPT Desktop","when":"omarchy-region-global","disabled":"omarchy-pkg-present openai-codex-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-chatgpt"},
+-  "install.ai.desktop.claude": {"icon":"","iconFont":"omarchy","label":"Claude Desktop","when":"omarchy-region-global","disabled":"omarchy-pkg-present claude-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-claude"},
+-  "install.ai.desktop.grok-bot": {"icon":"","iconFont":"omarchy","label":"Grok Bot","when":"omarchy-region-global","disabled":"omarchy-pkg-present grok-bot","action":"omarchy-install-and-launch 'Grok Bot' grok-bot grok-bot"},
++  "install.ai.desktop.claude": {"icon":"","iconFont":"omarchy","label":"Claude Desktop","when":"! omarchy-hw-ppc64le && omarchy-region-global","disabled":"omarchy-pkg-present claude-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-claude"},
++  "install.ai.desktop.grok-bot": {"icon":"","iconFont":"omarchy","label":"Grok Bot","when":"! omarchy-hw-ppc64le && omarchy-region-global","disabled":"omarchy-pkg-present grok-bot","action":"omarchy-install-and-launch 'Grok Bot' grok-bot grok-bot"},
+   "install.ai.desktop.herdr": {"icon":"","label":"Herdr Desktop","disabled":"[[ -f \"$HOME/.local/share/herdr-app/herdr-app\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-herdr"},
+-  "install.ai.desktop.hermes": {"icon":"","iconFont":"omarchy","label":"Hermes Desktop","disabled":"omarchy-pkg-present hermes-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-hermes"},
+-  "install.ai.desktop.lm-studio": {"icon":"","iconFont":"omarchy","label":"LM Studio","disabled":"omarchy-pkg-present lmstudio-bin","action":"omarchy-install-app 'LM Studio' lmstudio-bin"},
++  "install.ai.desktop.hermes": {"icon":"","iconFont":"omarchy","label":"Hermes Desktop","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present hermes-desktop","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-hermes"},
++  "install.ai.desktop.lm-studio": {"icon":"","iconFont":"omarchy","label":"LM Studio","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present lmstudio-bin","action":"omarchy-install-app 'LM Studio' lmstudio-bin"},
+   "install.ai.cli.claude": {"icon":"","iconFont":"omarchy","label":"Claude Code","disabled":"omarchy-pkg-present claude-code","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-ai-cli claude'"},
+   "install.ai.cli.codex": {"icon":"","iconFont":"omarchy","label":"Codex","disabled":"omarchy-pkg-present openai-codex","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-ai-cli codex'"},
+   "install.ai.cli.opencode": {"icon":"","iconFont":"omarchy","label":"OpenCode","disabled":"omarchy-pkg-present opencode","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-ai-cli opencode'"},
+@@ -352,11 +355,11 @@
+   "install.cli.github": {"icon":"","label":"GitHub","disabled":"omarchy-pkg-present github-cli","action":"omarchy-launch-floating-terminal-with-presentation omarchy-pkg-add-curated github-cli"},
+   "install.cli.hey": {"icon":"","iconFont":"omarchy","label":"HEY","disabled":"omarchy-pkg-present hey-cli","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-cli-hey"},
+   "install.cli.hunk": {"icon":"","label":"Hunk","disabled":"omarchy-pkg-present hunk","action":"omarchy-launch-floating-terminal-with-presentation omarchy-pkg-add-curated hunk"},
+-  "install.ai.desktop.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","disabled":"omarchy-pkg-present openclaw","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-openclaw"},
++  "install.ai.desktop.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present openclaw","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-openclaw"},
+   "install.ai.desktop.opencode": {"icon":"","iconFont":"omarchy","label":"OpenCode Desktop","disabled":"omarchy-pkg-present opencode-desktop","action":"omarchy-install-and-launch 'OpenCode Desktop' opencode-desktop ai.opencode.desktop"},
+-  "install.ai.desktop.perplexity": {"icon":"","iconFont":"omarchy","label":"Perplexity","when":"omarchy-region-global","disabled":"omarchy-pkg-present perplexity","action":"omarchy-install-and-launch Perplexity perplexity perplexity"},
+-  "install.ai.desktop.t3-code": {"icon":"","iconFont":"omarchy","label":"T3 Code","disabled":"[[ -f \"$HOME/.local/share/t3code/T3-Code.AppImage\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-t3-code"},
 -  "install.gaming.steam": {"icon":"","label":"Steam","disabled":"omarchy-pkg-present steam","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-steam"},
-+  "install.ai.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present openclaw","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-openclaw"},
-+  "install.ai.perplexity": {"icon":"","iconFont":"omarchy","label":"Perplexity","when":"! omarchy-hw-ppc64le","disabled":"omarchy-pkg-present perplexity","action":"omarchy-install-and-launch Perplexity perplexity perplexity"},
-+  "install.ai.t3-code": {"icon":"","iconFont":"omarchy","label":"T3 Code","when":"! omarchy-hw-ppc64le","disabled":"[[ -f \"$HOME/.local/share/t3code/T3-Code.AppImage\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-t3-code"},
++  "install.ai.desktop.perplexity": {"icon":"","iconFont":"omarchy","label":"Perplexity","when":"! omarchy-hw-ppc64le && omarchy-region-global","disabled":"omarchy-pkg-present perplexity","action":"omarchy-install-and-launch Perplexity perplexity perplexity"},
++  "install.ai.desktop.t3-code": {"icon":"","iconFont":"omarchy","label":"T3 Code","when":"! omarchy-hw-ppc64le","disabled":"[[ -f \"$HOME/.local/share/t3code/T3-Code.AppImage\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-ai-t3-code"},
 +  "install.gaming.steam": {"icon":"","label":"Steam","disabled":"omarchy-pkg-present steam || [[ -x \"$HOME/.local/bin/steam\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-steam"},
+   "install.gaming.epic": {"icon":"","iconFont":"omarchy","label":"Epic Games","when":"omarchy-hw-x86","disabled":"omarchy-pkg-present epic-games-launcher-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-epic"},
    "install.gaming.retroarch": {"icon":"󰯉","label":"RetroArch","disabled":"omarchy-pkg-present retroarch","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-retroarch"},
    "install.gaming.minecraft": {"icon":"󰍳","label":"Minecraft","when":"omarchy-hw-x86","disabled":"omarchy-pkg-present minecraft-launcher","action":"omarchy-install-and-launch Minecraft minecraft-launcher minecraft-launcher"},
-   "install.gaming.geforce-now": {"icon":"󰢹","label":"NVIDIA GeForce NOW","when":"omarchy-hw-x86","disabled":"flatpak info com.nvidia.geforcenow","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-geforce-now"},
-@@ -338,27 +341,27 @@
-   "install.gaming.lutris": {"icon":"","label":"Lutris","when":"omarchy-hw-x86","disabled":"omarchy-pkg-present lutris","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-lutris"},
-   "install.gaming.heroic": {"icon":"󱓟","label":"Heroic (Epic Games)","when":"omarchy-hw-x86","disabled":"omarchy-pkg-present heroic-games-launcher-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-heroic"},
+@@ -370,27 +373,27 @@
+   "install.gaming.heroic": {"icon":"󱓟","label":"Heroic Launcher","when":"omarchy-hw-x86","disabled":"omarchy-pkg-present heroic-games-launcher-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-heroic"},
    "install.gaming.retro-launcher": {"icon":"󰯉","label":"RetroArch Game Launcher","action":"omarchy-games-retro-install"},
+   "install.gaming.tools": {"icon":"󰓅","label":"Gaming Tools","description":"MangoHud, Gamescope, GameMode","disabled":"omarchy-pkg-present mangohud gamescope gamemode && { ! omarchy-hw-x86 || omarchy-pkg-present lib32-mangohud lib32-gamemode; }","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-gaming-tools"},
 -  "install.development.rails": {"icon":"󰫏","label":"Ruby on Rails","disabled":"[[ -d $HOME/.local/share/mise/installs/ruby ]]","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-dev-env ruby'"},
 +  "install.development.rails": {"icon":"󰫏","label":"Ruby on Rails","disabled":"[[ -d $HOME/.local/share/mise/installs/ruby ]] || { [[ -x $HOME/.local/bin/rails ]] && omarchy-hw-ppc64le; }","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-dev-env ruby'"},
    "install.development.docker-dbs": {"icon":"","label":"Docker DB","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-docker-dbs"},
@@ -845,19 +830,19 @@ index 98a7e1fdb..9f56d8fae 100644
    "install.development.elixir.phoenix": {"icon":"","label":"Phoenix","disabled":"compgen -G \"$HOME/.mix/archives/phx_new*\"","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-dev-env phoenix'"},
  
    // Remove
-@@ -402,7 +405,7 @@
-   "remove.ai.openclaw": {"icon":"","iconFont":"omarchy","label":"OpenClaw","when":"omarchy-pkg-present openclaw","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-ai-openclaw"},
-   "remove.ai.perplexity": {"icon":"","iconFont":"omarchy","label":"Perplexity","when":"omarchy-pkg-present perplexity","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-ai-perplexity"},
-   "remove.ai.t3-code": {"icon":"","iconFont":"omarchy","label":"T3 Code","when":"[[ -f \"$HOME/.local/share/t3code/T3-Code.AppImage\" ]] || omarchy-pkg-present t3code-bin || omarchy-pkg-present t3code-nightly-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-ai-t3-code"},
+@@ -468,7 +471,7 @@
+   "remove.ai.desktop.opencode": {"icon":"","iconFont":"omarchy","label":"OpenCode Desktop","when":"omarchy-pkg-present opencode-desktop","action":"omarchy-launch-floating-terminal-with-presentation 'echo \"Removing OpenCode Desktop...\"; omarchy-pkg-drop opencode-desktop'"},
+   "remove.ai.desktop.perplexity": {"icon":"","iconFont":"omarchy","label":"Perplexity","when":"omarchy-pkg-present perplexity","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-ai-perplexity"},
+   "remove.ai.desktop.t3-code": {"icon":"","iconFont":"omarchy","label":"T3 Code","when":"[[ -f \"$HOME/.local/share/t3code/T3-Code.AppImage\" ]] || omarchy-pkg-present t3code-bin || omarchy-pkg-present t3code-nightly-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-ai-t3-code"},
 -  "remove.gaming.steam": {"icon":"","label":"Steam","when":"omarchy-pkg-present steam","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-steam"},
 +  "remove.gaming.steam": {"icon":"","label":"Steam","when":"omarchy-pkg-present steam || [[ -x \"$HOME/.local/bin/steam\" ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-steam"},
+   "remove.gaming.epic": {"icon":"","iconFont":"omarchy","label":"Epic Games","when":"omarchy-pkg-present epic-games-launcher-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-epic"},
    "remove.gaming.retroarch": {"icon":"","label":"RetroArch","when":"omarchy-pkg-present retroarch","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-retroarch"},
    "remove.gaming.minecraft": {"icon":"󰍳","label":"Minecraft","when":"omarchy-pkg-present minecraft-launcher","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-minecraft"},
-   "remove.gaming.geforce-now": {"icon":"󰢹","label":"NVIDIA GeForce NOW","when":"flatpak info com.nvidia.geforcenow","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-geforce-now"},
-@@ -411,32 +414,32 @@
-   "remove.gaming.battlenet": {"icon":"","label":"Battle.net","when":"[[ -d $HOME/Games/battlenet ]]","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-battlenet"},
-   "remove.gaming.lutris": {"icon":"","label":"Lutris","when":"omarchy-pkg-present lutris","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-lutris"},
-   "remove.gaming.heroic": {"icon":"󱓟","label":"Heroic (Epic Games)","when":"omarchy-pkg-present heroic-games-launcher-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-heroic"},
+@@ -481,32 +484,32 @@
+   "remove.gaming.heroic": {"icon":"󱓟","label":"Heroic Launcher","when":"omarchy-pkg-present heroic-games-launcher-bin","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-heroic"},
+   "remove.gaming.vibes": {"icon":"󰊴","label":"Game Vibes Game","when":"compgen -G \"$HOME/Games/vibes/*/index.html\" >/dev/null","action":"omarchy-games-vibes-remove"},
+   "remove.gaming.tools": {"icon":"󰓅","label":"Gaming Tools","description":"MangoHud, Gamescope, GameMode","when":"omarchy-pkg-present mangohud || omarchy-pkg-present gamescope || omarchy-pkg-present gamemode","action":"omarchy-launch-floating-terminal-with-presentation omarchy-remove-gaming-tools"},
 -  "remove.development.rails": {"icon":"󰫏","label":"Ruby on Rails","when":"[[ -d $HOME/.local/share/mise/installs/ruby ]]","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-remove-dev-env ruby'"},
 +  "remove.development.rails": {"icon":"󰫏","label":"Ruby on Rails","when":"[[ -d $HOME/.local/share/mise/installs/ruby ]] || { [[ -x $HOME/.local/bin/rails ]] && omarchy-hw-ppc64le; }","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-remove-dev-env ruby'"},
    "remove.development.javascript": {"icon":"","label":"JavaScript","title":"Remove"},
@@ -896,9 +881,9 @@ index 98a7e1fdb..9f56d8fae 100644
 +  "update.kernel": {"icon":"","label":"Kernel","when":"! omarchy-hw-ppc64le && (( $(omarchy-kernel list | wc -l) > 1 ))","provider":"kernels"},
    "update.config": {"icon":"","label":"Config","title":"Reset to default"},
    "update.themes": {"icon":"󰸌","label":"Extra Themes","when":"omarchy-theme-extras","action":"omarchy-launch-floating-terminal-with-presentation omarchy-theme-update"},
-   "update.process": {"icon":"","label":"Process","title":"Restart"},
-@@ -446,9 +449,9 @@
-   "update.timezone": {"icon":"","label":"Timezone","action":"omarchy-menu-timezone"},
+   "update.icons": {"icon":"󰠱","label":"Extra Icons","when":"omarchy-icons-extras","action":"omarchy-launch-floating-terminal-with-presentation omarchy-icons-update"},
+@@ -517,9 +520,9 @@
+   "update.password": {"icon":"","label":"Password","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-drive-password --login'"},
    "update.time": {"icon":"","label":"Time","action":"omarchy-launch-floating-terminal-with-presentation omarchy-update-time"},
    "update.channel.stable": {"icon":"🟢","label":"Stable","checked":"[[ \"$(omarchy-channel-current)\" == \"stable\" ]]","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-channel-set stable'"},
 -  "update.channel.rc": {"icon":"🟡","label":"RC","checked":"[[ \"$(omarchy-channel-current)\" == \"rc\" ]]","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-channel-set rc'"},
@@ -907,9 +892,9 @@ index 98a7e1fdb..9f56d8fae 100644
 +  "update.channel.rc": {"icon":"🟡","label":"RC","checked":"[[ \"$(omarchy-channel-current)\" == \"rc\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-channel-set rc'"},
 +  "update.channel.edge": {"icon":"🟠","label":"Edge","checked":"[[ \"$(omarchy-channel-current)\" == \"edge\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-channel-set edge'"},
 +  "update.channel.dev": {"icon":"🔴","label":"Dev","checked":"[[ \"$(omarchy-channel-current)\" == \"dev\" ]]","when":"! omarchy-hw-ppc64le","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-channel-set dev'"},
+   "update.process.browser": {"icon":"󰖟","label":"Browser","action":"omarchy-restart-browser"},
    "update.process.hyprsunset": {"icon":"","label":"Hyprsunset","action":"omarchy-restart-hyprsunset"},
    "update.process.shell": {"icon":"󰍜","label":"Shell","action":"omarchy-restart-shell"},
-   "update.config.hyprland": {"icon":"","label":"Hyprland","action":"omarchy-launch-floating-terminal-with-presentation omarchy-refresh-hyprland"},
 diff --git a/default/pacman/ppc64le-power9/mirrorlist-stable b/default/pacman/ppc64le-power9/mirrorlist-stable
 new file mode 100644
 index 000000000..3084f3109
@@ -1010,10 +995,10 @@ index 000000000..bb02bd7c1
 +[base]
 +Include = /etc/pacman.d/mirrorlist
 diff --git a/default/settings-runtime-profile b/default/settings-runtime-profile
-index 4e3fbe019..822bac32a 100644
+index 5610d5c96..891091f39 100644
 --- a/default/settings-runtime-profile
 +++ b/default/settings-runtime-profile
-@@ -19,6 +19,7 @@
+@@ -19,7 +19,8 @@
  # default/systemd/zram-generator.conf.d/90-omarchy.conf,
  # etc/sysctl.d/99-omarchy-sysctl.conf, etc/tmpfiles.d/omarchy-zswap.conf
  #   Swap on zram everywhere: the installer provides zram-generator on x86_64,
@@ -1022,3 +1007,4 @@ index 4e3fbe019..822bac32a 100644
 +#   install/omarchy-ppc64le.packages on POWER.
  # etc/modprobe.d/omarchy-usb-autosuspend.conf
  #   Applies where usbcore is a module; a kernel that builds it in ignores it.
+ # etc/tmpfiles.d/omarchy-intel-hwp-boost.conf

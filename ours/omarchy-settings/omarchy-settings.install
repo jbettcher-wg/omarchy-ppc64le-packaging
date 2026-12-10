@@ -40,10 +40,13 @@
 # That is a security lifecycle, not a convenience, so it is copied below
 # verbatim -- _passwordless_package_transition, pre_remove, pre_upgrade and
 # post_remove -- and post_install still runs its "installed" step before the
-# notice.  The PKGBUILD's check() fails the build if upstream changes any of
-# those four functions, so this copy cannot silently fall behind.
+# notice.  The PKGBUILD's _assert_upstream() fails the build if upstream
+# changes any of those four functions, so this copy cannot silently fall
+# behind.  4.6.0 adds _package_dir_modes_repair, which only resets package
+# directories older ISO builds left at 0775 to 0755; it is copied and checked
+# the same way, and post_install runs it as upstream's does.
 #
-# ---- verbatim from upstream omarchy-settings 4.5.0-3 .INSTALL ----
+# ---- verbatim from upstream omarchy-settings 4.6.0-1 .INSTALL ----
 
 # This lock and removal marker are shared with omarchy-sudo-passwordless.
 # Keep the marker through removal so no grant can be published after its boot
@@ -135,6 +138,31 @@ None of this is needed for Omarchy theming. Themes work without it.
 EOF
 }
 
+# ---- verbatim from upstream omarchy-settings 4.6.0-1 .INSTALL ----
+# Older RC and OMARCHY_SRC ISO builds shipped package directories at 0775.
+# Pacman preserves existing directory modes on upgrade and warns on every
+# transaction, so restore root-owned 0775 package directories to 0755.
+_package_dir_modes_repair() {
+  local dir line status=0
+  local -a dirs=()
+  /usr/bin/pacman -Qlq omarchy-settings 2>/dev/null | {
+    while IFS= read -r dir; do
+      [[ $dir == /*/ ]] || continue
+      dir=${dir%/}
+      [[ ! -L $dir && -d $dir ]] && dirs+=("$dir")
+    done
+    (( ${#dirs[@]} )) || return 0
+    /usr/bin/stat -c '%a %u %g %n' -- "${dirs[@]}" 2>/dev/null | {
+      while IFS= read -r line; do
+        [[ $line == '775 0 0 '* ]] || continue
+        /usr/bin/chmod 0755 -- "${line#775 0 0 }" || status=1
+      done
+      return "$status"
+    }
+  }
+}
+# ---- end verbatim ----
+
 post_install() {
   local status=0
   # Upstream's first step, unchanged: recover the grant lifecycle.
@@ -144,6 +172,8 @@ post_install() {
   }
   # Upstream's second step, _etc_overrides_apply, is what this file replaces.
   _omarchy_overrides_notice
+  # Upstream's third step, unchanged.
+  _package_dir_modes_repair || status=1
   return "$status"
 }
 
@@ -151,7 +181,7 @@ post_upgrade() {
   post_install
 }
 
-# ---- verbatim from upstream omarchy-settings 4.5.0-3 .INSTALL ----
+# ---- verbatim from upstream omarchy-settings 4.6.0-1 .INSTALL ----
 post_remove() {
   _passwordless_package_transition removed || {
     echo "ERROR: Temporary Omarchy sudo grants could not be removed. Administrator cleanup is required." >&2
