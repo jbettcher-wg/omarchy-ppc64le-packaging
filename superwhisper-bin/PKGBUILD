@@ -3,9 +3,15 @@
 #
 # Superwhisper, Omarchy 4.5's default dictation backend. Taken from upstream's
 # own recipe (github.com/omacom/omarchy-pkgs, pkgbuilds/superwhisper-bin at
-# 06dec62d15); the version is Omarchy's stable channel (pkgs.omarchy.org/stable
-# superwhisper-bin 1.3.1-1). Omarchy's migrations compare versions against
-# theirs, so our pkgrel stays above it.
+# e9761261); the version is Omarchy's stable channel (pkgs.omarchy.org/stable
+# superwhisper-bin 1:1.4.1-1). Omarchy's migrations compare versions against
+# theirs, so our pkgrel stays above it, and the epoch is theirs.
+#
+# 1.4.1 (2026-12-09): the aarch64 archive's DT_NEEDED set is a subset of
+# 1.3.1's (it drops libcairo-gobject, libfreetype and libpango as direct
+# needs), so guest.manifest is unchanged. The one new library,
+# bin/libsuperwhisper-vulkan-shaders.so, needs nothing and is loaded by
+# asr-worker from $ORIGIN. run.sh is byte-identical to 1.3.1's.
 #
 # ppc64le: Superwhisper is closed source and published for x86_64 and aarch64
 # only. POWER installs the vendor's signed aarch64 build and runs it under
@@ -25,9 +31,11 @@
 #    Dictation is pasted instead.
 
 pkgname=superwhisper-bin
-pkgver=1.3.1
-_version=1.3.1
+pkgver=1.4.1
+_version=1.4.1
 pkgrel=1.1
+# Machines were held back to 1:1.3.1, so later versions need the epoch to sort above it.
+epoch=1
 pkgdesc='Local and cloud voice dictation with Superwhisper'
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url='https://superwhisper.com'
@@ -75,10 +83,10 @@ sha256sums=('0672b5230ed6390f9168eaea009c6ce1e8838f0961a87888d9073d1e1db5267d'
             'c65169c8432223f26b072c8defe9ff65ef82c26be34cd92a9617ed112cb22570'
             'e67978d239e12a386ec335346b14e10cc7e3bed8b9b1d4bcbed4377f10d4695a'
             '707f72caf6d906a3390703d604b3cd68024545d9a8e7aac546ff218230e1e0fd')
-sha256sums_x86_64=('464a732ca6c928d3f2b8bb94687176a75ca2b09c186333d34d94d051ccb5f0e4' '72731cfb901fce4b4d343104bf5b0046538ee94be332ff40e2e1013527f87029')
-sha256sums_aarch64=('a440c85ea31bdb0c3c3b3de971a042402cc698efa27c54dc573c9553fd28f06f' 'fded60e623149212d37bfcd20b9421854affd783a4364eb7db69833fee7b55db')
-sha256sums_powerpc64le=('a440c85ea31bdb0c3c3b3de971a042402cc698efa27c54dc573c9553fd28f06f'
-                        'fded60e623149212d37bfcd20b9421854affd783a4364eb7db69833fee7b55db'
+sha256sums_x86_64=('4aa280392b97efc4f2eff2e7c91028c5a90197c87cd449b10cb576828b41cbfb' 'bf5fc42264324f8017800bb50a1772856986301dde88602e2676df4a59eaad0a')
+sha256sums_aarch64=('e14e12a9a66cff2a7173dc3be8c0ee45250dd6139d252b32c32f94d1f4a917b4' 'b652572e861da5b0f99b408eb1a03876f78e0c700af9a5e27457411858d0bd41')
+sha256sums_powerpc64le=('e14e12a9a66cff2a7173dc3be8c0ee45250dd6139d252b32c32f94d1f4a917b4'
+                        'b652572e861da5b0f99b408eb1a03876f78e0c700af9a5e27457411858d0bd41'
                         'c4ec376abb58d4111dbc58de924e0942d6abd5eb15e5a57234b6e833ac20dc6b'
                         '939ac8aca500b604c7d4fcc366cf157aed004288b95d73c32c7f7a556953696a'
                         'fbc6157c5d3d17e8b400b984ec1e959c518257cd9f204755861700866f15bdff')
