@@ -1,0 +1,413 @@
+# Maintainer: Jordan Bettcher
+#
+# Ladybird, built natively on POWER: upstream $_commit plus our ppc64le port
+# ($_port_commit, branch `ppc64le` of ~/Development/ladybird) as one patch.
+#
+# It provides and conflicts with ladybird-bin. Omarchy 4.6's browser menu runs
+# `omarchy-pkg-add ladybird-bin`; ladybird-bin is Ladybird's own Ubuntu .deb
+# for x86_64 and aarch64, which has no ppc64le build, so pacman resolves the
+# name to this package. Its "installed" check (`pacman -Q ladybird-bin`) also
+# resolves provides. omarchy-default-browser wants the command `ladybird` and
+# org.ladybird.Ladybird.desktop; package() makes both and asserts them.
+#
+# WHAT RUNS JAVASCRIPT. LibJS has no JIT. Its bytecode interpreter is
+# assembly that flapc (Libraries/LibJS/Flap, Rust) generates at build time;
+# the port adds Flap's ppc64le backend. Nothing generates code at run time.
+# The one code generator Ladybird has is Cranelift, for WebAssembly, run as a
+# WasmCompiler helper process. Cranelift has no ppc64 backend, so this builds
+# with ENABLE_CRANELIFT_JIT=OFF: LibWasm links CraneliftStubs.cpp and runs
+# every module in its bytecode interpreter. build() asserts all of that.
+#
+# ISA FLOOR: POWER9, so this goes to omarchy-power9 only. Measured
+# 2026-12-09: the interpreter flapc generates from $_tree holds 11 mcrxrx and
+# 2 modsw (ISA 3.0), unconditionally, and flapc has no ISA selector. GCC's
+# driver assembles them even at -mcpu=power8, so only a strict check sees it;
+# ladybird-isa-floor.sh is that check. prepare() refuses the POWER8 lane until
+# the series in the hook below exists.
+#
+# ---- HOOK: POWER8 / baseline pool ------------------------------------------
+# A Flap POWER8 arm is being written on branch `ppc64le-jit` (on top of
+# `ppc64le`). To take it: add its patches to _p8_series in order with their
+# checksums in _p8_sha256sums, set _p8_tree to the tree they produce on top of
+# $_tree (`git rev-parse <last commit>^{tree}` if the range is exactly those
+# commits), and set _baseline=1. Then build in both lanes; build() runs the
+# ISA gate at the lane's floor, so a POWER8 build that still carries ISA 3.0
+# in the interpreter or in LibJS fails there, and gandalf checks the rest.
+_p8_series=()
+_p8_sha256sums=()
+_p8_tree=
+_baseline=0
+# ----------------------------------------------------------------------------
+#
+# LIBRARIES ARE VENDORED, as upstream's own packages do. This is the
+# Distribution preset: every vcpkg dependency (skia 148, ANGLE, ICU 78.3,
+# FFmpeg 7.1.1, OpenSSL 3.6.3, curl, harfbuzz, fontconfig, SDL3, ...) built
+# from vcpkg at $_vcpkg_commit and linked statically, with Qt 6, GLib,
+# libdrm, the Vulkan loader and glibc from the system -- the same split as the
+# ladybird-bin .deb and the AUR `ladybird` recipe. The system-library route
+# (AUR ladybird-git's) needs skia, ANGLE, wuffs and VMA packaged first, which
+# our pools do not have, plus ports to FFmpeg 9 and OpenSSL 4. The dynamic
+# vcpkg build that Jordan's Build/release uses cannot be packaged: its install
+# step leaves the vcpkg .so files behind, and at run time it already mixes
+# vcpkg and system copies of the same sonames (measured with ldd: harfbuzz,
+# png16, icuuc from /usr/lib, icudata and fontconfig from vcpkg).
+#
+# Sources that would otherwise be fetched during the build are pinned here
+# (vcpkg, vcpkg-tool, the HSTS preload list) or cached: vcpkg verifies each
+# download's SHA512 and keeps it in $SRCDEST/ladybird-vcpkg-downloads, which
+# can be seeded from a dev checkout's Build/vcpkg/downloads.
+
+pkgname=ladybird
+pkgdesc='Truly independent web browser (native POWER build)'
+_commit=4912ae70361e41b218e0e520fe5ab82a9e6cf421       # upstream master, 2026-09-05
+_port_commit=ad8e6b490b5f546cfaab42449fe6fe3f691bae50  # ladybird `ppc64le`
+_tree=d97a6c02d7f3484d62b61d7089416bef6ae7713a         # $_port_commit^{tree}
+_vcpkg_commit=7f3781e19cc7d4e4882a4caec01668c6f7b5c163 # vcpkg.json builtin-baseline
+_vcpkg_tool=2026-07-27                                  # vcpkg's vcpkg-tool-metadata.txt
+_hsts_chromium=158.0.8127.107                           # our chromium's tag
+pkgver=0.20260905
+pkgrel=1
+arch=('powerpc64le')
+url='https://ladybird.org'
+# Ladybird, plus what is linked in statically: skia, ANGLE, harfbuzz, libpng
+# and friends (BSD/MIT), FFmpeg (LGPL-2.1, no GPL parts enabled), ICU
+# (Unicode-3.0), OpenSSL (Apache-2.0). Every vendored port's own copyright
+# file is installed under /usr/share/licenses/ladybird/vcpkg/.
+license=('BSD-2-Clause' 'BSD-3-Clause' 'MIT' 'LGPL-2.1-or-later'
+         'Unicode-3.0' 'Apache-2.0')
+# From what the binaries load outside the static vcpkg set, the way
+# ladybird-bin's list was made, with system Qt in place of its bundled one.
+# Qt GuiPrivate is linked (Wayland presentation), so a qt6-base minor update
+# needs a rebuild. ANGLE and SDL3 load GL/EGL, Vulkan and PulseAudio at run time.
+depends=('glibc' 'libgcc' 'libstdc++' 'libatomic'
+         'qt6-base' 'qt6-positioning' 'qt6-wayland'
+         'glib2' 'libdrm' 'libglvnd' 'vulkan-icd-loader' 'libpulse'
+         'fontconfig' 'ttf-liberation' 'ca-certificates'
+         'libx11' 'libxcb' 'libxkbcommon' 'wayland')
+# vcpkg runs on system cmake/ninja/git (VCPKG_FORCE_SYSTEM_BINARIES, as
+# Meta/ladybird.py does on ppc64le) and builds its ports with system
+# autotools, perl and python. skia needs gn; vcpkg's own gn is an x86-64
+# binary. SDL3 enables an audio backend only if its headers are present.
+# ANGLE wants the X11 and GL headers.
+makedepends=('cmake' 'ninja' 'git' 'python' 'gn' 'pkgconf' 'rust'
+             'autoconf' 'autoconf-archive' 'automake' 'libtool' 'make' 'perl'
+             'curl' 'zip' 'unzip' 'tar' 'glslang'
+             'libpulse' 'libpipewire' 'alsa-lib'
+             'libxext' 'libxi' 'libxrandr' 'mesa'
+             'binutils')
+provides=('ladybird-bin')
+conflicts=('ladybird-bin')
+# !lto: GCC LTO objects in vcpkg's static archives would need the plugin
+# for every link; upstream turns LTO off for static GCC builds too.
+options=('!lto' '!debug' '!staticlibs' '!emptydirs')
+
+source=(
+  "ladybird::git+https://github.com/LadybirdBrowser/ladybird.git#commit=$_commit"
+  "vcpkg::git+https://github.com/microsoft/vcpkg.git#commit=$_vcpkg_commit"
+  "vcpkg-tool-$_vcpkg_tool.zip::https://github.com/microsoft/vcpkg-tool/archive/$_vcpkg_tool.zip"
+  "hsts-$_hsts_chromium.json::https://raw.githubusercontent.com/chromium/chromium/$_hsts_chromium/net/http/transport_security_state_static.json"
+  0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch
+  ladybird-isa-floor.sh
+)
+noextract=("vcpkg-tool-$_vcpkg_tool.zip")
+sha256sums=(
+  'SKIP'
+  'SKIP'
+  'b7258960c1e068ea2721c2e73762623ade8436b54cd20a0a18becf9be5c1da42'
+  'd132107cad8e71df05e39b042a23843ea1eba648f8206f42ab59e070e2d2486c'
+  '329df1fb0b96c60e97fee57ab50d9858ba879b80e13e632d72891ba8bb8ed24a'
+  '3146b72ae02585a16f3c7d5f5b7dedfaad7d44eb751fa1e4caf32138ea2fbffe'
+)
+source+=("${_p8_series[@]}")
+sha256sums+=("${_p8_sha256sums[@]}")
+
+_die() { printf 'ladybird: %s\n' "$*" >&2; exit 1; }
+
+# The lane's ISA floor, read from makepkg's own CFLAGS (power9 from
+# /etc/makepkg.conf, power8 after tools/makepkg.conf.d/00-power8.conf), and
+# cross-checked against the variable tools/build-ppc64le.sh exports.
+_floor() {
+  local f
+  case " $CFLAGS " in
+    *' -mcpu=power8 '*) f=power8 ;;
+    *' -mcpu=power9 '*) f=power9 ;;
+    *) _die "CFLAGS names neither -mcpu=power8 nor -mcpu=power9: $CFLAGS" ;;
+  esac
+  if [[ ${_power8:-0} == 1 && $f != power8 ]]; then
+    _die "_power8=1 but CFLAGS says $f"
+  fi
+  printf '%s\n' "$f"
+}
+
+_jobs() {
+  local j=${CMAKE_BUILD_PARALLEL_LEVEL:-}
+  [[ -z $j && $MAKEFLAGS =~ -j[[:space:]]*([0-9]+) ]] && j=${BASH_REMATCH[1]}
+  printf '%s\n' "${j:-$(nproc)}"
+}
+
+_vcpkg_env() {
+  export VCPKG_ROOT="$srcdir/vcpkg"
+  export VCPKG_DOWNLOADS="${SRCDEST:-$startdir}/ladybird-vcpkg-downloads"
+  export VCPKG_FORCE_SYSTEM_BINARIES=1
+  export VCPKG_DISABLE_METRICS=1
+  export VCPKG_BINARY_SOURCES="${LADYBIRD_VCPKG_BINARY_SOURCES:-clear}"
+  export XDG_CACHE_HOME="$srcdir/xdg-cache"
+  export CARGO_HOME="$srcdir/cargo-home"
+  mkdir -p "$VCPKG_DOWNLOADS" "$XDG_CACHE_HOME"
+}
+
+prepare() {
+  local floor got p
+  floor=$(_floor) || exit 1
+  if [[ $floor == power8 && $_baseline != 1 ]]; then
+    _die "the POWER8 lane is refused: the Flap interpreter at tree $_tree is" \
+         "POWER9-only (11 mcrxrx, 2 modsw). Fill the HOOK at the top of the" \
+         "PKGBUILD with the ppc64le-jit POWER8 series first."
+  fi
+
+  cd ladybird
+  git apply --whitespace=nowarn "$srcdir/0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch"
+  # The patch is exact: the result must be the port commit's own tree.
+  git add -A
+  got=$(git write-tree)
+  [[ $got == "$_tree" ]] || _die "patched tree is $got, expected $_tree"
+  echo "ladybird: patched tree $got matches $_port_commit"
+
+  if (( ${#_p8_series[@]} )); then
+    [[ -n $_p8_tree ]] || _die "_p8_series is set but _p8_tree is empty"
+    for p in "${_p8_series[@]}"; do
+      git apply --whitespace=nowarn "$srcdir/$p"
+    done
+    git add -A
+    got=$(git write-tree)
+    [[ $got == "$_p8_tree" ]] || _die "tree after the POWER8 series is $got, expected $_p8_tree"
+    echo "ladybird: POWER8 series applied, tree $got matches"
+  fi
+
+  # Everything below is build configuration, made after the tree gate on
+  # purpose so it is never mistaken for part of the port.
+
+  # Distro build: warnings stay warnings. Upstream's -Werror is tuned to
+  # its CI compilers; ours is GCC 16.2 at -O3 with makepkg's hardening flags.
+  # (The CMAKE_REQUIRED_LINK_OPTIONS -Werror in the linker-flag probe stays.)
+  grep -qx 'add_cxx_compile_options(-Werror)' Meta/CMake/compile_options.cmake ||
+    _die "add_cxx_compile_options(-Werror) not found; upstream moved it"
+  sed -i '/^[[:space:]]*add_cxx_compile_options(-Werror)[[:space:]]*$/d' Meta/CMake/compile_options.cmake
+  ! grep -qE '^[[:space:]]*add_cxx_compile_options\(-Werror\)' Meta/CMake/compile_options.cmake ||
+    _die "-Werror is still in compile_options.cmake"
+
+  # What Meta/ladybird.py writes on aarch64 and ppc64le: system gn and
+  # pkg-config for vcpkg's skia (Ladybird issue #261; vcpkg's gn is x86-64).
+  printf 'set(PKGCONFIG /usr/bin/pkg-config)\nset(GN /usr/bin/gn)\n' \
+    > Meta/CMake/vcpkg/user-variables.cmake
+
+  [[ $(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["builtin-baseline"])' vcpkg.json) == "$_vcpkg_commit" ]] ||
+    _die "vcpkg.json's builtin-baseline is not $_vcpkg_commit"
+  grep -qx "VCPKG_TOOL_RELEASE_TAG=$_vcpkg_tool" "$srcdir/vcpkg/scripts/vcpkg-tool-metadata.txt" ||
+    _die "vcpkg $_vcpkg_commit does not pin vcpkg-tool $_vcpkg_tool"
+
+  # Ladybird downloads the HSTS preload list from chromium's main branch at
+  # configure time; pin it to our chromium's tag and turn downloads off.
+  install -Dm644 "$srcdir/hsts-$_hsts_chromium.json" \
+    "$srcdir/caches/HSTSPreload/transport_security_state_static.json"
+
+  # vcpkg-tool has no ppc64le release binary; bootstrap builds it from the
+  # pinned source archive, which it finds already downloaded and checks.
+  _vcpkg_env
+  cp -f "$srcdir/vcpkg-tool-$_vcpkg_tool.zip" "$VCPKG_DOWNLOADS/$_vcpkg_tool.zip"
+  VCPKG_MAX_CONCURRENCY=$(_jobs) "$srcdir/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
+
+  # Crates for the Rust workspace and for flapc, so build() runs offline.
+  local triple
+  triple=$(rustc -vV | sed -n 's/^host: //p')
+  cargo fetch --locked --target "$triple" --manifest-path Cargo.toml
+  cargo fetch --locked --target "$triple" --manifest-path Libraries/LibJS/Flap/Cargo.toml
+}
+
+build() {
+  local floor jobs
+  floor=$(_floor) || exit 1
+  jobs=$(_jobs)
+  _vcpkg_env
+  # cmake --build ignores MAKEFLAGS, vcpkg has its own knob, and cargo
+  # defaults to every CPU.
+  export CMAKE_BUILD_PARALLEL_LEVEL=$jobs VCPKG_MAX_CONCURRENCY=$jobs CARGO_BUILD_JOBS=$jobs
+  export CARGO_NET_OFFLINE=true
+  # Ladybird passes `-D warnings` to rustc; our rustc is newer than its
+  # rust-toolchain.toml, so cap lints as -Werror was dropped above.
+  export RUSTFLAGS="${RUSTFLAGS:-} --cap-lints warn"
+
+  # ENABLE_CI_BASELINE_CPU=ON is what keeps compile_options.cmake from adding
+  # -mcpu=native on PowerPC; with it the lane's CFLAGS decide the CPU.
+  cmake -S ladybird -B build -G Ninja -Wno-dev \
+    -DCMAKE_TOOLCHAIN_FILE="$srcdir/vcpkg/scripts/buildsystems/vcpkg.cmake" \
+    -DVCPKG_OVERLAY_TRIPLETS="$srcdir/ladybird/Meta/CMake/vcpkg/distribution-triplets" \
+    -DVCPKG_INSTALL_OPTIONS=--no-print-usage \
+    -DPKG_CONFIG_EXECUTABLE=/usr/bin/pkg-config \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DBUILD_SHARED_LIBS=OFF \
+    -DCMAKE_INSTALL_PREFIX=/opt/ladybird \
+    -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
+    -DLADYBIRD_GUI_FRAMEWORK=Qt \
+    -DLADYBIRD_CACHE_DIR="$srcdir/caches" \
+    -DENABLE_NETWORK_DOWNLOADS=OFF \
+    -DENABLE_CI_BASELINE_CPU=ON \
+    -DENABLE_CRANELIFT_JIT=OFF \
+    -DENABLE_LTO_FOR_RELEASE=OFF \
+    -DENABLE_LAGOM_CCACHE=OFF \
+    -DENABLE_INSTALL_HEADERS=OFF \
+    -DBUILD_TESTING=OFF \
+    -DLAGOM_LINK_POOL_SIZE=8
+  cmake --build build
+
+  _gates "$floor"
+}
+
+# bq runs makepkg --nocheck, so these live in build(), not check().
+_gates() {
+  local floor=$1 b="$srcdir/build" s obj lib out rt
+  echo "ladybird: gates at floor $floor"
+
+  # 1. Configuration: no Wasm JIT, static vcpkg, no host CPU detection.
+  grep -qx 'ENABLE_CRANELIFT_JIT:BOOL=OFF' "$b/CMakeCache.txt" || _die "ENABLE_CRANELIFT_JIT is not OFF"
+  grep -qx 'ENABLE_CI_BASELINE_CPU:BOOL=ON' "$b/CMakeCache.txt" || _die "ENABLE_CI_BASELINE_CPU is not ON"
+  grep -qx 'VCPKG_TARGET_TRIPLET:STRING=ppc64le-linux' "$b/CMakeCache.txt" ||
+    _die "vcpkg triplet is not the static ppc64le-linux"
+
+  # 2. Every C and C++ compile carries the lane's -mcpu and nothing else
+  #    picks a CPU. Assembly is exempt here (CMake gives it ASMFLAGS, not
+  #    CFLAGS) and is what the ISA gate below assembles strictly.
+  python3 - "$b/compile_commands.json" "$floor" <<'PY' || _die "compile commands do not follow CFLAGS"
+import json, re, sys
+entries = json.load(open(sys.argv[1])); floor = sys.argv[2]
+bad_native, missing, other = [], [], []
+for e in entries:
+    cmd = e.get("command") or " ".join(e.get("arguments", []))
+    if re.search(r"-m(cpu|arch|tune)=native", cmd):
+        bad_native.append(e["file"])
+    if e["file"].endswith((".S", ".s", ".asm")):
+        continue
+    cpus = set(re.findall(r"-mcpu=(\S+)", cmd))
+    if floor not in cpus:
+        missing.append(e["file"])
+    if cpus - {floor}:
+        other.append((e["file"], sorted(cpus - {floor})))
+print(f"compile commands: {len(entries)} entries, {len(bad_native)} native, "
+      f"{len(missing)} without -mcpu={floor}, {len(other)} with another -mcpu")
+for f in bad_native[:5]: print("  native:", f)
+for f in missing[:5]: print("  no -mcpu:", f)
+for f, c in other[:5]: print("  other -mcpu:", f, c)
+sys.exit(1 if (bad_native or missing or other) else 0)
+PY
+
+  # 3. JavaScript runs on the Flap-generated ppc64le interpreter, and the
+  #    Wasm JIT is not there.
+  s="$b/Libraries/LibJS/Interpreter/interpreter_ppc64le.S"
+  [[ -f $s ]] && head -1 "$s" | grep -q '^// Generated by flapc' || _die "no flapc-generated $s"
+  obj=$(find "$b/Libraries/LibJS" -name 'interpreter_ppc64le.S.o' -print -quit)
+  [[ -n $obj ]] || _die "interpreter_ppc64le.S.o not found"
+  [[ -n $(find "$b/Libraries/LibWasm" -name 'CraneliftStubs.cpp.o' -print -quit) ]] ||
+    _die "LibWasm was not built with CraneliftStubs.cpp"
+  [[ -z $(find "$b" \( -name WasmCompiler -o -name 'cranelift-compiler*' \) -type f -print -quit) ]] ||
+    _die "a Cranelift compiler was built"
+
+  # 4. Nothing above the lane's floor in the generated interpreter or in
+  #    LibJS (C++, the merged Rust objects and the assembled interpreter).
+  lib="$b/lib/liblagom-js.a"
+  [[ -f $lib ]] || _die "$lib not found"
+  bash "$srcdir/ladybird-isa-floor.sh" "$floor" "$s" "$obj" "$lib" ||
+    _die "ISA gate failed at floor $floor"
+
+  # 5. It runs. The script exercises int32 overflow into a double, signed
+  #    modulo (the interpreter's mcrxrx and modsw paths on POWER9), INT_MIN
+  #    % -1 and -0. Expected values measured 2026-12-09 on Jordan's build of
+  #    $_port_commit; the loop sum is checked in Python.
+  local expect='LBGATE 545003 2147583632 0 2 -2 0.30000000000000004 0 9007199254740992 2147483648 2147483648'
+  local fn='function f(n){let a=0x7ffffff0|0;let s=0;for(let i=0;i<n;i++){s=(s+i*7)%1000003;a=a+1;}return [s,a,(-2147483647-1)%-1,17%5,-17%5,0.1+0.2,Math.trunc(-0.5),2**53+1,(-2147483647-1)*-1,-(-2147483647-1)];}'
+  printf '"use strict";\n%s\nconsole.log("LBGATE " + f(100000).join(" "));\n' "$fn" > "$srcdir/gate.js"
+  printf '<!doctype html><html><body><p id=o>NOSCRIPT</p><script>"use strict";\n%s\ndocument.getElementById("o").textContent = "LBGATE " + f(100000).join(" ");\n</script></body></html>\n' "$fn" > "$srcdir/gate.html"
+
+  # js quotes the string it logs, -r or not (measured).
+  out=$(timeout 120 "$b/bin/js" -i "$srcdir/gate.js") || _die "js exited $?"
+  out=${out#\"}; out=${out%\"}
+  [[ $out == "$expect" ]] || _die "js printed '$out', expected '$expect'"
+  echo "ladybird: js interpreter gate passed"
+
+  rt=$(mktemp -d /tmp/lbgate.XXXXXX)
+  chmod 700 "$rt"
+  local -a genv=(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS
+    HOME="$srcdir/gate-home" XDG_CONFIG_HOME="$srcdir/gate-home/config"
+    XDG_DATA_HOME="$srcdir/gate-home/data" XDG_CACHE_HOME="$srcdir/gate-home/cache"
+    XDG_RUNTIME_DIR="$rt" QT_QPA_PLATFORM=offscreen)
+  mkdir -p "$srcdir/gate-home"
+  out=$("${genv[@]}" timeout 60 "$b/bin/Ladybird" --version) || _die "Ladybird --version exited $?"
+  [[ $out == 'Version 1.0' ]] || _die "Ladybird --version printed '$out'"
+  # Headless with the sandbox on: WebContent, RequestServer and the seccomp
+  # policy the port fixed all take part in loading a file:// page.
+  out=$("${genv[@]}" timeout 180 "$b/bin/Ladybird" --headless=text "file://$srcdir/gate.html" 2>"$srcdir/gate-headless.log") ||
+    { tail -20 "$srcdir/gate-headless.log" >&2; _die "Ladybird --headless exited $?"; }
+  rm -rf "$rt"
+  grep -qxF "$expect" <<< "$out" ||
+    { tail -20 "$srcdir/gate-headless.log" >&2; _die "headless page printed '$out'"; }
+  echo "ladybird: headless render gate passed"
+}
+
+package() {
+  local c f d o="$pkgdir/opt/ladybird"
+  for c in ladybird_Runtime js; do
+    DESTDIR="$pkgdir" cmake --install build --component "$c"
+  done
+
+  # Static build: archives, CMake package files and headers are build
+  # residue. COMMIT is the base commit, which is not what was built.
+  find "$pkgdir" \( -name '*.a' -o -name '*.cmake' \) -delete
+  rm -rf "$o/include" "$o/COMMIT"
+
+  # Desktop integration in /usr; the browser itself stays in /opt/ladybird,
+  # the layout ladybird-bin and upstream's own packages use. Ladybird finds
+  # its helpers and resources from /proc/self/exe, so symlinks are fine.
+  for d in applications icons metainfo dbus-1; do
+    [[ -d $o/share/$d ]] || continue
+    install -d "$pkgdir/usr/share"
+    mv "$o/share/$d" "$pkgdir/usr/share/$d"
+  done
+  # D-Bus wants an absolute Exec (the desktop file has DBusActivatable=false,
+  # so this is not normally used, but it should not be wrong).
+  f="$pkgdir/usr/share/dbus-1/services/org.ladybird.Ladybird.service"
+  [[ -f $f ]] && sed -i 's#^Exec=Ladybird #Exec=/usr/bin/Ladybird #' "$f"
+  install -d "$pkgdir/usr/bin"
+  ln -s /opt/ladybird/bin/Ladybird "$pkgdir/usr/bin/Ladybird"
+  ln -s /opt/ladybird/bin/Ladybird "$pkgdir/usr/bin/ladybird"
+
+  install -Dm644 ladybird/LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  for f in build/vcpkg_installed/ppc64le-linux/share/*/copyright; do
+    [[ -f $f ]] || continue
+    install -Dm644 "$f" "$pkgdir/usr/share/licenses/$pkgname/vcpkg/$(basename "$(dirname "$f")")/copyright"
+  done
+
+  # What Omarchy 4.6 looks for, and what the menu entry runs.
+  [[ -x $o/bin/Ladybird ]] || _die "no /opt/ladybird/bin/Ladybird"
+  [[ -L $pkgdir/usr/bin/ladybird && -e $pkgdir$(readlink "$pkgdir/usr/bin/ladybird") ]] ||
+    _die "/usr/bin/ladybird does not resolve inside the package"
+  f="$pkgdir/usr/share/applications/org.ladybird.Ladybird.desktop"
+  [[ -f $f ]] || _die "no usr/share/applications/org.ladybird.Ladybird.desktop"
+  grep -q '^Exec=Ladybird ' "$f" || _die "desktop Exec is not 'Ladybird ...'"
+  for c in WebContent RequestServer ImageDecoder WebWorker Compositor; do
+    [[ -x $o/libexec/$c ]] || _die "helper $c missing"
+  done
+  [[ ! -e $o/libexec/WasmCompiler ]] || _die "WasmCompiler should not exist"
+
+  # Static means static: no ELF may point into the build tree or need a
+  # library that is not on the system.
+  local bad=0
+  while IFS= read -r -d '' f; do
+    file -b "$f" | grep -q '^ELF' || continue
+    if readelf -d "$f" | grep -E 'R(UN)?PATH' | grep -qF "$srcdir"; then
+      echo "build-tree RUNPATH: $f" >&2; bad=1
+    fi
+    if ldd "$f" 2>/dev/null | grep -q 'not found'; then
+      echo "unresolved library: $f" >&2; ldd "$f" | grep 'not found' >&2; bad=1
+    fi
+  done < <(find "$pkgdir" -type f -perm -u+x -print0)
+  (( bad == 0 )) || _die "ELF checks failed"
+}
