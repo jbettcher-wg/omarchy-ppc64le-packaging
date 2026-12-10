@@ -18,24 +18,49 @@
 # with ENABLE_CRANELIFT_JIT=OFF: LibWasm links CraneliftStubs.cpp and runs
 # every module in its bytecode interpreter. build() asserts all of that.
 #
-# ISA FLOOR: POWER9, so this goes to omarchy-power9 only. Measured
+# PATCHES, applied in order, each stage checked against a known tree:
+#   0001        the port, ad8e6b490b                          -> $_tree
+#   0002, 0003  two fixes from branch `ppc64le-jit`, needed in -> $_fix_tree
+#               either pool (51e79a59e8, c51f68c48a):
+#               0002 finds cbindgen headers in cargo 1.100's build layout
+#                    ("Failed to find RustFFI.h ... libunicode_rust" without);
+#               0003 stops LibGC madvise()ing 16 KiB blocks on 64 KiB-page
+#                    kernels (abort at BlockAllocator.cpp:134 without; build()
+#                    has a control-checked gate for it)
+#   0004-0006   the POWER8 series, see the hook below          -> $_p8_tree
+#   vcpkg-linux-toolchain-ppc64le.patch, to the vcpkg checkout: vcpkg sets no
+#               CMAKE_SYSTEM_PROCESSOR for ppc64le, which stops ANGLE's
+#               configure (the first bq build, 2026-12-09). Jordan's dev
+#               build had the same change uncommitted in its vcpkg checkout.
+#
+# ISA FLOOR: POWER9 for now, so this goes to omarchy-power9 only. Measured
 # 2026-12-09: the interpreter flapc generates from $_tree holds 11 mcrxrx and
-# 2 modsw (ISA 3.0), unconditionally, and flapc has no ISA selector. GCC's
-# driver assembles them even at -mcpu=power8, so only a strict check sees it;
-# ladybird-isa-floor.sh is that check. prepare() refuses the POWER8 lane until
-# the series in the hook below exists.
+# 2 modsw (ISA 3.0), unconditionally, and that flapc has no ISA selector.
+# GCC's driver assembles them even at -mcpu=power8, so only a strict check
+# sees it; ladybird-isa-floor.sh is that check. prepare() refuses the POWER8
+# lane while _baseline=0.
 #
 # ---- HOOK: POWER8 / baseline pool ------------------------------------------
-# A Flap POWER8 arm is being written on branch `ppc64le-jit` (on top of
-# `ppc64le`). To take it: add its patches to _p8_series in order with their
-# checksums in _p8_sha256sums, set _p8_tree to the tree they produce on top of
-# $_tree (`git rev-parse <last commit>^{tree}` if the range is exactly those
-# commits), and set _baseline=1. Then build in both lanes; build() runs the
-# ISA gate at the lane's floor, so a POWER8 build that still carries ISA 3.0
-# in the interpreter or in LibJS fails there, and gandalf checks the rest.
-_p8_series=()
-_p8_sha256sums=()
-_p8_tree=
+# Wired, NOT enabled: the three `ppc64le-jit` commits on top of c51f68c48a,
+# 55efa9e5e9 (a build's own -mcpu beats -mcpu=native; ENABLE_CI_BASELINE_CPU
+# becomes -mcpu=power8), d08f2fc5b7 (Flap's ISA 2.07 arm) and 93140c1444
+# (LADYBIRD_PPC64_ISA, default auto: the interpreter's ISA follows the C++
+# flags). _baseline=1 applies them in BOTH lanes, lets the POWER8 lane build,
+# and switches ENABLE_CI_BASELINE_CPU off, because with 0004 it would add
+# -mcpu=power8 to the POWER9 lane too; 0004 already keeps -mcpu=native out
+# when CFLAGS names a CPU. build() then also asserts the interpreter level
+# CMake chose. Leave it at 0 until the coordinator says otherwise.
+_p8_series=(
+  0004-Meta-Let-a-build-s-own-mcpu-take-precedence-over-mcp.patch
+  0005-LibJS-Give-Flap-s-ppc64le-backend-an-ISA-2.07-POWER8.patch
+  0006-LibJS-Generate-the-ppc64le-interpreter-for-the-build.patch
+)
+_p8_sha256sums=(
+  '258fe42eaa7ce83f2c8d7a645dc55193560a9406aa045526f7424fffb6a82867'
+  'c6c15fffc785590a39c1267b4bbd086fcdcd933b8ad66c8c68132fee0d037c6c'
+  '8e61b49a0755fde15a1292b9e8c58a87312ec55c91dc8f00aac8a8aee32edce2'
+)
+_p8_tree=62989f78602e38c1012a4cf7832521ea3b9eff14     # 93140c1444^{tree}
 _baseline=0
 # ----------------------------------------------------------------------------
 #
@@ -62,6 +87,7 @@ pkgdesc='Truly independent web browser (native POWER build)'
 _commit=4912ae70361e41b218e0e520fe5ab82a9e6cf421       # upstream master, 2026-09-05
 _port_commit=ad8e6b490b5f546cfaab42449fe6fe3f691bae50  # ladybird `ppc64le`
 _tree=d97a6c02d7f3484d62b61d7089416bef6ae7713a         # $_port_commit^{tree}
+_fix_tree=2184cc57a867ab065ee7f043c96a66880bbf0eb7     # c51f68c48a^{tree}
 _vcpkg_commit=7f3781e19cc7d4e4882a4caec01668c6f7b5c163 # vcpkg.json builtin-baseline
 _vcpkg_tool=2026-07-27                                  # vcpkg's vcpkg-tool-metadata.txt
 _hsts_chromium=158.0.8127.107                           # our chromium's tag
@@ -107,6 +133,9 @@ source=(
   "vcpkg-tool-$_vcpkg_tool.zip::https://github.com/microsoft/vcpkg-tool/archive/$_vcpkg_tool.zip"
   "hsts-$_hsts_chromium.json::https://raw.githubusercontent.com/chromium/chromium/$_hsts_chromium/net/http/transport_security_state_static.json"
   0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch
+  0002-Meta-Find-Rust-FFI-headers-in-Cargo-s-new-build-dire.patch
+  0003-LibGC-Keep-heap-blocks-committed-when-a-page-is-larg.patch
+  vcpkg-linux-toolchain-ppc64le.patch
   ladybird-isa-floor.sh
 )
 noextract=("vcpkg-tool-$_vcpkg_tool.zip")
@@ -116,7 +145,10 @@ sha256sums=(
   'b7258960c1e068ea2721c2e73762623ade8436b54cd20a0a18becf9be5c1da42'
   'd132107cad8e71df05e39b042a23843ea1eba648f8206f42ab59e070e2d2486c'
   '329df1fb0b96c60e97fee57ab50d9858ba879b80e13e632d72891ba8bb8ed24a'
-  '3146b72ae02585a16f3c7d5f5b7dedfaad7d44eb751fa1e4caf32138ea2fbffe'
+  '0724c69b996bdb86a738e10954985084a65905489a6ac9801b74e1cb0e68787b'
+  '13195da3d439adb6594f73fec836f8b452eed4e604cbb27b693440f04be72e9b'
+  '507c94ce9177fa400b3f7a86bbdd70d625271d44bf57b19397e35e6f5846a195'
+  '43a4cb31b5eef3db0124ecee90d5340f48a8b223e051bf12fc8de189b23b9277'
 )
 source+=("${_p8_series[@]}")
 sha256sums+=("${_p8_sha256sums[@]}")
@@ -145,6 +177,18 @@ _jobs() {
   printf '%s\n' "${j:-$(nproc)}"
 }
 
+_apply_and_check() {
+  local want=$1 p got
+  shift
+  for p in "$@"; do
+    git apply --whitespace=nowarn "$srcdir/$p" || _die "$p does not apply"
+  done
+  git add -A
+  got=$(git write-tree)
+  [[ $got == "$want" ]] || _die "tree after $* is $got, expected $want"
+  echo "ladybird: tree $got matches after $*"
+}
+
 _vcpkg_env() {
   export VCPKG_ROOT="$srcdir/vcpkg"
   export VCPKG_DOWNLOADS="${SRCDEST:-$startdir}/ladybird-vcpkg-downloads"
@@ -161,27 +205,23 @@ prepare() {
   floor=$(_floor) || exit 1
   if [[ $floor == power8 && $_baseline != 1 ]]; then
     _die "the POWER8 lane is refused: the Flap interpreter at tree $_tree is" \
-         "POWER9-only (11 mcrxrx, 2 modsw). Fill the HOOK at the top of the" \
-         "PKGBUILD with the ppc64le-jit POWER8 series first."
+         "POWER9-only (11 mcrxrx, 2 modsw). The POWER8 series is wired in the" \
+         "HOOK at the top of the PKGBUILD but _baseline=0."
   fi
 
-  cd ladybird
-  git apply --whitespace=nowarn "$srcdir/0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch"
-  # The patch is exact: the result must be the port commit's own tree.
-  git add -A
-  got=$(git write-tree)
-  [[ $got == "$_tree" ]] || _die "patched tree is $got, expected $_tree"
-  echo "ladybird: patched tree $got matches $_port_commit"
+  # vcpkg's Linux toolchain has to name the target processor (see the patch).
+  git -C "$srcdir/vcpkg" apply "$srcdir/vcpkg-linux-toolchain-ppc64le.patch"
+  grep -q 'set(CMAKE_SYSTEM_PROCESSOR ppc64le CACHE STRING "")' "$srcdir/vcpkg/scripts/toolchains/linux.cmake" ||
+    _die "vcpkg toolchain patch did not take"
 
-  if (( ${#_p8_series[@]} )); then
-    [[ -n $_p8_tree ]] || _die "_p8_series is set but _p8_tree is empty"
-    for p in "${_p8_series[@]}"; do
-      git apply --whitespace=nowarn "$srcdir/$p"
-    done
-    git add -A
-    got=$(git write-tree)
-    [[ $got == "$_p8_tree" ]] || _die "tree after the POWER8 series is $got, expected $_p8_tree"
-    echo "ladybird: POWER8 series applied, tree $got matches"
+  # Each stage is exact: the tree after it must be the matching commit's own.
+  cd ladybird
+  _apply_and_check "$_tree" 0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch
+  _apply_and_check "$_fix_tree" \
+    0002-Meta-Find-Rust-FFI-headers-in-Cargo-s-new-build-dire.patch \
+    0003-LibGC-Keep-heap-blocks-committed-when-a-page-is-larg.patch
+  if [[ $_baseline == 1 ]]; then
+    _apply_and_check "$_p8_tree" "${_p8_series[@]}"
   fi
 
   # Everything below is build configuration, made after the tree gate on
@@ -218,10 +258,12 @@ prepare() {
   VCPKG_MAX_CONCURRENCY=$(_jobs) "$srcdir/vcpkg/bootstrap-vcpkg.sh" -disableMetrics
 
   # Crates for the Rust workspace and for flapc, so build() runs offline.
-  local triple
-  triple=$(rustc -vV | sed -n 's/^host: //p')
-  cargo fetch --locked --target "$triple" --manifest-path Cargo.toml
-  cargo fetch --locked --target "$triple" --manifest-path Libraries/LibJS/Flap/Cargo.toml
+  # For every platform, not just ours: the crates' build.rs run cbindgen,
+  # which runs `cargo metadata`, which wants the whole lock file resolved.
+  # Fetched for our triple only, it stops offline on anstyle-wincon, a
+  # Windows-only crate (measured 2026-12-09).
+  cargo fetch --locked --manifest-path Cargo.toml
+  cargo fetch --locked --manifest-path Libraries/LibJS/Flap/Cargo.toml
 }
 
 build() {
@@ -233,12 +275,27 @@ build() {
   # defaults to every CPU.
   export CMAKE_BUILD_PARALLEL_LEVEL=$jobs VCPKG_MAX_CONCURRENCY=$jobs CARGO_BUILD_JOBS=$jobs
   export CARGO_NET_OFFLINE=true
+  # The Rust half must be built for the lane's CPU too. makepkg's RUSTFLAGS
+  # carry it (00-power8.conf rewrites pwr9 to pwr8), and an exported
+  # RUSTFLAGS is what keeps ~/.cargo/config.toml's target-cpu=pwr9 out: a
+  # baseline build that fell back to it measured 14,535 ISA 3.0 instructions
+  # from Rust alone (ppc64le-jit work, 2026-12-09).
+  local rcpu="pwr${floor#power}" cpus
+  cpus=$(grep -o 'target-cpu=[^ ]*' <<< "${RUSTFLAGS:-}" | sort -u | tr '\n' ' ')
+  [[ $cpus == "target-cpu=$rcpu " ]] ||
+    _die "RUSTFLAGS must name target-cpu=$rcpu and no other CPU for floor $floor: '${RUSTFLAGS:-}'"
   # Ladybird passes `-D warnings` to rustc; our rustc is newer than its
   # rust-toolchain.toml, so cap lints as -Werror was dropped above.
-  export RUSTFLAGS="${RUSTFLAGS:-} --cap-lints warn"
+  export RUSTFLAGS="$RUSTFLAGS --cap-lints warn"
 
-  # ENABLE_CI_BASELINE_CPU=ON is what keeps compile_options.cmake from adding
-  # -mcpu=native on PowerPC; with it the lane's CFLAGS decide the CPU.
+  # Keep compile_options.cmake from adding -mcpu=native on PowerPC, so the
+  # lane's CFLAGS decide the CPU. Without the POWER8 series that takes
+  # ENABLE_CI_BASELINE_CPU=ON (it has no ppc64le arm there). With it, 0004
+  # already skips -mcpu=native when CFLAGS names a CPU, and its new ppc64le
+  # arm of ENABLE_CI_BASELINE_CPU would force -mcpu=power8 onto the POWER9
+  # lane, so it must be OFF.
+  local cibase=ON
+  [[ $_baseline == 1 ]] && cibase=OFF
   cmake -S ladybird -B build -G Ninja -Wno-dev \
     -DCMAKE_TOOLCHAIN_FILE="$srcdir/vcpkg/scripts/buildsystems/vcpkg.cmake" \
     -DVCPKG_OVERLAY_TRIPLETS="$srcdir/ladybird/Meta/CMake/vcpkg/distribution-triplets" \
@@ -251,26 +308,41 @@ build() {
     -DLADYBIRD_GUI_FRAMEWORK=Qt \
     -DLADYBIRD_CACHE_DIR="$srcdir/caches" \
     -DENABLE_NETWORK_DOWNLOADS=OFF \
-    -DENABLE_CI_BASELINE_CPU=ON \
+    -DENABLE_CI_BASELINE_CPU=$cibase \
     -DENABLE_CRANELIFT_JIT=OFF \
     -DENABLE_LTO_FOR_RELEASE=OFF \
     -DENABLE_LAGOM_CCACHE=OFF \
     -DENABLE_INSTALL_HEADERS=OFF \
-    -DBUILD_TESTING=OFF \
-    -DLAGOM_LINK_POOL_SIZE=8
+    -DBUILD_TESTING=OFF
+  # Not LAGOM_LINK_POOL_SIZE: at this commit it breaks the build outright.
+  # use_linker.cmake puts link_pool into the JOB_POOLS property and
+  # rust_crate.cmake then overwrites the property with "${JOB_POOLS};cargo=1"
+  # (an unset variable), so ninja stops with "unknown pool name 'link_pool'"
+  # (measured 2026-12-09). Upstream bug, worth reporting.
   cmake --build build
 
-  _gates "$floor"
+  _gates "$floor" "$cibase"
 }
 
 # bq runs makepkg --nocheck, so these live in build(), not check().
 _gates() {
-  local floor=$1 b="$srcdir/build" s obj lib out rt
+  local floor=$1 cibase=$2 b="$srcdir/build" s obj lib out rt
   echo "ladybird: gates at floor $floor"
 
   # 1. Configuration: no Wasm JIT, static vcpkg, no host CPU detection.
   grep -qx 'ENABLE_CRANELIFT_JIT:BOOL=OFF' "$b/CMakeCache.txt" || _die "ENABLE_CRANELIFT_JIT is not OFF"
-  grep -qx 'ENABLE_CI_BASELINE_CPU:BOOL=ON' "$b/CMakeCache.txt" || _die "ENABLE_CI_BASELINE_CPU is not ON"
+  grep -qx "ENABLE_CI_BASELINE_CPU:BOOL=$cibase" "$b/CMakeCache.txt" || _die "ENABLE_CI_BASELINE_CPU is not $cibase"
+  if [[ $_baseline == 1 ]]; then
+    # 0006 asks the compiler whether the C++ flags target ISA 3.0 and
+    # generates the interpreter to match (LADYBIRD_PPC64_ISA=auto).
+    if [[ $floor == power9 ]]; then
+      grep -qx 'LADYBIRD_CXX_TARGETS_POWER9:INTERNAL=1' "$b/CMakeCache.txt" ||
+        _die "CMake did not see POWER9 C++ flags, so the interpreter is not POWER9"
+    else
+      ! grep -qx 'LADYBIRD_CXX_TARGETS_POWER9:INTERNAL=1' "$b/CMakeCache.txt" ||
+        _die "CMake saw POWER9 C++ flags in the POWER8 lane"
+    fi
+  fi
   grep -qx 'VCPKG_TARGET_TRIPLET:STRING=ppc64le-linux' "$b/CMakeCache.txt" ||
     _die "vcpkg triplet is not the static ppc64le-linux"
 
@@ -333,6 +405,36 @@ PY
   [[ $out == "$expect" ]] || _die "js printed '$out', expected '$expect'"
   echo "ladybird: js interpreter gate passed"
 
+  # LibGC on 64 KiB pages (patch 0003). Each round frees whole heap blocks,
+  # and the busy wait outlasts the decommit worker's 50 ms delay, so the
+  # worker madvise()s them while js is still running. Control, 2026-12-09 on
+  # this 64K-page host: Jordan's build of ad8e6b490b (no 0003) aborts with
+  # "madvise(MADV_DONTNEED): Invalid argument" at BlockAllocator.cpp:134
+  # (exit 133) in ~3 s; the ppc64le-jit build with c51f68c48a prints the line
+  # 3 of 3 runs.
+  cat > "$srcdir/gc.js" <<'JS'
+"use strict";
+let keep = 0;
+for (let round = 0; round < 8; round++) {
+  let a = [];
+  for (let i = 0; i < 100000; i++) a.push({ x: i, s: "s" + i });
+  keep += a.length;
+  a = null;
+  if (typeof gc === "function") gc();
+  const t = Date.now(); while (Date.now() - t < 120) {}
+}
+console.log("LBGC " + keep);
+JS
+  local rc=0
+  out=$(timeout 120 "$b/bin/js" -i "$srcdir/gc.js" 2>"$srcdir/gate-gc.log") || rc=$?
+  if (( rc )); then
+    sed 's/\x1b\[[0-9;]*m//g' "$srcdir/gate-gc.log" | head -3 >&2
+    _die "js died in the LibGC gate (exit $rc)"
+  fi
+  out=${out#\"}; out=${out%\"}
+  [[ $out == 'LBGC 800000' ]] || _die "LibGC gate printed '$out'"
+  echo "ladybird: LibGC decommit gate passed (page size $(getconf PAGESIZE))"
+
   rt=$(mktemp -d /tmp/lbgate.XXXXXX)
   chmod 700 "$rt"
   local -a genv=(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS
@@ -344,8 +446,12 @@ PY
   [[ $out == 'Version 1.0' ]] || _die "Ladybird --version printed '$out'"
   # Headless with the sandbox on: WebContent, RequestServer and the seccomp
   # policy the port fixed all take part in loading a file:// page.
-  out=$("${genv[@]}" timeout 180 "$b/bin/Ladybird" --headless=text "file://$srcdir/gate.html" 2>"$srcdir/gate-headless.log") ||
-    { tail -20 "$srcdir/gate-headless.log" >&2; _die "Ladybird --headless exited $?"; }
+  rc=0
+  out=$("${genv[@]}" timeout 180 "$b/bin/Ladybird" --headless=text "file://$srcdir/gate.html" 2>"$srcdir/gate-headless.log") || rc=$?
+  if (( rc )); then
+    tail -20 "$srcdir/gate-headless.log" >&2
+    _die "Ladybird --headless exited $rc"
+  fi
   rm -rf "$rt"
   grep -qxF "$expect" <<< "$out" ||
     { tail -20 "$srcdir/gate-headless.log" >&2; _die "headless page printed '$out'"; }

@@ -61,11 +61,14 @@ fi
 
 # --- 2. the objects, decoded at the floor and at power10 ---------------------
 # Prints "key<TAB>mnemonic" for every instruction line; key is
-# file(member):section:address so a relocatable object's restarting addresses
-# and an archive's members cannot collide.
+# file(#n member):section:address so a relocatable object's restarting
+# addresses and an archive's members cannot collide. n counts members in
+# objdump's order, because archives may hold several members of one name
+# (FFmpeg's and ANGLE's do) and keying on the name alone pairs a data word in
+# one with an instruction in another.
 decode() {
   objdump -d -M "$1" "$2" 2>/dev/null | awk -v f="$2" '
-    /:[ \t]+file format / { m = $1; sub(/:$/, "", m); next }
+    /:[ \t]+file format / { mi++; m = "#" mi " " $1; sub(/:$/, "", m); next }
     /^Disassembly of section / { s = $4; sub(/:$/, "", s); next }
     /^ *[0-9a-f]+:\t/ {
       n = split($0, p, "\t"); if (n < 3) next

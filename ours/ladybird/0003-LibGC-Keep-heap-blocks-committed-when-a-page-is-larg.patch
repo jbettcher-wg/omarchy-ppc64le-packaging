@@ -1,0 +1,53 @@
+From c51f68c48aaf8796aaa1d54df9f67738127f7879 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 21:25:35 -0600
+Subject: [PATCH 2/5] LibGC: Keep heap blocks committed when a page is larger
+ than a block
+
+The decommit worker hands each freed 16 KiB heap block to madvise().
+That only works where a block is a whole number of pages. On a kernel
+with 64 KiB pages, which is what ppc64le distributions ship and what
+some AArch64 ones do, a block is a quarter of a page, madvise() rejects
+the range with EINVAL, and the VERIFY_NOT_REACHED() behind it takes the
+process down the first time the worker runs after a sweep:
+
+    madvise(MADV_DONTNEED): Invalid argument
+    VERIFICATION FAILED: false at Libraries/LibGC/BlockAllocator.cpp:134
+
+Rounding the range out to page boundaries is not an option, because the
+rest of the page holds other blocks that may be live.
+
+Skip the call when the block size is not a multiple of the page size.
+The block still returns to the free list and is reused; what is lost on
+such a system is only the early return of its memory to the kernel.
+
+With this, test-js runs to completion on a 64 KiB page POWER9 host. It
+aborted in the decommit worker before.
+---
+ Libraries/LibGC/BlockAllocator.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/Libraries/LibGC/BlockAllocator.cpp b/Libraries/LibGC/BlockAllocator.cpp
+index 1d720b70f9..77677af566 100644
+--- a/Libraries/LibGC/BlockAllocator.cpp
++++ b/Libraries/LibGC/BlockAllocator.cpp
+@@ -112,6 +112,16 @@ static HeapRegion& heap_region()
+ 
+ static void madvise_block_for_decommit(void* block)
+ {
++#if !defined(AK_OS_WINDOWS)
++    // madvise() works in whole pages. Where a page is larger than a block (64 KiB pages on ppc64le and on some
++    // AArch64 kernels) a block is only part of one: the kernel rejects the range with EINVAL, and discarding the
++    // page instead would take the neighbouring live blocks with it. Leave such a block committed; it goes back on
++    // the free list and is reused like any other.
++    static bool const block_is_whole_pages = HeapBlock::BLOCK_SIZE % static_cast<size_t>(PAGE_SIZE) == 0;
++    if (!block_is_whole_pages)
++        return;
++#endif
++
+ #if defined(AK_OS_WINDOWS)
+     DWORD ret = DiscardVirtualMemory(block, HeapBlock::BLOCK_SIZE);
+     if (ret != ERROR_SUCCESS) {
+-- 
+2.56.1
+

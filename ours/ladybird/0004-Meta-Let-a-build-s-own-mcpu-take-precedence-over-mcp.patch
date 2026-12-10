@@ -1,0 +1,68 @@
+From 55efa9e5e98f6f311b62e4f88a6c909eb3bb656d Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 21:25:35 -0600
+Subject: [PATCH 3/5] Meta: Let a build's own -mcpu take precedence over
+ -mcpu=native
+
+On PowerPC we add -mcpu=native to every compile unless cross-compiling.
+add_cxx_compile_options() puts it after CMAKE_<LANG>_FLAGS on the
+command line, so it competes with whatever CPU a packager selected in
+CFLAGS/CXXFLAGS, and it wins more often than not:
+
+- clang takes the last -mcpu=, so "-mcpu=power8 ... -mcpu=native"
+  compiles for the build machine.
+- gcc rewrites -mcpu=native to the detected CPU ahead of the other
+  options, so C and C++ do come out as power8. But the assembler is
+  still invoked with -mpower9 on a POWER9 builder, which is what the
+  generated JS interpreter is assembled with.
+
+Either way a package meant for POWER8, built on POWER9, can contain
+POWER9 instructions with every flag the packager set still present in
+the build log.
+
+Only add -mcpu=native when the flags do not already name a CPU, and
+give ENABLE_CI_BASELINE_CPU a ppc64le arm (POWER8, the oldest
+little-endian PowerPC) like the other architectures have.
+
+Record the flag we added in LADYBIRD_PPC64_MCPU_FLAG so that later
+configure checks can ask the compiler what it is really targeting.
+---
+ Meta/CMake/compile_options.cmake | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/Meta/CMake/compile_options.cmake b/Meta/CMake/compile_options.cmake
+index 9ef198be66..91143e1e7e 100644
+--- a/Meta/CMake/compile_options.cmake
++++ b/Meta/CMake/compile_options.cmake
+@@ -55,6 +55,10 @@ if (ENABLE_CI_BASELINE_CPU)
+         add_cxx_compile_options(-march=armv8.2-a)
+     elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+         add_cxx_compile_options(-march=x86-64-v3)
++    elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^(ppc64le|powerpc64le)$")
++        # POWER8 (ISA 2.07) is the oldest little-endian PowerPC there is, so it is the common target.
++        add_cxx_compile_options(-mcpu=power8)
++        set(LADYBIRD_PPC64_MCPU_FLAG "-mcpu=power8")
+     endif()
+ elseif (CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+     # On RISC-V the generic -march=native is not yet supported and both gcc and clang require an explicit
+@@ -64,8 +68,16 @@ elseif (CMAKE_SYSTEM_PROCESSOR STREQUAL "riscv64")
+ elseif (CMAKE_SYSTEM_PROCESSOR MATCHES "^(ppc64le|powerpc64le|ppc64|powerpc64)$")
+     # PowerPC selects the target CPU with -mcpu=; -march= is not a valid
+     # target-CPU flag there and both gcc and clang reject it outright.
+-    if (NOT CMAKE_CROSSCOMPILING)
++    #
++    # A build that already names its CPU keeps it. add_cxx_compile_options()
++    # lands after CMAKE_<LANG>_FLAGS on the command line and the last -mcpu=
++    # wins, so adding -mcpu=native unconditionally overrides the -mcpu=power8
++    # a distribution puts in CFLAGS/CXXFLAGS: built on a POWER9, the package
++    # comes out as POWER9 code and takes SIGILL on POWER8, with every flag the
++    # packager set still visible in the build log.
++    if (NOT CMAKE_CROSSCOMPILING AND NOT "${CMAKE_C_FLAGS} ${CMAKE_CXX_FLAGS}" MATCHES "-mcpu=")
+         add_cxx_compile_options(-mcpu=native)
++        set(LADYBIRD_PPC64_MCPU_FLAG "-mcpu=native")
+     endif()
+ elseif (NOT CMAKE_CROSSCOMPILING)
+     # In all other cases, compile for the native architecture of the host system.
+-- 
+2.56.1
+

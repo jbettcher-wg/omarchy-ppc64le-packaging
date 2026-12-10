@@ -1,0 +1,120 @@
+From 93140c1444a8d54fa3ec165fce8012c1dc274ae5 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 21:25:35 -0600
+Subject: [PATCH 5/5] LibJS: Generate the ppc64le interpreter for the build's
+ Power ISA level
+
+Tell flapc which Power ISA level to generate the JS interpreter for.
+
+LADYBIRD_PPC64_ISA selects it: power8, power9, or auto, the default.
+With auto we ask the compiler whether it defines _ARCH_PWR9 under the
+flags this build compiles C++ with, so the interpreter follows the
+rest of the build: -mcpu=power8 from a packager's CXXFLAGS gives a
+POWER8 interpreter on any build machine, and a developer's native
+build on POWER9 keeps the POWER9 one.
+
+A POWER8 interpreter is also checked while building, by assembling the
+generated file with GNU as -mpower8. Nothing else in the build would
+notice a POWER9 instruction in it: clang's assembler accepts ISA 3.0
+at -mcpu=power8, and gcc passes as the -many option.
+---
+ Libraries/LibJS/CMakeLists.txt | 76 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 76 insertions(+)
+
+diff --git a/Libraries/LibJS/CMakeLists.txt b/Libraries/LibJS/CMakeLists.txt
+index 76b756b8d8..bb78ab2bc7 100644
+--- a/Libraries/LibJS/CMakeLists.txt
++++ b/Libraries/LibJS/CMakeLists.txt
+@@ -400,6 +400,51 @@ if (DEFINED FLAP_ARCH)
+     if ("${FLAP_ARCH}" STREQUAL "aarch64" AND APPLE)
+         list(APPEND FLAP_EXTRA_FLAGS "--has-jscvt")
+     endif()
++    # The interpreter is generated here, at build time, and runs with no CPU
++    # check in front of it, so its Power ISA level has to be the one the rest
++    # of this build is compiled for. It is never taken from the machine doing
++    # the building: a POWER9 builder says nothing about where a package runs,
++    # and an interpreter generated for POWER9 (`mcrxrx`, `modsw`) takes SIGILL
++    # on POWER8 in ordinary integer arithmetic.
++    if ("${FLAP_ARCH}" STREQUAL "ppc64le")
++        set(LADYBIRD_PPC64_ISA "auto" CACHE STRING
++            "Power ISA level of the generated JS interpreter: auto (follow the compiler flags), power8 or power9")
++        set_property(CACHE LADYBIRD_PPC64_ISA PROPERTY STRINGS auto power8 power9)
++
++        # What the C++ in this build is compiled for, asked of the compiler
++        # itself with the flags it will be given: CMAKE_CXX_FLAGS (where a
++        # packager's -mcpu= arrives) and whatever compile_options.cmake added.
++        include(CheckCXXSourceCompiles)
++        include(CMakePushCheckState)
++        cmake_push_check_state(RESET)
++        set(CMAKE_REQUIRED_FLAGS "${CMAKE_CXX_FLAGS} ${LADYBIRD_PPC64_MCPU_FLAG}")
++        unset(LADYBIRD_CXX_TARGETS_POWER9 CACHE)
++        check_cxx_source_compiles("
++            #ifndef _ARCH_PWR9
++            #error the compiler is not targeting ISA 3.0
++            #endif
++            int main() { return 0; }"
++            LADYBIRD_CXX_TARGETS_POWER9)
++        cmake_pop_check_state()
++
++        if (LADYBIRD_PPC64_ISA STREQUAL "auto")
++            if (LADYBIRD_CXX_TARGETS_POWER9)
++                set(FLAP_PPC64_ISA "power9")
++            else()
++                set(FLAP_PPC64_ISA "power8")
++            endif()
++        elseif (LADYBIRD_PPC64_ISA MATCHES "^(power8|power9)$")
++            set(FLAP_PPC64_ISA "${LADYBIRD_PPC64_ISA}")
++            if (FLAP_PPC64_ISA STREQUAL "power9" AND NOT LADYBIRD_CXX_TARGETS_POWER9)
++                message(WARNING "LADYBIRD_PPC64_ISA=power9, but the compiler flags target an older CPU: "
++                    "LibJS will need POWER9 although the rest of the build does not.")
++            endif()
++        else()
++            message(FATAL_ERROR "LADYBIRD_PPC64_ISA must be auto, power8 or power9, not '${LADYBIRD_PPC64_ISA}'")
++        endif()
++        message(STATUS "JS interpreter Power ISA level: ${FLAP_PPC64_ISA}")
++        list(APPEND FLAP_EXTRA_FLAGS "--ppc64-isa" "${FLAP_PPC64_ISA}")
++    endif()
+ 
+     add_custom_command(
+         OUTPUT "${FLAP_GENERATED_S}"
+@@ -415,6 +460,37 @@ if (DEFINED FLAP_ARCH)
+     )
+ 
+     target_sources(LibJS PRIVATE "${FLAP_GENERATED_S}")
++
++    # Hold a POWER8 interpreter to ISA 2.07 with the one tool that can: GNU as
++    # run directly. Neither way this build assembles the file checks anything:
++    # clang's integrated assembler accepts ISA 3.0 at -mcpu=power8, and the gcc
++    # driver passes `as` -many, which turns the check off.
++    if ("${FLAP_ARCH}" STREQUAL "ppc64le" AND FLAP_PPC64_ISA STREQUAL "power8")
++        find_program(LADYBIRD_PPC64_GNU_AS NAMES powerpc64le-linux-gnu-as powerpc64le-unknown-linux-gnu-as as)
++        set(_gnu_as_version "")
++        if (LADYBIRD_PPC64_GNU_AS)
++            execute_process(COMMAND "${LADYBIRD_PPC64_GNU_AS}" --version
++                OUTPUT_VARIABLE _gnu_as_version ERROR_QUIET)
++        endif()
++        if (_gnu_as_version MATCHES "GNU assembler")
++            set(FLAP_ISA_CHECK_STAMP "${FLAP_GENERATED_S}.isa-2.07-checked")
++            add_custom_command(
++                OUTPUT "${FLAP_ISA_CHECK_STAMP}"
++                COMMAND "${CMAKE_C_COMPILER}" -E -x assembler-with-cpp "${FLAP_GENERATED_S}"
++                    -o "${FLAP_GENERATED_S}.isa-check.s"
++                COMMAND "${LADYBIRD_PPC64_GNU_AS}" -a64 -mlittle -mpower8 "${FLAP_GENERATED_S}.isa-check.s"
++                    -o "${FLAP_GENERATED_S}.isa-check.o"
++                COMMAND "${CMAKE_COMMAND}" -E touch "${FLAP_ISA_CHECK_STAMP}"
++                DEPENDS "${FLAP_GENERATED_S}"
++                COMMENT "Checking that interpreter_${FLAP_ARCH}.S is ISA 2.07 (GNU as -mpower8)"
++                VERBATIM
++            )
++            add_custom_target(check_js_interpreter_isa DEPENDS "${FLAP_ISA_CHECK_STAMP}")
++            add_dependencies(LibJS check_js_interpreter_isa)
++        else()
++            message(WARNING "No GNU as found: the POWER8 JS interpreter's ISA level will not be checked at build time.")
++        endif()
++    endif()
+     if ("${FLAP_ARCH}" STREQUAL "x86_64" AND CMAKE_ASM_COMPILER_ID MATCHES "Clang")
+         # Keep conditional branches within 32-byte boundaries so Intel's
+         # microcode mitigation does not prevent their blocks from using the DSB.
+-- 
+2.56.1
+

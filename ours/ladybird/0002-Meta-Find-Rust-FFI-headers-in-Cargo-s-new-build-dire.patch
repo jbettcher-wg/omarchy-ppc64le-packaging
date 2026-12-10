@@ -1,0 +1,42 @@
+From 51e79a59e8cc518da5b25aa36d491c36b09333cf Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 21:25:35 -0600
+Subject: [PATCH 1/5] Meta: Find Rust FFI headers in Cargo's new build
+ directory layout
+
+sync_rust_ffi_header.cmake finds a crate's cbindgen header through the
+"root-output" file Cargo leaves beside each build script run, and looks
+for it at build/<crate>-<hash>/root-output.
+
+Cargo 1.100 lays the directory out differently: the same file is now at
+build/<crate>/<hash>/run/root-output. With that Cargo the glob matches
+nothing and the first crate with an FFI header stops the build:
+
+    Failed to find RustFFI.h in Cargo build output for libunicode_rust
+
+Look in both places.
+---
+ Meta/CMake/sync_rust_ffi_header.cmake | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/Meta/CMake/sync_rust_ffi_header.cmake b/Meta/CMake/sync_rust_ffi_header.cmake
+index bd26c929ce..a8f5367a25 100644
+--- a/Meta/CMake/sync_rust_ffi_header.cmake
++++ b/Meta/CMake/sync_rust_ffi_header.cmake
+@@ -12,7 +12,12 @@ if (FFI_HEADER STREQUAL "")
+     return()
+ endif()
+ 
+-file(GLOB root_output_files "${CARGO_BUILD_SCRIPT_DIR}/${CRATE_NAME}-*/root-output")
++# Cargo records where a build script wrote its output in a "root-output" file. Older versions of Cargo keep it at
++# build/<crate>-<hash>/root-output; newer ones use build/<crate>/<hash>/run/root-output.
++file(GLOB root_output_files
++    "${CARGO_BUILD_SCRIPT_DIR}/${CRATE_NAME}-*/root-output"
++    "${CARGO_BUILD_SCRIPT_DIR}/${CRATE_NAME}/*/run/root-output"
++)
+ 
+ set(latest_source_header "")
+ set(latest_root_output_timestamp "")
+-- 
+2.56.1
+

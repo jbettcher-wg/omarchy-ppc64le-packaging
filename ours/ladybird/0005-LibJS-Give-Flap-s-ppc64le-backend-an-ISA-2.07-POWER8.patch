@@ -1,0 +1,1095 @@
+From d08f2fc5b7dbd703021d43c4a3e95f3a7cfd4f99 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 21:25:35 -0600
+Subject: [PATCH 4/5] LibJS: Give Flap's ppc64le backend an ISA 2.07 (POWER8)
+ arm
+
+The ppc64le backend used three instructions that exist only from Power
+ISA 3.0 (POWER9) on: mcrxrx, to read the overflow of an int32 add,
+subtract or negate out of XER; modsw, for the int32 remainder; and
+setb, which is defined but not selected yet. The generated interpreter
+contained 11 mcrxrx and 2 modsw, on the paths behind `a + b`, `a - b`,
+`-a`, `++`, `--` and `%`.
+
+The interpreter is generated when Ladybird is built and runs with no
+CPU check in front of it, so on POWER8 those are a SIGILL in ordinary
+arithmetic. POWER8 is the oldest little-endian PowerPC and the baseline
+of the ppc64le distributions, so it has to work.
+
+Add CompileOptions::ppc64_isa and `flapc --ppc64-isa power8|power9`.
+The level is always stated by the build and never detected, since
+flapc runs on the build machine rather than the user's. It defaults to
+POWER8, whose output runs everywhere.
+
+For POWER8:
+
+- Checked add, subtract, increment, decrement and negate do not touch
+  XER. mcrxr, the ISA 2.07 instruction of nearly the same name, is not
+  a substitute: the kernel emulates it on POWER8 and POWER9 alike, at
+  hundreds of nanoseconds or more per use. Instead the overflow is
+  computed from the signs of the operands and the result, as bit 31 of
+  a short logical expression, and tested with cmpwi. Like XER[OV32] it
+  reads only the low words, so the NaN-box tag in the upper half of an
+  operand does not disturb it.
+- The remainder is divw, mullw, subf. The handlers already guard the
+  divisor against zero and the dividend against negative values before
+  reaching it, which covers both inputs divw leaves undefined.
+- Emission refuses to print an ISA 3.0 opcode at all.
+
+The operations involved reserve r12 as a second scratch register on
+ppc64le. It is not allocatable, so this costs POWER9 nothing, and the
+POWER9 output is byte-for-byte what it was.
+
+The new sequences were compared with the instructions they replace on a
+POWER9, in 30 million comparisons over operands with tagged, zero and
+sign-extended upper halves: no difference in result or overflow.
+
+A new test assembles the whole interpreter with GNU as -mpower8, which
+is the one assembler that enforces ISA levels (clang accepts ISA 3.0 at
+-mcpu=power8, and gcc passes as the -many option). The same test
+requires the POWER9 interpreter to be rejected there, for mcrxrx and
+modsw.
+---
+ Libraries/LibJS/Flap/benches/compiler.rs      |   1 +
+ Libraries/LibJS/Flap/src/lib.rs               |  20 ++
+ Libraries/LibJS/Flap/src/main.rs              |  22 +-
+ Libraries/LibJS/Flap/src/target/aarch64.rs    |   1 +
+ .../LibJS/Flap/src/target/description.rs      |  24 +-
+ Libraries/LibJS/Flap/src/target/finalize.rs   |   2 +
+ .../LibJS/Flap/src/target/finalize_support.rs |   5 +-
+ Libraries/LibJS/Flap/src/target/ppc64le.rs    | 222 +++++++++++++++-
+ .../Flap/src/target/ppc64le/finalize/arith.rs | 251 ++++++++++++++++--
+ .../src/target/ppc64le/finalize/memory.rs     |   1 +
+ .../Flap/src/target/ppc64le/finalize/value.rs |   1 +
+ .../LibJS/Flap/tests/interpreter_assembly.rs  | 122 ++++++++-
+ 12 files changed, 639 insertions(+), 33 deletions(-)
+
+diff --git a/Libraries/LibJS/Flap/benches/compiler.rs b/Libraries/LibJS/Flap/benches/compiler.rs
+index 92f6a244a1..daf9ee7588 100644
+--- a/Libraries/LibJS/Flap/benches/compiler.rs
++++ b/Libraries/LibJS/Flap/benches/compiler.rs
+@@ -55,6 +55,7 @@ fn compiler() -> Compiler {
+         },
+         has_jscvt: false,
+         enable_assertions: false,
++        ppc64_isa: Default::default(),
+     })
+ }
+ 
+diff --git a/Libraries/LibJS/Flap/src/lib.rs b/Libraries/LibJS/Flap/src/lib.rs
+index 315546dce9..0091ab4243 100644
+--- a/Libraries/LibJS/Flap/src/lib.rs
++++ b/Libraries/LibJS/Flap/src/lib.rs
+@@ -84,12 +84,31 @@ pub struct Target {
+     pub object_format: ObjectFormat,
+ }
+ 
++/// The Power ISA level ppc64le assembly is generated for.
++///
++/// The interpreter is generated when Ladybird is built and has no run-time
++/// CPU check in front of it, so this is chosen once, from the target the rest
++/// of the build is compiled for, and never from the machine flapc happens to
++/// be running on. [`Ppc64Isa::Power8`] (ISA 2.07) is the oldest little-endian
++/// PowerPC there is, which is why it is the default: output generated for it
++/// runs on everything, and [`Ppc64Isa::Power9`] has to be asked for.
++#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
++pub enum Ppc64Isa {
++    /// ISA 2.07. No `mcrxrx`, no `mod*`, no `setb`.
++    #[default]
++    Power8,
++    /// ISA 3.0.
++    Power9,
++}
++
+ /// Options which affect machine lowering or assembly emission.
+ #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+ pub struct CompileOptions {
+     pub target: Target,
+     pub has_jscvt: bool,
+     pub enable_assertions: bool,
++    /// Ignored unless `target.architecture` is [`Architecture::Ppc64le`].
++    pub ppc64_isa: Ppc64Isa,
+ }
+ 
+ /// Controls optional diagnostics collected while optimizing a program.
+@@ -661,6 +680,7 @@ const HEAP_REGION_OFFSET_MASK = 0x3FFFFFFFFFF
+             },
+             has_jscvt: false,
+             enable_assertions: false,
++            ppc64_isa: Default::default(),
+         })
+     }
+ 
+diff --git a/Libraries/LibJS/Flap/src/main.rs b/Libraries/LibJS/Flap/src/main.rs
+index 05f35d9016..5c62cbc287 100644
+--- a/Libraries/LibJS/Flap/src/main.rs
++++ b/Libraries/LibJS/Flap/src/main.rs
+@@ -5,14 +5,15 @@
+  */
+ 
+ use flapc::{
+-    Architecture, CompilationUnit, CompileOptions, Compiler, ObjectFormat, OptimizationReportOptions, SourceInput,
+-    Target,
++    Architecture, CompilationUnit, CompileOptions, Compiler, ObjectFormat, OptimizationReportOptions, Ppc64Isa,
++    SourceInput, Target,
+ };
+ use std::fs;
+ 
+ const USAGE: &str = concat!(
+     "Usage: flapc --arch x86_64|aarch64|ppc64le --input <file.flap> --output <file.S>",
+     " [--object-format macho|elf|coff] [--constants <file>]",
++    " [--ppc64-isa power8|power9]",
+     " [--optimization-report <file>] [--dump-changed-ir]"
+ );
+ 
+@@ -81,6 +82,7 @@ fn parse_command_line() -> Result<CommandLine, String> {
+     let mut output_path = None;
+     let mut constants_path = None;
+     let mut has_jscvt = false;
++    let mut ppc64_isa = None;
+     let mut enable_assertions = false;
+     let mut optimization_report_path = None;
+     let mut dump_changed_ir = false;
+@@ -98,6 +100,13 @@ fn parse_command_line() -> Result<CommandLine, String> {
+                     other => return Err(format!("Unknown architecture: {other}")),
+                 };
+             }
++            "--ppc64-isa" => {
++                ppc64_isa = Some(match required_value(&mut args, "--ppc64-isa")?.as_str() {
++                    "power8" => Ppc64Isa::Power8,
++                    "power9" => Ppc64Isa::Power9,
++                    other => return Err(format!("Unknown ppc64 ISA level: {other} (expected power8 or power9)")),
++                });
++            }
+             "--object-format" => {
+                 object_format = Some(match required_value(&mut args, "--object-format")?.as_str() {
+                     "macho" => ObjectFormat::MachO,
+@@ -132,6 +141,14 @@ fn parse_command_line() -> Result<CommandLine, String> {
+         (_, format) => format.unwrap_or(ObjectFormat::MachO),
+     };
+ 
++    // The ISA level is a property of the machine the *output* will run on, so
++    // it is only ever stated, never detected: flapc runs on the build host,
++    // and a POWER9 build host says nothing about where the package is going.
++    // Naming it for another architecture can only be a mistake.
++    if ppc64_isa.is_some() && architecture != Architecture::Ppc64le {
++        return Err("--ppc64-isa applies only to --arch ppc64le".to_string());
++    }
++
+     Ok(CommandLine {
+         options: CompileOptions {
+             target: Target {
+@@ -140,6 +157,7 @@ fn parse_command_line() -> Result<CommandLine, String> {
+             },
+             has_jscvt,
+             enable_assertions,
++            ppc64_isa: ppc64_isa.unwrap_or_default(),
+         },
+         input_path: input_path.ok_or(USAGE)?,
+         output_path: output_path.ok_or(USAGE)?,
+diff --git a/Libraries/LibJS/Flap/src/target/aarch64.rs b/Libraries/LibJS/Flap/src/target/aarch64.rs
+index 9228920520..0b6c66171b 100644
+--- a/Libraries/LibJS/Flap/src/target/aarch64.rs
++++ b/Libraries/LibJS/Flap/src/target/aarch64.rs
+@@ -1209,6 +1209,7 @@ mod tests {
+             },
+             has_jscvt: false,
+             enable_assertions: false,
++            ppc64_isa: Default::default(),
+         }
+     }
+ 
+diff --git a/Libraries/LibJS/Flap/src/target/description.rs b/Libraries/LibJS/Flap/src/target/description.rs
+index 8b64a5444c..cccb489fe3 100644
+--- a/Libraries/LibJS/Flap/src/target/description.rs
++++ b/Libraries/LibJS/Flap/src/target/description.rs
+@@ -1071,30 +1071,44 @@ fn lookup_operation(operation: Operation) -> &'static InstructionDescription {
+         // three-address instruction, so the ppc64le column reserves no scratch
+         // at all -- x86-64 needs `rax`/`rdx` and AArch64 needs a register to
+         // hold the quotient for its `sdiv`+`msub` pair.
++        //
++        // That is the POWER9 column. A POWER8 build has no `modsw` and emits
++        // the `divw`/`mullw`/`subf` triple, which needs the quotient somewhere,
++        // exactly as AArch64 does. The reservation is per architecture, not
++        // per ISA level, so both get it; r11 is not allocatable, so on POWER9
++        // it costs an operand slot and nothing else.
+         Operation::Modulo => {
+             &const {
+                 plain(&[GprOut, GprIn, GprIn])
+                     .x86_64(spec().outputs(&[RDX]).fixed(&[(0, RDX)]).scratches(&[RAX]))
+                     .aarch64(spec().scratches(&[X9]))
++                    .ppc64le(spec().scratches(&[P0]))
+             }
+         }
++        // ppc64le reserves both expansion scratches. POWER9 uses the first
++        // (for an immediate or a loaded right-hand side) and `mcrxrx`; POWER8
++        // has no `mcrxrx` and derives the overflow from the operand and
++        // result signs, which takes the second as well. See
++        // `ppc64le/finalize/arith.rs`.
+         Operation::Overflow(AddWithOverflow) | Operation::Overflow(SubtractWithOverflow) => {
+             &const {
+                 plain(&[GprInOut, GprInOrImmOrMemory])
+                     .trailing(&[Label])
+-                    .pre_scratches(&[], &[X9], &[P0])
++                    .pre_scratches(&[], &[X9], &[P0, P1])
+             }
+         }
+         Operation::Overflow(RecoverAddLhs) | Operation::Overflow(RecoverSubtractLhs) => {
+-            &const { plain(&[GprInOut, GprInOrImmOrMemory]).pre_scratches(&[], &[X9], &[P0]) }
++            &const { plain(&[GprInOut, GprInOrImmOrMemory]).pre_scratches(&[], &[X9], &[P0, P1]) }
+         }
+         // The ppc64le scratch holds the constant 1. x86-64 and AArch64 have an
+         // increment-with-flags immediate form; POWER's overflow-recording
+         // arithmetic is register-only (`addic` records carry, not overflow),
+-        // so the 1 has to be in a register. `Negate` needs no scratch -- `nego`
+-        // is unary -- but the three share a description.
++        // so the 1 has to be in a register. `Negate` needs no scratch on POWER9
++        // -- `nego` is unary -- but the three share a description, and on
++        // POWER8 it needs one after all, to keep the operand's sign across the
++        // `neg`. The second scratch is the POWER8 overflow synthesis's.
+         Operation::Overflow(Increment) | Operation::Overflow(Decrement) | Operation::Overflow(Negate) => {
+-            &const { plain(&[GprInOut, Label]).scratches(&[], &[], &[P0]) }
++            &const { plain(&[GprInOut, Label]).scratches(&[], &[], &[P0, P1]) }
+         }
+         Operation::Overflow(MultiplyWithOverflow) => {
+             &const { plain(&[GprInOut, GprIn]).trailing(&[Label]).pre_scratches(&[], &[X9], &[P0]) }
+diff --git a/Libraries/LibJS/Flap/src/target/finalize.rs b/Libraries/LibJS/Flap/src/target/finalize.rs
+index dc5bea4b2e..c71b6633d4 100644
+--- a/Libraries/LibJS/Flap/src/target/finalize.rs
++++ b/Libraries/LibJS/Flap/src/target/finalize.rs
+@@ -82,6 +82,7 @@ fn finalize_function(function: AllocatedFunction, runtime: &RuntimeConstants) ->
+         },
+         has_jscvt: false,
+         enable_assertions: false,
++        ppc64_isa: Default::default(),
+     };
+     finalize_function_for_target(function, runtime, &options)
+ }
+@@ -458,6 +459,7 @@ mod tests {
+             },
+             has_jscvt: false,
+             enable_assertions: false,
++            ppc64_isa: Default::default(),
+         }
+     }
+ 
+diff --git a/Libraries/LibJS/Flap/src/target/finalize_support.rs b/Libraries/LibJS/Flap/src/target/finalize_support.rs
+index e2015793be..d48320d6a8 100644
+--- a/Libraries/LibJS/Flap/src/target/finalize_support.rs
++++ b/Libraries/LibJS/Flap/src/target/finalize_support.rs
+@@ -11,7 +11,7 @@ use super::ir::{AllocatedOperand, MachineInstruction, MachineMemoryAddress, Runt
+ use super::registers::PhysicalRegister;
+ use crate::frontend::layout::KnownLayoutConstant;
+ use crate::low_ir::{Label, Relocation};
+-use crate::{CompileError, CompileOptions, CompileStage, ObjectFormat};
++use crate::{CompileError, CompileOptions, CompileStage, ObjectFormat, Ppc64Isa};
+ 
+ /// Everything a backend needs while finalizing one function: where machine
+ /// instructions go, the target configuration, and the state that outlives a
+@@ -31,6 +31,8 @@ pub(crate) struct Emit<'a> {
+     pub(crate) object_format: ObjectFormat,
+     pub(crate) enable_assertions: bool,
+     pub(crate) has_jscvt: bool,
++    /// The Power ISA level ppc64le finalization may assume.
++    pub(crate) ppc64_isa: Ppc64Isa,
+     /// Distinguishes the local labels a single function generates.
+     unique_counter: u64,
+     /// The operands of the most recent floating-point comparison, so that a
+@@ -54,6 +56,7 @@ impl<'a> Emit<'a> {
+             object_format: options.target.object_format,
+             enable_assertions: options.enable_assertions,
+             has_jscvt: options.has_jscvt,
++            ppc64_isa: options.ppc64_isa,
+             unique_counter: 0,
+             last_fp_compare: None,
+         }
+diff --git a/Libraries/LibJS/Flap/src/target/ppc64le.rs b/Libraries/LibJS/Flap/src/target/ppc64le.rs
+index 5ea3bc3266..4af62f9f3d 100644
+--- a/Libraries/LibJS/Flap/src/target/ppc64le.rs
++++ b/Libraries/LibJS/Flap/src/target/ppc64le.rs
+@@ -70,7 +70,7 @@ use crate::low_ir::Label;
+ use super::machine_verify::{define_machine_opcodes, operands_match};
+ use super::registers::RegisterClass;
+ use crate::frontend::layout::KnownLayoutConstant;
+-use crate::{Architecture, CompileError, CompileOptions, CompileStage, ObjectFormat};
++use crate::{Architecture, CompileError, CompileOptions, CompileStage, ObjectFormat, Ppc64Isa};
+ use std::fmt::Write;
+ 
+ pub(crate) mod finalize;
+@@ -539,6 +539,40 @@ pub(crate) const OVERFLOW_FIELD: CrField = CrField::Cr1;
+ /// The CR bit `mcrxrx` puts `XER[OV32]`, the 32-bit overflow, into.
+ pub(crate) const OVERFLOW_BIT: CrBit = CrBit::GreaterThan;
+ 
++/// The CR bit the ISA 2.07 overflow synthesis leaves the 32-bit overflow in.
++///
++/// POWER8 has no `mcrxrx`, and the instruction it does have for the job,
++/// `mcrxr`, is emulated by the kernel on every POWER8 and POWER9 there is, at
++/// hundreds to thousands of nanoseconds a time. So the POWER8 arm does not
++/// read XER at all: it computes the overflow as bit 31 of a register and
++/// compares that register's low word with zero, which sets **LT** exactly when
++/// bit 31 is set. Same field as the POWER9 arm, different bit. See
++/// `finalize/arith.rs`.
++pub(crate) const SYNTHESIZED_OVERFLOW_BIT: CrBit = CrBit::LessThan;
++
++impl Opcode {
++    /// Whether this opcode exists only from ISA 3.0 (POWER9) on.
++    ///
++    /// Every entry needs an ISA 2.07 lowering beside it in `finalize/`, and
++    /// [`generate`] refuses to print any of these for [`Ppc64Isa::Power8`]:
++    /// the interpreter is generated at build time and reaches the user with no
++    /// run-time check in front of it, so the one place a POWER9 instruction
++    /// can be stopped is here.
++    ///
++    /// This list is written by hand, which means it can be wrong by omission.
++    /// What can show that is a real assembler that enforces ISA levels: GNU
++    /// `as -mpower8`, run over the whole generated interpreter by
++    /// `tests::generated_interpreter_assembles_for_power8` and again by the
++    /// Ladybird build. clang's integrated assembler accepts every one of these
++    /// at `-mcpu=power8` and so does `gcc`, which hands `as` `-many`.
++    pub(crate) fn requires_isa_3_0(self) -> bool {
++        matches!(
++            self,
++            Self::MoveXerToCondition(_) | Self::Modulo { .. } | Self::SetBoolean(_)
++        )
++    }
++}
++
+ impl Ppc64Condition {
+     /// A branch on a CR bit that some earlier instruction already wrote.
+     const fn on_bit(compare: CompareForm, field: CrField, bit: CrBit, when_set: bool) -> Self {
+@@ -1793,6 +1827,23 @@ pub(crate) fn generate(program: &Program, options: &CompileOptions) -> Result<St
+         ));
+     }
+ 
++    if options.ppc64_isa == Ppc64Isa::Power8 {
++        for function in &program.functions {
++            let mut instructions = function.hot_instructions.iter().chain(&function.cold_instructions);
++            if let Some(instruction) = instructions.find(|instruction| instruction.opcode.ppc64le().requires_isa_3_0())
++            {
++                return Err(CompileError::new(
++                    CompileStage::Emission,
++                    Some(&function.name),
++                    format!(
++                        "{:?} needs ISA 3.0 and this is a POWER8 (ISA 2.07) build",
++                        instruction.opcode.ppc64le()
++                    ),
++                ));
++            }
++        }
++    }
++
+     let mut out = String::new();
+     emit_file_header(&mut out, "//", false);
+     // ELFv2. The directive also tells the assembler to honour `.localentry`.
+@@ -2209,6 +2260,8 @@ mod tests {
+     use crate::target::selection::select_program;
+     use crate::{ObjectFormat, Target};
+ 
++    /// POWER9, which every expectation in this module was written against.
++    /// The ISA 2.07 arm has its own tests and its own options below.
+     fn options() -> CompileOptions {
+         CompileOptions {
+             target: Target {
+@@ -2217,6 +2270,14 @@ mod tests {
+             },
+             has_jscvt: false,
+             enable_assertions: false,
++            ppc64_isa: Ppc64Isa::Power9,
++        }
++    }
++
++    fn power8_options() -> CompileOptions {
++        CompileOptions {
++            ppc64_isa: Ppc64Isa::Power8,
++            ..options()
+         }
+     }
+ 
+@@ -2275,14 +2336,26 @@ mod tests {
+         instructions: Vec<SourceInstruction>,
+         enable_assertions: bool,
+     ) -> String {
+-        let selected = select_program(sized_source_program(size, instructions), Architecture::Ppc64le).unwrap();
+-        let allocated = allocate_program(selected).unwrap();
+         let options = CompileOptions {
+             enable_assertions,
+             ..options()
+         };
+-        let machine = crate::target::finalize::finalize_program(allocated, &options).unwrap();
+-        super::generate(&machine, &options).unwrap()
++        generate_assembly_for(&options, size, instructions)
++    }
++
++    fn generate_assembly_for(
++        options: &CompileOptions,
++        size: Option<u32>,
++        instructions: Vec<SourceInstruction>,
++    ) -> String {
++        let selected = select_program(sized_source_program(size, instructions), Architecture::Ppc64le).unwrap();
++        let allocated = allocate_program(selected).unwrap();
++        let machine = crate::target::finalize::finalize_program(allocated, options).unwrap();
++        super::generate(&machine, options).unwrap()
++    }
++
++    fn generate_power8_assembly(instructions: Vec<SourceInstruction>) -> String {
++        generate_assembly_for(&power8_options(), Some(1), instructions)
+     }
+ 
+     /// The body of the single handler `generate_sized_assembly` builds.
+@@ -3505,6 +3578,145 @@ mod tests {
+         assert!(!body.contains("divw"), "{body}");
+     }
+ 
++    /// The same handler for ISA 2.07, where `mcrxrx` and `modsw` do not exist
++    /// and `mcrxr`, which does, is emulated by the kernel.
++    ///
++    /// These exact sequences were run against the POWER9 instructions they
++    /// replace, on POWER9 hardware, in 30 million comparisons over operands
++    /// whose upper halves held a NaN-box tag, zeroes or a sign extension, with
++    /// no difference in the result or the overflow outcome. A change to any
++    /// line asserted below needs that comparison made again.
++    #[test]
++    fn lowers_checked_arithmetic_for_power8_without_reading_xer() {
++        let body = handler_body(&generate_power8_assembly(arith_handler()));
++
++        // Add: the operands agree in sign (`eqv`) and the result disagrees
++        // with them (`xor`), read as bit 31 by a 32-bit signed compare. The
++        // zero extension still sits between the test and the branch.
++        assert!(
++            body.contains(
++                "    eqv 12, 3, 4\n    add 3, 3, 4\n    xor 11, 3, 4\n    and 12, 12, 11\n    cmpwi 1, 12, 0\n    rldicl 3, 3, 0, 32\n    blt 1, .Lasm_Nop.slow\n"
++            ),
++            "{body}"
++        );
++        // Subtract: the operands differ in sign and the result has the
++        // subtrahend's. The immediate lives in the first scratch, which the
++        // `xor` then overwrites -- it is dead by then.
++        assert!(
++            body.contains(
++                "    li 11, 7\n    xor 12, 3, 11\n    subf 3, 11, 3\n    xor 11, 3, 11\n    andc 12, 12, 11\n    cmpwi 1, 12, 0\n    rldicl 3, 3, 0, 32\n    blt 1, "
++            ),
++            "{body}"
++        );
++        // Increment and decrement are add and subtract of a materialized 1.
++        assert!(
++            body.contains("    li 11, 1\n    eqv 12, 3, 11\n    add 3, 3, 11\n"),
++            "{body}"
++        );
++        assert!(
++            body.contains("    li 11, 1\n    xor 12, 3, 11\n    subf 3, 11, 3\n"),
++            "{body}"
++        );
++        // Negate overflows only for INT32_MIN, the one value whose negation
++        // is negative too.
++        assert!(
++            body.contains(
++                "    mr 11, 3\n    neg 3, 3\n    and 11, 11, 3\n    cmpwi 1, 11, 0\n    rldicl 3, 3, 0, 32\n    blt 1, "
++            ),
++            "{body}"
++        );
++
++        // The remainder is the triple `modsw` replaced, quotient in the
++        // scratch so the result may alias either operand.
++        assert!(
++            body.contains("    divw 11, 4, 5\n    mullw 11, 11, 5\n    subf 3, 11, 4\n    rldicl 3, 3, 0, 32\n"),
++            "{body}"
++        );
++
++        // Multiply and the two recoveries never used XER and do not change.
++        assert!(
++            body.contains("    mullw 3, 3, 4\n    extsw 11, 3\n    cmpd 0, 3, 11\n    bne 0, .Lasm_Nop.slow\n    rldicl 3, 3, 0, 32\n"),
++            "{body}"
++        );
++        assert!(body.contains("    subf 3, 4, 3\n    rldicl 3, 3, 0, 32\n"), "{body}");
++
++        // Nothing ISA 3.0, nothing that sets or reads XER overflow bits, and
++        // above all not the instruction POWER8 has under almost the same name.
++        for forbidden in [
++            "mcrxrx", "mcrxr", "modsw", "addo", "subfo", "nego", "setb", "bso", "bgt 1,",
++        ] {
++            assert!(!body.contains(forbidden), "`{forbidden}` in a POWER8 handler:\n{body}");
++        }
++    }
++
++    /// `x + x` and `x - x` hand the lowering one register twice, and the
++    /// arithmetic then destroys the right-hand side along with the left. The
++    /// POWER9 instructions read both before writing; the synthesis has to copy.
++    #[test]
++    fn power8_checked_arithmetic_survives_both_operands_in_one_register() {
++        use crate::target::description::OverflowOperation;
++        use crate::target::ir::Operand as SourceOperand;
++
++        let checked = |operation| SourceInstruction {
++            opcode: Operation::Overflow(operation),
++            operands: vec![
++                SourceOperand::PhysicalRegister(registers::R3),
++                SourceOperand::PhysicalRegister(registers::R3),
++                SourceOperand::Label(".slow".into()),
++            ],
++        };
++        let exit = || SourceInstruction {
++            opcode: Operation::Control(ControlOperation::Exit),
++            operands: Vec::new(),
++        };
++        let body = handler_body(&generate_power8_assembly(vec![
++            checked(OverflowOperation::AddWithOverflow),
++            checked(OverflowOperation::SubtractWithOverflow),
++            exit(),
++            SourceInstruction {
++                opcode: Operation::Label,
++                operands: vec![SourceOperand::Label(".slow".into())],
++            },
++            exit(),
++        ]));
++        assert!(
++            body.contains("    mr 11, 3\n    eqv 12, 3, 11\n    add 3, 3, 11\n    xor 11, 3, 11\n    and 12, 12, 11\n"),
++            "{body}"
++        );
++        assert!(
++            body.contains(
++                "    mr 11, 3\n    xor 12, 3, 11\n    subf 3, 11, 3\n    xor 11, 3, 11\n    andc 12, 12, 11\n"
++            ),
++            "{body}"
++        );
++    }
++
++    /// The backstop behind the two lowerings above: a POWER8 build cannot
++    /// print an ISA 3.0 opcode even if some lowering still selects one.
++    #[test]
++    fn power8_emission_refuses_isa_3_0_opcodes() {
++        let selected = select_program(sized_source_program(Some(1), arith_handler()), Architecture::Ppc64le).unwrap();
++        let allocated = allocate_program(selected).unwrap();
++        // Finalized for POWER9, so it holds `mcrxrx` and `modsw`...
++        let machine = crate::target::finalize::finalize_program(allocated, &options()).unwrap();
++        assert!(super::generate(&machine, &options()).is_ok());
++        // ...and then asked to be printed for POWER8.
++        let error = super::generate(&machine, &power8_options()).unwrap_err().to_string();
++        assert!(error.contains("ISA 3.0"), "{error}");
++
++        for opcode in [
++            Opcode::MoveXerToCondition(OVERFLOW_FIELD),
++            Opcode::Modulo {
++                width: FixedWidth::Word,
++                signedness: Signedness::Signed,
++            },
++            Opcode::SetBoolean(INTEGER_COMPARE_FIELD),
++        ] {
++            assert!(opcode.requires_isa_3_0(), "{opcode:?}");
++        }
++        assert!(!Opcode::AddRegisterOverflow.requires_isa_3_0());
++    }
++
+     /// One source instruction per member of the dispatch family, each in its
+     /// own single-handler program because every one of them is terminal.
+     fn dispatch_handlers() -> Vec<(&'static str, Option<u32>, SourceInstruction)> {
+diff --git a/Libraries/LibJS/Flap/src/target/ppc64le/finalize/arith.rs b/Libraries/LibJS/Flap/src/target/ppc64le/finalize/arith.rs
+index eaa45ac4c5..f583b62c44 100644
+--- a/Libraries/LibJS/Flap/src/target/ppc64le/finalize/arith.rs
++++ b/Libraries/LibJS/Flap/src/target/ppc64le/finalize/arith.rs
+@@ -33,6 +33,19 @@
+ //! So multiply keeps the cheap idiom, and its shape here is the same one the
+ //! AArch64 backend emits.
+ //!
++//! # Overflow on POWER8: no XER at all
++//!
++//! `mcrxrx` is ISA 3.0. Its ISA 2.07 namesake `mcrxr` assembles, runs, and is
++//! **emulated by the kernel** on every POWER8 and POWER9, at hundreds to
++//! thousands of nanoseconds an instruction, so it is not a fallback. A
++//! [`Ppc64Isa::Power8`] build therefore never sets `OE` and never reads XER:
++//! it derives the signed 32-bit overflow from the signs of the operands and
++//! the result, which is bit 31 of a two- or three-instruction logical
++//! expression, and turns that bit into a branch with `cmpwi`. Like `OV32`,
++//! that expression reads only bit 31 of each value, so the NaN-box tag in the
++//! upper halves is as irrelevant to it as it is to `mcrxrx`. See
++//! [`push_synthesized_overflow`].
++//!
+ //! # Shifts: POWER returns zero, it does not mask the count
+ //!
+ //! `slw`/`srw`/`sld` take a 6- or 7-bit count field and yield **zero** for any
+@@ -55,7 +68,6 @@
+ 
+ use super::memory::{load, move_immediate, push_u32_extend, push_u32_result};
+ use super::record_unimplemented;
+-use crate::CompileError;
+ use crate::low_ir::Label;
+ use crate::target::description::{
+     ArchitectureOpcode, BinaryOperation, IntegerWidth, MemoryWidth, OverflowOperation, ShiftOperation,
+@@ -65,10 +77,11 @@ use crate::target::ir::AllocatedOperand;
+ use crate::target::machine_verify::emit_machine_instructions as emit;
+ use crate::target::ppc64le::{
+     BranchSense, CrBit, FixedWidth, INTEGER_COMPARE_FIELD, ImmediateHalf, LogicalImmediateOperation, LogicalOperation,
+-    OVERFLOW_BIT, OVERFLOW_FIELD, Opcode, RecordBit, Signedness, rldicl_mask_bits, rldicr_mask_bits, signed16_fits,
+-    unsigned16_fits,
++    OVERFLOW_BIT, OVERFLOW_FIELD, Opcode, RecordBit, SYNTHESIZED_OVERFLOW_BIT, Signedness, rldicl_mask_bits,
++    rldicr_mask_bits, signed16_fits, unsigned16_fits,
+ };
+ use crate::target::registers::PhysicalRegister;
++use crate::{CompileError, Ppc64Isa};
+ 
+ // ---------------------------------------------------------------------------
+ // 64-bit add and subtract
+@@ -358,25 +371,38 @@ pub(crate) fn finalize_overflow_operation(
+     match (operation, operands) {
+         (
+             operation @ (OverflowOperation::AddWithOverflow | OverflowOperation::SubtractWithOverflow),
+-            [destination, rhs, scratch, target],
++            [destination, rhs, scratch, second_scratch, target],
+         ) => {
+             let destination = verified_register(destination);
+             let direction = match operation {
+                 OverflowOperation::AddWithOverflow => Direction::Add,
+                 _ => Direction::Subtract,
+             };
+-            let Some(source) = overflow_source(emit, rhs, verified_register(scratch)) else {
++            let scratch = verified_register(scratch);
++            let Some(source) = overflow_source(emit, rhs, scratch) else {
+                 record_unimplemented(emit, "finalize_overflow_operation");
+                 return;
+             };
+-            push_checked_add_subtract(emit, direction, destination, source);
+-            push_overflow_branch(emit, destination, target);
++            match emit.ppc64_isa {
++                Ppc64Isa::Power9 => {
++                    push_checked_add_subtract(emit, direction, destination, source);
++                    push_overflow_branch(emit, destination, target);
++                }
++                Ppc64Isa::Power8 => push_synthesized_overflow(
++                    emit,
++                    direction,
++                    destination,
++                    source,
++                    [scratch, verified_register(second_scratch)],
++                    target,
++                ),
++            }
+         }
+         // The undo an overflow handler performs to recover the operand it was
+         // given. No check: the inverse of a wrapped 32-bit add is exact.
+         (
+             operation @ (OverflowOperation::RecoverAddLhs | OverflowOperation::RecoverSubtractLhs),
+-            [destination, rhs, scratch],
++            [destination, rhs, scratch, _second_scratch],
+         ) => {
+             let destination = verified_register(destination);
+             let direction = match operation {
+@@ -395,7 +421,7 @@ pub(crate) fn finalize_overflow_operation(
+         }
+         (
+             operation @ (OverflowOperation::Increment | OverflowOperation::Decrement),
+-            [destination, target, scratch],
++            [destination, target, scratch, second_scratch],
+         ) => {
+             let destination = verified_register(destination);
+             let direction = match operation {
+@@ -408,13 +434,32 @@ pub(crate) fn finalize_overflow_operation(
+             // two targets get inside their immediate form.
+             let scratch = verified_register(scratch);
+             move_immediate(emit, scratch, 1);
+-            push_checked_add_subtract(emit, direction, destination, scratch);
+-            push_overflow_branch(emit, destination, target);
++            match emit.ppc64_isa {
++                Ppc64Isa::Power9 => {
++                    push_checked_add_subtract(emit, direction, destination, scratch);
++                    push_overflow_branch(emit, destination, target);
++                }
++                Ppc64Isa::Power8 => push_synthesized_overflow(
++                    emit,
++                    direction,
++                    destination,
++                    scratch,
++                    [scratch, verified_register(second_scratch)],
++                    target,
++                ),
++            }
+         }
+-        (OverflowOperation::Negate, [destination, target, _scratch]) => {
++        (OverflowOperation::Negate, [destination, target, scratch, _second_scratch]) => {
+             let destination = verified_register(destination);
+-            emit!(emit.output, Ppc64le; Opcode::NegateOverflow => [register destination];);
+-            push_overflow_branch(emit, destination, target);
++            match emit.ppc64_isa {
++                Ppc64Isa::Power9 => {
++                    emit!(emit.output, Ppc64le; Opcode::NegateOverflow => [register destination];);
++                    push_overflow_branch(emit, destination, target);
++                }
++                Ppc64Isa::Power8 => {
++                    push_synthesized_negate_overflow(emit, destination, verified_register(scratch), target);
++                }
++            }
+         }
+         (OverflowOperation::MultiplyWithOverflow, [destination, source, scratch, target]) => {
+             let destination = verified_register(destination);
+@@ -538,6 +583,145 @@ fn push_overflow_target_branch(emit: &mut Emit<'_>, target: &Label) {
+     );
+ }
+ 
++/// Signed 32-bit add or subtract with an overflow branch, for ISA 2.07.
++///
++/// Writing `a`, `b` for the low words of the operands and `r` for the low word
++/// of the result, as signed 32-bit integers:
++///
++/// - `a + b` overflows exactly when `a` and `b` have the same sign and `r` has
++///   the other one: bit 31 of `~(a ^ b) & (r ^ b)`;
++/// - `a - b` overflows exactly when `a` and `b` have different signs and `r`
++///   has `b`'s: bit 31 of `(a ^ b) & ~(r ^ b)`.
++///
++/// Both are written in terms of `b` and `r` only *after* the arithmetic,
++/// because the destination is the left operand and the arithmetic destroys
++/// `a`. The `a ^ b` term is taken first, into `sign`; `r ^ b` goes into
++/// `mix`; `cmpwi` then reads bit 31 of the combination as the sign of a
++/// 32-bit integer and sets `LT` on overflow.
++///
++/// Nothing here reads above bit 31 of anything, which is the property that
++/// made `XER[OV32]` usable on boxed operands and is why this is not the
++/// shorter `extsw`/`cmpd` test (see the module comment).
++///
++/// # The scratch registers
++///
++/// `temporaries` are the operation's two reserved expansion registers. The
++/// right-hand side may itself be the first of them -- [`overflow_source`] puts
++/// an immediate or a loaded field there -- and that is fine: such a value is
++/// dead once `mix` is computed from it, and `xor mix, r, mix` reads before it
++/// writes. `sign` is always the second.
++///
++/// # When both operands are one register
++///
++/// `x + x` and `x - x` arrive with `source == destination`, and then the
++/// arithmetic destroys `b` as well. The right-hand side is copied out first,
++/// into the register that will become `mix`.
++///
++/// # Exactly what the POWER9 arm does at the edges
++///
++/// The destination is zero-extended between the compare and the branch, so
++/// the overflow handler sees the same wrapped, clean 32-bit result on both
++/// arms, and `rldicl` does not write a CR field.
++fn push_synthesized_overflow(
++    emit: &mut Emit<'_>,
++    direction: Direction,
++    destination: PhysicalRegister,
++    source: PhysicalRegister,
++    temporaries: [PhysicalRegister; 2],
++    target: &AllocatedOperand,
++) {
++    let AllocatedOperand::Label(target) = target else {
++        record_unimplemented(emit, "finalize_overflow_operation");
++        return;
++    };
++    let [mix, sign] = temporaries;
++    if destination == mix || destination == sign || source == sign {
++        record_unimplemented(emit, "finalize_overflow_operation");
++        return;
++    }
++    let source = if source == destination {
++        emit!(emit.output, Ppc64le; Opcode::MoveRegister => [register mix, register source];);
++        mix
++    } else {
++        source
++    };
++    // Add wants "the operands agree in sign", subtract "they differ".
++    let (operand_signs, combine) = match direction {
++        Direction::Add => (LogicalOperation::Equivalent, LogicalOperation::And),
++        Direction::Subtract => (LogicalOperation::Xor, LogicalOperation::AndComplement),
++    };
++    emit!(emit.output, Ppc64le;
++        Opcode::LogicalRegister { operation: operand_signs, record: RecordBit::Ignore }
++            => [register sign, register destination, register source];
++    );
++    push_add_subtract(emit, direction, destination, source);
++    emit!(emit.output, Ppc64le;
++        Opcode::LogicalRegister { operation: LogicalOperation::Xor, record: RecordBit::Ignore }
++            => [register mix, register destination, register source];
++        Opcode::LogicalRegister { operation: combine, record: RecordBit::Ignore }
++            => [register sign, register sign, register mix];
++    );
++    push_synthesized_overflow_branch(emit, destination, sign, target);
++}
++
++/// Signed 32-bit negate with an overflow branch, for ISA 2.07.
++///
++/// `-a` overflows only for `a = INT32_MIN`, which is the one value whose
++/// negation is also negative: bit 31 of `a & r`.
++fn push_synthesized_negate_overflow(
++    emit: &mut Emit<'_>,
++    destination: PhysicalRegister,
++    sign: PhysicalRegister,
++    target: &AllocatedOperand,
++) {
++    let AllocatedOperand::Label(target) = target else {
++        record_unimplemented(emit, "finalize_overflow_operation");
++        return;
++    };
++    if destination == sign {
++        record_unimplemented(emit, "finalize_overflow_operation");
++        return;
++    }
++    emit!(emit.output, Ppc64le;
++        Opcode::MoveRegister => [register sign, register destination];
++        Opcode::Negate(RecordBit::Ignore) => [register destination];
++        Opcode::LogicalRegister { operation: LogicalOperation::And, record: RecordBit::Ignore }
++            => [register sign, register sign, register destination];
++    );
++    push_synthesized_overflow_branch(emit, destination, sign, target);
++}
++
++/// Branch to `target` if bit 31 of `overflow` is set.
++///
++/// `cmpwi` compares the low word as a signed 32-bit integer, so `LT` is bit 31
++/// and the upper half of `overflow` -- which the logical instructions above
++/// filled with whatever the operands' upper halves combined to -- is never
++/// read. The compare writes [`OVERFLOW_FIELD`], the same field `mcrxrx` writes
++/// on POWER9, so the rule that nothing between a checked operation and its
++/// branch may write cr1 covers both arms.
++fn push_synthesized_overflow_branch(
++    emit: &mut Emit<'_>,
++    destination: PhysicalRegister,
++    overflow: PhysicalRegister,
++    target: &Label,
++) {
++    emit!(emit.output, Ppc64le;
++        Opcode::CompareImmediate {
++            width: FixedWidth::Word,
++            signedness: Signedness::Signed,
++            field: OVERFLOW_FIELD,
++        } => [register overflow, immediate 0];
++    );
++    push_u32_result(emit, destination);
++    emit!(emit.output, Ppc64le;
++        Opcode::BranchCondition {
++            field: OVERFLOW_FIELD,
++            bit: SYNTHESIZED_OVERFLOW_BIT,
++            sense: BranchSense::WhenSet,
++        } => [label target.clone()];
++    );
++}
++
+ /// The one checked operation that needs no XER at all.
+ ///
+ /// `mullw rD,rA,rB` is the 64-bit product of the *sign-interpreted* low words
+@@ -714,15 +898,44 @@ fn push_shift_count_mask(
+ /// half. The `clrldi` is emitted anyway -- one instruction on a path that
+ /// already costs a divide -- because the invariant should not depend on a
+ /// guard written in another language.
++///
++/// # POWER8
++///
++/// `modsw` is ISA 3.0. A [`Ppc64Isa::Power8`] build emits the triple it
++/// replaced, `divw`/`mullw`/`subf`, with the quotient in the operation's
++/// scratch register so that the remainder may share a register with either
++/// operand. All three read only the low words of their inputs, like `modsw`,
++/// and `divw` is undefined for the same two inputs `modsw` is, so the guard
++/// argument above covers this arm unchanged.
+ pub(crate) fn finalize_divide(emit: &mut Emit<'_>, operands: &[AllocatedOperand]) {
+-    let [remainder, dividend, divisor] = operands else {
++    let [remainder, dividend, divisor, quotient] = operands else {
+         record_unimplemented(emit, "finalize_divide");
+         return;
+     };
+     let remainder = verified_register(remainder);
+-    emit!(emit.output, Ppc64le;
+-        Opcode::Modulo { width: FixedWidth::Word, signedness: Signedness::Signed }
+-            => [register remainder, register verified_register(dividend), register verified_register(divisor)];
+-    );
++    let dividend = verified_register(dividend);
++    let divisor = verified_register(divisor);
++    match emit.ppc64_isa {
++        Ppc64Isa::Power9 => {
++            emit!(emit.output, Ppc64le;
++                Opcode::Modulo { width: FixedWidth::Word, signedness: Signedness::Signed }
++                    => [register remainder, register dividend, register divisor];
++            );
++        }
++        Ppc64Isa::Power8 => {
++            let quotient = verified_register(quotient);
++            if quotient == dividend || quotient == divisor {
++                record_unimplemented(emit, "finalize_divide");
++                return;
++            }
++            emit!(emit.output, Ppc64le;
++                Opcode::Divide { width: FixedWidth::Word, signedness: Signedness::Signed }
++                    => [register quotient, register dividend, register divisor];
++                Opcode::MultiplyLow(FixedWidth::Word) => [register quotient, register quotient, register divisor];
++                // `subf rD,rA,rB` is rB - rA: dividend - quotient * divisor.
++                Opcode::SubtractFrom(RecordBit::Ignore) => [register remainder, register quotient, register dividend];
++            );
++        }
++    }
+     push_u32_result(emit, remainder);
+ }
+diff --git a/Libraries/LibJS/Flap/src/target/ppc64le/finalize/memory.rs b/Libraries/LibJS/Flap/src/target/ppc64le/finalize/memory.rs
+index b0e538c060..b1223428aa 100644
+--- a/Libraries/LibJS/Flap/src/target/ppc64le/finalize/memory.rs
++++ b/Libraries/LibJS/Flap/src/target/ppc64le/finalize/memory.rs
+@@ -908,6 +908,7 @@ mod tests {
+             },
+             has_jscvt: false,
+             enable_assertions: false,
++            ppc64_isa: Default::default(),
+         }
+     }
+ 
+diff --git a/Libraries/LibJS/Flap/src/target/ppc64le/finalize/value.rs b/Libraries/LibJS/Flap/src/target/ppc64le/finalize/value.rs
+index 313cf09d65..cc581d9e35 100644
+--- a/Libraries/LibJS/Flap/src/target/ppc64le/finalize/value.rs
++++ b/Libraries/LibJS/Flap/src/target/ppc64le/finalize/value.rs
+@@ -599,6 +599,7 @@ mod tests {
+             },
+             has_jscvt: false,
+             enable_assertions: false,
++            ppc64_isa: Default::default(),
+         }
+     }
+ 
+diff --git a/Libraries/LibJS/Flap/tests/interpreter_assembly.rs b/Libraries/LibJS/Flap/tests/interpreter_assembly.rs
+index 6f8897c680..90b3c68b3a 100644
+--- a/Libraries/LibJS/Flap/tests/interpreter_assembly.rs
++++ b/Libraries/LibJS/Flap/tests/interpreter_assembly.rs
+@@ -4,14 +4,19 @@
+  * SPDX-License-Identifier: BSD-2-Clause
+  */
+ 
+-use flapc::{Architecture, CompilationUnit, CompileOptions, Compiler, ObjectFormat, SourceInput, Target};
++use flapc::{Architecture, CompilationUnit, CompileOptions, Compiler, ObjectFormat, Ppc64Isa, SourceInput, Target};
+ use std::fs;
+ use std::path::{Path, PathBuf};
++use std::process::Command;
+ 
+ const INTERPRETER: &str = include_str!("../../Interpreter/interpreter.flap");
+ const LAYOUT: &str = include_str!("interpreter-layout.conf");
+ 
+ fn compile_interpreter(architecture: Architecture) -> String {
++    compile_interpreter_for(architecture, Ppc64Isa::default())
++}
++
++fn compile_interpreter_for(architecture: Architecture, ppc64_isa: Ppc64Isa) -> String {
+     let compiler = Compiler::new(CompileOptions {
+         target: Target {
+             architecture,
+@@ -19,6 +24,7 @@ fn compile_interpreter(architecture: Architecture) -> String {
+         },
+         has_jscvt: false,
+         enable_assertions: false,
++        ppc64_isa,
+     });
+     compiler
+         .compile(CompilationUnit {
+@@ -64,3 +70,117 @@ fn interpreter_assembly_matches_snapshots() {
+     compare_or_rebaseline("x86_64.S", &compile_interpreter(Architecture::X86_64));
+     compare_or_rebaseline("aarch64.S", &compile_interpreter(Architecture::Aarch64));
+ }
++
++/// A GNU `as` that targets ppc64le, and a C preprocessor to run in front of it.
++///
++/// GNU `as` on its own is the only assembler that enforces a Power ISA level.
++/// clang's integrated assembler accepts ISA 3.0 mnemonics at `-mcpu=power8`,
++/// and the `gcc` driver passes `as` `-many`, which switches the check off, so
++/// "the interpreter assembled" says nothing about its ISA level when either of
++/// those did the assembling -- and those are the two ways the build does it.
++fn gnu_assembler_and_preprocessor() -> Option<(&'static str, &'static str)> {
++    let runs = |program: &str, wanted: &str| {
++        Command::new(program)
++            .arg("--version")
++            .output()
++            .is_ok_and(|output| output.status.success() && String::from_utf8_lossy(&output.stdout).contains(wanted))
++    };
++    let mut assemblers = vec!["powerpc64le-linux-gnu-as", "powerpc64le-unknown-linux-gnu-as"];
++    let mut preprocessors = vec!["powerpc64le-linux-gnu-gcc", "powerpc64le-unknown-linux-gnu-gcc"];
++    if cfg!(target_arch = "powerpc64") {
++        assemblers.insert(0, "as");
++        preprocessors.insert(0, "cc");
++    }
++    let assembler = assemblers
++        .into_iter()
++        .find(|candidate| runs(candidate, "GNU assembler"))?;
++    let preprocessor = preprocessors.into_iter().find(|candidate| runs(candidate, ""))?;
++    Some((assembler, preprocessor))
++}
++
++/// Assemble `assembly` with GNU `as -m<isa>`; the errors if it refuses.
++fn assemble_at(tools: (&str, &str), name: &str, assembly: &str, isa: &str) -> Result<(), String> {
++    let (assembler, preprocessor) = tools;
++    let directory = std::env::var_os("FLAP_PPC64LE_ASM_DIR").map_or_else(std::env::temp_dir, Into::into);
++    let stem = format!("flapc-ppc64le-interpreter-{name}-{isa}-{}", std::process::id());
++    let source = directory.join(format!("{stem}.S"));
++    let preprocessed = directory.join(format!("{stem}.s"));
++    let object = directory.join(format!("{stem}.o"));
++    fs::write(&source, assembly).unwrap();
++
++    let output = Command::new(preprocessor)
++        .args(["-E", "-x", "assembler-with-cpp"])
++        .arg(&source)
++        .arg("-o")
++        .arg(&preprocessed)
++        .output()
++        .unwrap();
++    assert!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
++
++    let output = Command::new(assembler)
++        .args(["-a64", "-mlittle", &format!("-m{isa}")])
++        .arg(&preprocessed)
++        .arg("-o")
++        .arg(&object)
++        .output()
++        .unwrap();
++    if std::env::var_os("FLAP_PPC64LE_ASM_DIR").is_none() {
++        for path in [&source, &preprocessed, &object] {
++            let _ = fs::remove_file(path);
++        }
++    }
++    if output.status.success() {
++        Ok(())
++    } else {
++        Err(String::from_utf8_lossy(&output.stderr).into_owned())
++    }
++}
++
++/// The whole interpreter, at each ISA level, through the one assembler that
++/// checks ISA levels.
++///
++/// The interpreter is generated when Ladybird is built and runs with no CPU
++/// check in front of it, so a POWER9 instruction in a POWER8 build is a
++/// SIGILL on a user's machine and nothing earlier. This is the test that can
++/// see one; flapc's own list of ISA 3.0 opcodes is hand-written and cannot.
++#[test]
++fn ppc64le_interpreter_assembles_at_the_isa_level_it_was_generated_for() {
++    let Some(tools) = gnu_assembler_and_preprocessor() else {
++        eprintln!("skipping: no GNU as for ppc64le found");
++        return;
++    };
++
++    // The standing control for the instrument itself: this `as` must tell the
++    // two levels apart, or nothing below means anything.
++    let probe = ".abiversion 2\n    xscvhpdp 1, 2\n";
++    assert!(
++        assemble_at(tools, "probe", probe, "power8").is_err(),
++        "{} does not enforce ISA levels",
++        tools.0
++    );
++    assert!(assemble_at(tools, "probe", probe, "power9").is_ok());
++
++    let power8 = compile_interpreter_for(Architecture::Ppc64le, Ppc64Isa::Power8);
++    if let Err(errors) = assemble_at(tools, "power8", &power8, "power8") {
++        panic!("the POWER8 interpreter is not ISA 2.07:\n{errors}");
++    }
++
++    // The control for the interpreter: the POWER9 one must be refused at
++    // ISA 2.07, and for the instructions the POWER8 arm exists to avoid.
++    // If this ever passes, the POWER9 arm has stopped using them and the
++    // POWER8 arm can go.
++    let power9 = compile_interpreter_for(Architecture::Ppc64le, Ppc64Isa::Power9);
++    assemble_at(tools, "power9", &power9, "power9").expect("the POWER9 interpreter assembles as ISA 3.0");
++    let errors = assemble_at(tools, "power9", &power9, "power8").expect_err("the POWER9 interpreter is ISA 2.07");
++    assert!(errors.contains("mcrxrx"), "{errors}");
++    assert!(errors.contains("modsw"), "{errors}");
++
++    // POWER8 is the default: a build that says nothing must get the floor.
++    assert!(compile_interpreter(Architecture::Ppc64le) == power8);
++    // And it neither uses the kernel-emulated `mcrxr` nor sets the XER
++    // overflow bits it would have no way to read. (`bso` does appear, on cr6
++    // after `fcmpu`, where the bit means "unordered".)
++    for forbidden in ["mcrxr", " addo ", " subfo ", " nego ", " mullwo "] {
++        assert!(!power8.contains(forbidden), "`{forbidden}` in the POWER8 interpreter");
++    }
++}
+-- 
+2.56.1
+
