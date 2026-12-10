@@ -1,0 +1,120 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# Upstream maintainer: Omarchy <https://omarchy.org>
+#
+# Pi, a base package from Omarchy 4.6 on (install/omarchy-base.packages, and
+# migration 1795318856 for upgraded machines). omarchy-default-agent treats pi
+# and the local model as always present, so POWER needs this package rather
+# than an unavailable-list entry.
+#
+# Omarchy's recipe (github.com/omacom/omarchy-pkgs, pkgbuilds/pi-coding-agent,
+# stable 1.8.0-1) repackages earendil-works' x86_64/aarch64 Bun executables.
+# Pi is MIT-licensed TypeScript, so on POWER it is built from the release tag
+# and run on the distribution's Node, the way nixpkgs builds it
+# (nix/package.nix in the source): the workspace packages are built offline
+# against the model catalog revision upstream pins in nix/model-catalog.json,
+# packed, and laid over the runtime tree that packages/coding-agent/install-lock
+# pins. Measured on .24 (2026-12-09, outside makepkg): `npm ci` + `npm run
+# build:offline` complete with the pool's nodejs 26.13.1, and the resulting
+# layout runs `pi --version` (1.8.0) and `pi --help`.
+#
+# ppc64le, kept minimal:
+#  - packages/tui/native/linux/build.sh knows only x86_64 and aarch64; one case
+#    adds ppc64le under Node's name for it (process.arch "ppc64"), so the X11
+#    clipboard helper is built for this machine. Upstream-worthy.
+#  - the helper prebuilds for other machines are dropped, and the build refuses
+#    any foreign ELF, as qwen-code's recipe here does.
+#  - ripgrep and fd are dependencies, as nixpkgs puts them on Pi's PATH, so
+#    Pi never fetches an x86_64/aarch64 copy of either.
+# The wrapper keeps Omarchy's PI_SKIP_VERSION_CHECK: pacman updates this.
+# pkgrel stays above Omarchy's, whose migrations compare versions.
+
+pkgname=pi-coding-agent
+pkgver=1.8.0
+pkgrel=1.1
+# The model catalog revision v1.8.0's nix/model-catalog.json pins; the
+# revision is the sha256 of the file.
+_catalog=b7931392251e02041c4bfcdd20ef30147a123104a3ec553a446a13f1b0c125a2
+pkgdesc="Pi, a terminal coding agent that works with any model provider"
+arch=('powerpc64le')
+url="https://pi.dev"
+license=('MIT')
+depends=('nodejs>=22.19' 'libxcb' 'ripgrep' 'fd')
+makedepends=('npm' 'gcc' 'file')
+optdepends=('wl-clipboard: clipboard on Wayland'
+            'xclip: clipboard on X11 without the native helper')
+options=('!strip' '!debug')
+source=("pi-${pkgver}.tar.gz::https://github.com/earendil-works/pi/archive/refs/tags/v${pkgver}.tar.gz"
+        "pi-model-catalog-${_catalog:0:12}.json::https://pi.dev/api/models/revisions/sha256-${_catalog}?types=chat,image,classifier")
+sha256sums=('1ff12b55eaaa72f6fa80909fe87c45fb06f75f06404c246e7e43aab070173ae3'
+            "${_catalog}")
+
+# Workspace directory -> runtime package name, as nix/package.nix maps them.
+_workspace=(telemetry:pi-telemetry schema:pi-schema ai:pi-ai tui:pi-tui
+            agent:pi-agent-core codemode:pi-codemode mcp:pi-mcp
+            coding-agent:pi-coding-agent)
+
+prepare() {
+  cd "pi-${pkgver}"
+  # ppc64le: build the X11 clipboard helper here too.
+  sed -i 's/^    aarch64|arm64)$/    ppc64le)\n        arch="ppc64"\n        ;;\n&/' \
+    packages/tui/native/linux/build.sh
+  grep -q 'arch="ppc64"' packages/tui/native/linux/build.sh
+
+  # Both dependency trees are fetched here; build() needs no network.
+  export npm_config_cache="${srcdir}/npm-cache"
+  npm ci --ignore-scripts --no-audit --no-fund
+  mkdir -p "${srcdir}/runtime"
+  cp packages/coding-agent/install-lock/package.json \
+     packages/coding-agent/install-lock/package-lock.json "${srcdir}/runtime/"
+  cd "${srcdir}/runtime"
+  npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+}
+
+build() {
+  cd "pi-${pkgver}"
+  export npm_config_cache="${srcdir}/npm-cache" npm_config_offline=true
+  node packages/ai/scripts/hydrate-model-catalog.ts "${srcdir}/pi-model-catalog-${_catalog:0:12}.json"
+  npm run build:offline
+  CC=${CC:-gcc} bash packages/tui/native/linux/build.sh
+
+  # Pack the workspace packages and lay them over the pinned runtime tree,
+  # replacing the registry copies of the same version.
+  rm -rf "${srcdir}/pack"
+  mkdir -p "${srcdir}/pack"
+  local entry dir name tgz
+  for entry in "${_workspace[@]}"; do
+    dir=${entry%%:*} name=${entry#*:}
+    tgz=$(cd "packages/${dir}" && npm pack --ignore-scripts --silent --pack-destination "${srcdir}/pack")
+    rm -rf "${srcdir}/runtime/node_modules/@earendil-works/${name}"
+    mkdir -p "${srcdir}/runtime/node_modules/@earendil-works/${name}"
+    bsdtar --no-same-owner --strip-components 1 -xf "${srcdir}/pack/${tgz}" \
+      -C "${srcdir}/runtime/node_modules/@earendil-works/${name}"
+  done
+
+  local cli="${srcdir}/runtime/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js"
+  mkdir -p "${srcdir}/home"
+  [[ $(HOME="${srcdir}/home" PI_SKIP_VERSION_CHECK=1 node "$cli" --version) == "${pkgver}" ]]
+  node -e "require('${srcdir}/runtime/node_modules/@earendil-works/pi-tui/native/linux/prebuilds/linux-ppc64/linux-platform-x11.node')"
+  node -e "require('${srcdir}/runtime/node_modules/@silvia-odwyer/photon-node')"
+}
+
+package() {
+  local root="${pkgdir}/usr/lib/${pkgname}"
+  install -dm755 "${root}" "${pkgdir}/usr/bin"
+  cp -r --no-preserve=ownership "${srcdir}/runtime/node_modules" "${root}/"
+  find "${root}/node_modules/@earendil-works/pi-tui/native" -mindepth 3 -maxdepth 3 \
+    -type d -path '*/prebuilds/*' ! -name linux-ppc64 -exec rm -r {} +
+
+  local _foreign
+  _foreign=$(find "${pkgdir}" -type f -print0 | xargs -0 file -N 2>/dev/null |
+    grep ELF | grep -v "64-bit PowerPC" || true)
+  [[ -z $_foreign ]] || { printf 'foreign ELF in package:\n%s\n' "$_foreign" >&2; return 1; }
+
+  cat >"${pkgdir}/usr/bin/pi" <<'WRAPPER'
+#!/bin/sh
+export PI_SKIP_VERSION_CHECK=1
+exec /usr/bin/node /usr/lib/pi-coding-agent/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js "$@"
+WRAPPER
+  chmod 755 "${pkgdir}/usr/bin/pi"
+  install -Dm644 "${srcdir}/pi-${pkgver}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+}
