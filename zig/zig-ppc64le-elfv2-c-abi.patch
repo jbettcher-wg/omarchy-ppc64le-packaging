@@ -1,12 +1,49 @@
 [Zig][powerpc64le] LLVM backend: ELFv2 C calling convention for aggregates
 
 Upstreamable: yes. A portability fix for the LLVM backend, not a local
-workaround. Upstream master still has no powerpc64_elf_v2 case in these
-switches (related: ziglang/zig#17898).
+workaround. Zig 0.17 added a partial powerpc64_elf_v2 case (below); the
+homogeneous float aggregates it lacks are the reason upstream's own
+test/c_abi still skips every float-struct test on PowerPC.
 
-Against zig 0.16.0 with codeberg commit 9df02121 applied (the PKGBUILD
-applies that first); the lowering lives in src/codegen/llvm/FuncGen.zig.
-packages/ours/zig0.15 carries the same change for zig 0.15.2.
+Against zig 0.17.1. The 0.16.0 version of this patch (with codeberg commit
+9df02121 applied first) is in this recipe's history; packages/ours/zig0.15
+carries the same change for zig 0.15.2.
+
+Rebased onto 0.17.1 (2026-12-09)
+================================
+What 0.17 has upstream: in ParamTypeIterator, by-ref aggregates of 1-8 bytes
+as an integer, 9-64 bytes as [n x i64], larger by reference, everything else
+byval ("// TODO"); in fnReturnStrat, by-ref aggregates of 1-8 bytes as an
+integer, 9-16 as { i64, i64 }, larger via sret. That fixes the integer
+aggregate case below (herdr), but not:
+  - homogeneous float/vector aggregates, which it passes in GPRs where clang
+    and GCC use f1-f13/v2-v13;
+  - 16-byte-aligned aggregates ([n x i128], even parameter word);
+  - aggregates over 64 bytes, which it passes by reference instead of in the
+    parameter save area (byval);
+  - over-reads: the [n x i64] argument and the { i64, i64 } return value are
+    loaded straight from the Zig object, 16 bytes from a 12-byte struct.
+This patch replaces both upstream cases with the classifier below. The code
+moved since 0.16: the callee-side parameter handling is now in FuncGen.zig,
+and firstParamSRet/lowerFnRetTy became fnReturnStrat (sret/mem_cast), so the
+return rules are written as fnReturnStrat cases. One rule is new in the
+rebase: a sentinel-terminated array counts its sentinel ([N:s]f32 is C's
+float[N + 1], as 0.17's new "struct [N:sentinel]f32" tests declare it).
+
+test/c_abi was rewritten upstream for 0.17 (202 tests). This patch turns the
+isPowerPC() skip into isPowerPC32() in the 33 float-aggregate tests (struct
+f32/f64 shapes, arrays, sentinel arrays, align(8) members, nested, union f64,
+"float aggregate straddling the float register budget", "Float array like
+struct"). The @Vector matrix keeps its isPowerPC64() skips: the 0.16 evidence
+below covered three vector tests, not that matrix. f16, stdcall and byval
+tail-call tests are untouched.
+
+NOT YET MEASURED ON 0.17.1: no zig 0.17 binary existed on the build host when
+this was rebased, so the code has not been compiled or run. The rules are the
+0.16 ones verbatim plus the sentinel rule; the first evidence is the package
+build itself, and the conformance suite and test/c_abi should be rerun with
+the built zig before relying on it for Zig code that passes aggregates by
+value across C.
 
 What it fixes
 =============
@@ -95,8 +132,8 @@ Not covered
   GCC to 16).
 - @cVaArg of aggregates in Zig variadic functions is unchanged.
 
-Verification
-============
+Verification (zig 0.16.0, before the rebase)
+============================================
 Native powerpc64le (POWER9), zig 0.16.0 against LLVM 21.1.8.
 
 test/c_abi (main.zig + cfuncs.c; Debug, ReleaseSafe and ReleaseFast all give
@@ -138,43 +175,20 @@ non-HFA unions; 64- and 128-bit generic vectors and a vector HFA.
 
 --- a/src/codegen/llvm.zig
 +++ b/src/codegen/llvm.zig
-@@ -1390,6 +1390,22 @@
-                             args.appendAssumeCapacity(try wip.load(.normal, param_llvm_ty, arg_ptr, alignment, ""));
-                         }
-                     },
-+                    .int_array => |arr| {
-+                        const param_ty: Type = .fromInterned(fn_info.param_types.get(ip)[it.zig_index - 1]);
-+                        const param_llvm_ty = try o.lowerType(param_ty);
-+                        const param = wip.arg(it.llvm_index - 1);
-+
-+                        // The array can be larger than the parameter type.
-+                        const alignment = param_ty.abiAlignment(zcu).max(.fromByteUnits(arr.bits / 8)).toLlvm();
-+                        const arg_ptr = try buildAllocaInner(&wip, param.typeOfWip(&wip), alignment, target);
-+                        _ = try wip.store(.normal, param, arg_ptr, alignment);
-+
-+                        if (isByRef(param_ty, zcu)) {
-+                            args.appendAssumeCapacity(arg_ptr);
-+                        } else {
-+                            args.appendAssumeCapacity(try wip.load(.normal, param_llvm_ty, arg_ptr, alignment, ""));
-+                        }
-+                    },
-                     .i32_array, .i64_array => {
-                         const param_ty: Type = .fromInterned(fn_info.param_types.get(ip)[it.zig_index - 1]);
-                         const param_llvm_ty = try o.lowerType(param_ty);
-@@ -2863,6 +2879,7 @@
+@@ -2413,6 +2413,7 @@
              .float_array,
              .i32_array,
              .i64_array,
 +            .int_array,
              => continue,
          };
- 
-@@ -3407,9 +3424,12 @@
+     }
+@@ -3127,9 +3128,12 @@
              },
              .float_array => |count| {
-                 const param_ty = Type.fromInterned(fn_info.param_types.get(ip)[it.zig_index - 1]);
--                const float_ty = try o.lowerType(aarch64_c_abi.getFloatArrayType(param_ty, zcu).?);
-+                const float_ty = try o.lowerType(FuncGen.floatArrayElemType(fn_info.cc, param_ty, zcu));
+                 const param_ty = Type.fromInterned(fn_info.param_types[it.zig_index - 1]);
+-                const float_ty = try o.lowerType(aarch64_c_abi.getFloatArrayType(param_ty, zcu).?, .memory_access);
++                const float_ty = try o.lowerType(FuncGen.floatArrayElemType(fn_info.cc, param_ty, zcu), .memory_access);
                  try llvm_params.append(o.gpa, try o.builder.arrayType(count, float_ty));
              },
 +            .int_array => |arr| {
@@ -185,46 +199,54 @@ non-HFA unions; 64- and 128-bit generic vectors and a vector HFA.
                      .i32_array => .i32,
 --- a/src/codegen/llvm/FuncGen.zig
 +++ b/src/codegen/llvm/FuncGen.zig
-@@ -739,12 +739,37 @@
-                 llvm_arg = ptr;
-             }
+@@ -295,6 +295,21 @@
+                     args.appendAssumeCapacity(try fg.load(arg_ptr, .none, param_ty, .normal));
+                 }
+             },
++            .int_array => |arr| {
++                const param_ty: Type = .fromInterned(param_types[it.zig_index - 1]);
++                const param = fg.wip.arg(it.llvm_index - 1);
++
++                // The array can be larger than the parameter type.
++                const alignment = param_ty.abiAlignment(zcu).max(.fromByteUnits(arr.bits / 8));
++                const arg_ptr = try fg.buildAlloca(param.typeOfWip(&fg.wip), alignment.toLlvm());
++                _ = try fg.wip.store(.normal, param, arg_ptr, alignment.toLlvm());
++
++                if (isByRef(param_ty, zcu)) {
++                    args.appendAssumeCapacity(arg_ptr);
++                } else {
++                    args.appendAssumeCapacity(try fg.load(arg_ptr, alignment, param_ty, .normal));
++                }
++            },
+             .i32_array, .i64_array => {
+                 const param_ty: Type = .fromInterned(param_types[it.zig_index - 1]);
+                 const param = fg.wip.arg(it.llvm_index - 1);
+@@ -886,12 +901,23 @@
+                     break :ptr ptr;
+                 } else arg_val;
  
--            const float_ty = try o.lowerType(aarch64_c_abi.getFloatArrayType(arg_ty, zcu).?);
-+            const float_ty = try o.lowerType(floatArrayElemType(fn_info.cc, arg_ty, zcu));
-             const array_ty = try o.builder.arrayType(count, float_ty);
+-                const float_ty = try o.lowerType(aarch64_c_abi.getFloatArrayType(arg_ty, zcu).?, .memory_access);
++                const float_ty = try o.lowerType(floatArrayElemType(fn_info.cc, arg_ty, zcu), .memory_access);
+                 const array_ty = try o.builder.arrayType(count, float_ty);
  
-             const loaded = try self.wip.load(.normal, array_ty, llvm_arg, alignment, "");
-             try llvm_args.append(loaded);
-         },
-+        .int_array => |arr| {
-+            const arg = args[it.zig_index - 1];
-+            const arg_ty = self.typeOf(arg);
-+            const llvm_arg = try self.resolveInst(arg);
-+            const array_ty = try o.builder.arrayType(arr.len, try o.builder.intType(arr.bits));
-+            const arg_alignment = arg_ty.abiAlignment(zcu);
-+            const alignment = arg_alignment.max(.fromByteUnits(arr.bits / 8)).toLlvm();
-+            // Loading the array straight from the argument would read past
-+            // its end when its size is not a multiple of the element size.
-+            const tmp = try self.buildAlloca(array_ty, alignment);
-+            if (isByRef(arg_ty, zcu)) {
-+                _ = try self.wip.callMemCpy(
-+                    tmp,
-+                    alignment,
-+                    llvm_arg,
-+                    arg_alignment.toLlvm(),
-+                    try o.builder.intValue(try o.lowerType(.usize), arg_ty.abiSize(zcu)),
-+                    .normal,
-+                    self.disable_intrinsics,
-+                );
-+            } else {
-+                _ = try self.wip.store(.normal, llvm_arg, tmp, alignment);
-+            }
-+            try llvm_args.append(try self.wip.load(.normal, array_ty, tmp, alignment, ""));
-+        },
-         .i32_array, .i64_array => |arr_len| {
-             const elem_size: u8 = if (lowering == .i32_array) 32 else 64;
-             const arg = args[it.zig_index - 1];
-@@ -792,6 +817,7 @@
+                 const loaded = try fg.wip.load(.normal, array_ty, arg_ptr, arg_ty.abiAlignment(zcu).toLlvm(), "");
+                 try llvm_args.append(fg.gpa, loaded);
+             },
++            .int_array => |arr| {
++                // Copy the argument into a temporary of the array type: loading
++                // the array straight from the argument would read past its end
++                // when its size is not a multiple of the element size.
++                const array_ty = try o.builder.arrayType(arr.len, try o.builder.intType(arr.bits));
++                const alignment = arg_ty.abiAlignment(zcu).max(.fromByteUnits(arr.bits / 8));
++                const tmp = try fg.buildAlloca(array_ty, alignment.toLlvm());
++                try fg.store(tmp, alignment, arg_val, arg_ty, .normal);
++                const loaded = try fg.wip.load(.normal, array_ty, tmp, alignment.toLlvm(), "");
++                try llvm_args.append(fg.gpa, loaded);
++            },
+             .i32_array, .i64_array => |arr_len| {
+                 const elem_size: u8 = if (lowering == .i32_array) 32 else 64;
+ 
+@@ -951,6 +977,7 @@
              .float_array,
              .i32_array,
              .i64_array,
@@ -232,7 +254,7 @@ non-HFA unions; 64- and 128-bit generic vectors and a vector HFA.
              => continue,
  
              .slice => {
-@@ -6592,8 +6618,13 @@
+@@ -7073,8 +7100,13 @@
          float_array: u8,
          i32_array: u8,
          i64_array: u8,
@@ -244,85 +266,88 @@ non-HFA unions; 64- and 128-bit generic vectors and a vector HFA.
 +    const IntArray = struct { len: u8, bits: u8 };
 +
      pub fn next(it: *ParamTypeIterator) Allocator.Error!?Lowering {
-         if (it.zig_index >= it.fn_info.param_types.len) return null;
-         const ip = &it.object.zcu.intern_pool;
-@@ -6747,6 +6778,22 @@
-                     return .byref;
-                 },
-             },
-+            .powerpc64_elf_v2 => {
-+                it.zig_index += 1;
-+                it.llvm_index += 1;
+         if (it.zig_index >= it.param_types.len) return null;
+         const ty = it.param_types[it.zig_index];
+@@ -7243,12 +7275,18 @@
+             .powerpc64_elf_v2 => {
+                 it.zig_index += 1;
+                 it.llvm_index += 1;
+-                if (isByRef(ty, zcu)) return switch (ty.abiSize(zcu)) {
+-                    1...8 => .abi_sized_int,
+-                    9...64 => |abi_size| .{ .i64_array = @intCast(@divCeil(abi_size, 8)) },
+-                    else => .byref,
+-                };
+-                return .byval; // TODO
 +                switch (powerpc_c_abi.classifyType(ty, zcu, .arg)) {
 +                    .byval => return .byval,
 +                    .abi_sized_int => return .abi_sized_int,
 +                    .float_array => |len| return .{ .float_array = len },
 +                    .int_array => |arr| return .{ .int_array = .{ .len = arr.len, .bits = arr.bits } },
 +                    .memory_byval => {
-+                        it.byval_attr = true;
++                        it.byval_attr = .{};
 +                        return .byref;
 +                    },
 +                    .memory => return .byref_mut,
 +                    .double_integer => unreachable,
 +                }
-+            },
-             // TODO investigate other callconvs
-             else => {
+             },
+             .riscv64_lp64, .riscv32_ilp32 => {
                  it.zig_index += 1;
-@@ -6933,10 +6980,19 @@
-             .memory, .i32_array => true,
-             .byval => false,
-         },
-+        .powerpc64_elf_v2 => powerpc_c_abi.classifyType(return_type, zcu, .ret) == .memory,
-         else => false, // TODO: investigate other targets/callconvs
-     };
- }
- 
+@@ -7524,6 +7562,14 @@
+             null;
+     }
+ };
 +/// The element type of a `float_array` lowering.
-+pub fn floatArrayElemType(cc: std.builtin.CallingConvention, ty: Type, zcu: *Zcu) Type {
++pub fn floatArrayElemType(cc: std.lang.CallingConvention, ty: Type, zcu: *Zcu) Type {
 +    return switch (cc) {
 +        .powerpc64_elf_v2 => powerpc_c_abi.homogeneousAggregate(ty, zcu).?.base,
 +        else => aarch64_c_abi.getFloatArrayType(ty, zcu).?,
 +    };
 +}
 +
- fn firstParamSRetSystemV(ty: Type, zcu: *Zcu, target: *const std.Target) bool {
-     const class = x86_64_abi.classifySystemV(ty, zcu, target, .ret);
-     if (class[0] == .memory) return true;
-@@ -7007,6 +7063,22 @@
-             .direct => |scalar_ty| return o.lowerType(scalar_ty),
-             .indirect => return .void,
+ pub fn iterateParamTypes(
+     object: *Object,
+     cc: std.lang.CallingConvention,
+@@ -7630,11 +7676,23 @@
+             .memory, .i32_array => .sret,
+             .byval => .forceByVal(o, ret_ty),
          },
-+        .powerpc64_elf_v2 => switch (powerpc_c_abi.classifyType(return_type, zcu, .ret)) {
-+            .memory => return .void,
-+            .byval => return o.lowerType(return_type),
-+            .abi_sized_int => return o.builder.intType(@intCast(return_type.abiSize(zcu) * 8)),
+-        .powerpc64_elf_v2 => if (isByRef(ret_ty, zcu)) switch (ret_ty.abiSize(zcu)) {
+-            1...8 => .{ .mem_cast = try o.builder.intType(@intCast(ret_ty.abiSize(zcu) * 8)) },
+-            9...16 => .{ .mem_cast = try o.builder.structType(.normal, &.{ .i64, .i64 }) },
+-            else => .sret,
+-        } else .by_val, // TODO
++        .powerpc64_elf_v2 => switch (powerpc_c_abi.classifyType(ret_ty, zcu, .ret)) {
++            .memory => .sret,
++            .byval => .forceByVal(o, ret_ty),
++            .abi_sized_int => .{ .mem_cast = try o.builder.intType(@intCast(ret_ty.abiSize(zcu) * 8)) },
 +            // r3 and r4. Clang uses { i64, i64 }; narrowing the second word to
-+            // the bytes the aggregate has keeps the conversion in bounds.
-+            .double_integer => return o.builder.structType(.normal, &.{
++            // the bytes the aggregate has keeps the load from the return value
++            // in bounds (the callee loads this type straight from it).
++            .double_integer => .{ .mem_cast = try o.builder.structType(.normal, &.{
 +                .i64,
-+                try o.builder.intType(@intCast((return_type.abiSize(zcu) - 8) * 8)),
-+            }),
-+            .float_array => |len| return o.builder.arrayType(
++                try o.builder.intType(@intCast((ret_ty.abiSize(zcu) - 8) * 8)),
++            }) },
++            .float_array => |len| .{ .mem_cast = try o.builder.arrayType(
 +                len,
-+                try o.lowerType(powerpc_c_abi.homogeneousAggregate(return_type, zcu).?.base),
-+            ),
++                try o.lowerType(powerpc_c_abi.homogeneousAggregate(ret_ty, zcu).?.base, .as_value),
++            ) },
 +            .int_array, .memory_byval => unreachable,
 +        },
-         // TODO investigate other callconvs
-         else => return o.lowerType(return_type),
-     }
-@@ -7700,6 +7772,7 @@
+         .riscv64_lp64, .riscv32_ilp32 => switch (riscv_c_abi.classifyType(ret_ty, zcu)) {
+             .memory => .sret,
+             .integer => .{ .mem_cast = try o.builder.intType(@intCast(ret_ty.abiSize(zcu) * 8)) },
+@@ -8463,6 +8521,7 @@
  const arm_c_abi = @import("../arm/abi.zig");
- const riscv_c_abi = @import("../riscv64/abi.zig");
+ const loongarch_c_abi = @import("../loongarch/abi.zig");
  const mips_c_abi = @import("../mips/abi.zig");
 +const powerpc_c_abi = @import("../powerpc/abi.zig");
- 
- const Zcu = @import("../../Zcu.zig");
- const Air = @import("../../Air.zig");
+ const riscv_c_abi = @import("../riscv64/abi.zig");
+ const s390x_c_abi = @import("../s390x/abi.zig");
+ const wasm_c_abi = @import("../wasm/abi.zig");
 --- /dev/null
 +++ b/src/codegen/powerpc/abi.zig
-@@ -0,0 +1,161 @@
+@@ -0,0 +1,162 @@
 +//! C calling convention classification for the 64-bit PowerPC ELF V2 ABI
 +//! (powerpc64le-linux). Follows clang's PPC64_SVR4_ABIInfo for the ELFv2 kind
 +//! (clang/lib/CodeGen/Targets/PPC.cpp), which is what GCC and rustc also do.
@@ -455,7 +480,8 @@ non-HFA unions; 64- and 128-bit generic vectors and a vector HFA.
 +            return count;
 +        },
 +        .array => {
-+            const len = ty.arrayLen(zcu);
++            // A sentinel is stored, so it counts: [N:s]f32 is C's float[N + 1].
++            const len = ty.arrayLenIncludingSentinel(zcu);
 +            if (len == 0) return null;
 +            const elem_count = countMembers(ty.childType(zcu), zcu, base) orelse return null;
 +            return std.math.mul(u64, elem_count, len) catch null;
@@ -486,268 +512,300 @@ non-HFA unions; 64- and 128-bit generic vectors and a vector HFA.
 +}
 --- a/test/c_abi/main.zig
 +++ b/test/c_abi/main.zig
-@@ -504,7 +504,7 @@
+@@ -15948,7 +15948,7 @@
  
- test "C ABI struct{u32,union{u32,struct{u32,u32}}}" {
+ test "struct f32" {
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .x86 and builtin.os.tag == .windows) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_f32();
+@@ -15979,7 +15979,7 @@
+     if (builtin.cpu.arch.isArm() and builtin.abi.float() == .soft) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRiscv32()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .x86 and builtin.os.tag == .windows) return error.SkipZigTest;
+ 
+@@ -16015,7 +16015,7 @@
      if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -525,7 +525,7 @@
- 
- test "C ABI struct i32 i32" {
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .riscv32) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -558,7 +558,7 @@
  
- test "C ABI big struct" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
+     const s = c_ret_struct_f32_f32_f32();
+     try expect(s.a == 8);
+@@ -16052,7 +16052,7 @@
      if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -623,7 +623,7 @@
- 
- test "C ABI medium struct of ints and floats" {
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_f32_f32_f32_f32();
+     try expect(s.a == 10);
+@@ -16091,7 +16091,7 @@
      if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -658,7 +658,7 @@
- test "C ABI small struct of ints" {
-     if (builtin.cpu.arch == .x86) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .aarch64_be) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-@@ -695,7 +695,7 @@
  
- test "C ABI medium struct of ints" {
+     const s = c_ret_struct_f32_f32_f32_f32_f32();
+     try expect(s.a == 12);
+@@ -16122,7 +16122,7 @@
+ 
+ test "struct void, f32" {
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -776,7 +776,7 @@
- test "C ABI split struct of ints" {
-     if (builtin.cpu.arch == .x86) return error.SkipZigTest;
+     if (builtin.cpu.arch == .x86 and builtin.os.tag == .windows) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_void_f32();
+@@ -16151,7 +16151,7 @@
+     if (builtin.cpu.arch.isAARCH64()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -806,7 +806,7 @@
- test "C ABI split struct of ints and floats" {
-     if (builtin.cpu.arch == .x86) return error.SkipZigTest;
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -836,7 +836,7 @@
- 
- test "C ABI sret and byval together" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -891,7 +891,7 @@
- 
- test "C ABI structs of floats as parameter" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -933,7 +933,7 @@
- }
- 
- test "C ABI structs of ints as multiple parameters" {
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-@@ -1090,7 +1090,7 @@
- test "Struct with array as padding." {
-     if (builtin.cpu.arch == .x86) return error.SkipZigTest;
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -1148,7 +1148,6 @@
- 
- test "small simd vector" {
-     if (builtin.cpu.arch == .x86) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC64()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
- 
-@@ -1166,7 +1165,6 @@
- 
- test "medium simd vector" {
-     if (builtin.zig_backend == .stage2_x86_64 and !comptime builtin.cpu.has(.x86, .avx)) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC64()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
- 
-@@ -1188,7 +1186,6 @@
-     if (builtin.zig_backend == .stage2_x86_64) return error.SkipZigTest;
- 
-     if (builtin.cpu.arch.isMIPS64() and builtin.mode != .Debug) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC64()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.zig_backend == .stage2_llvm and builtin.cpu.arch == .x86_64 and builtin.os.tag.isDarwin() and builtin.mode != .Debug) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -1216,7 +1213,7 @@
- extern fn c_ret_vector_4_float() Vector4Float;
- 
- test "float simd vectors" {
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
- 
-@@ -3373,7 +3370,6 @@
- comptime {
-     skip: {
-         if (builtin.zig_backend == .stage2_llvm and builtin.cpu.arch == .x86_64) break :skip;
--        if (builtin.zig_backend == .stage2_llvm and builtin.cpu.arch.isPowerPC64()) break :skip;
- 
-         _ = struct {
-             export fn zig_vector_2_bool(vec: Vector2Bool) void {
-@@ -5527,7 +5523,7 @@
- test "DC: Zig passes to C" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
      if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -5536,7 +5532,7 @@
- test "DC: Zig returns to C" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-     try expectOk(c_assert_ret_DC());
-@@ -5544,7 +5540,7 @@
- test "DC: C passes to Zig" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -5553,7 +5549,7 @@
- test "DC: C returns to Zig" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-     try expectEqual(DC{ .v1 = -0.25, .v2 = 15 }, c_ret_DC());
-@@ -5580,7 +5576,7 @@
- test "CFF: Zig passes to C" {
-     if (builtin.target.cpu.arch == .x86) return error.SkipZigTest;
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -5588,7 +5584,7 @@
- }
- test "CFF: Zig returns to C" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-     try expectOk(c_assert_ret_CFF());
-@@ -5598,7 +5594,7 @@
-     if (builtin.cpu.arch.isRISCV() and builtin.mode != .Debug) return error.SkipZigTest;
-     if (builtin.cpu.arch == .aarch64 and builtin.mode != .Debug) return error.SkipZigTest;
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -5609,7 +5605,7 @@
-     if (builtin.cpu.arch == .aarch64 and builtin.mode != .Debug) return error.SkipZigTest;
-     if (builtin.cpu.arch.isRISCV() and builtin.mode != .Debug) return error.SkipZigTest;
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-     try expectEqual(CFF{ .v1 = 39, .v2 = 0.875, .v3 = 1.0 }, c_ret_CFF());
-@@ -5635,7 +5631,7 @@
  
- test "PD: Zig passes to C" {
+     const s = c_ret_struct_array_1_f32();
+@@ -16182,7 +16182,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64 and builtin.abi.float() == .hard) return error.SkipZigTest;
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_2_f32();
+@@ -16215,7 +16215,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
      if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -5643,14 +5639,14 @@
- }
- test "PD: Zig returns to C" {
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-     try expectOk(c_assert_ret_PD());
- }
- test "PD: C passes to Zig" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_3_f32();
+     try expect(s.a[0] == 8);
+@@ -16249,7 +16249,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
      if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-@@ -5658,7 +5654,7 @@
- }
- test "PD: C returns to Zig" {
      if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
 -    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
 +    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
-     try expectEqual(PD{ .v1 = null, .v2 = 0.5 }, c_ret_PD());
-@@ -5858,7 +5854,7 @@
- extern fn stdcall_coord2(Coord2, Coord2, Coord2) callconv(stdcall_callconv) Coord2;
- test "Stdcall ABI structs" {
-     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
--    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
-+    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
-     if (builtin.cpu.arch == .aarch64_be) return error.SkipZigTest;
-     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_4_f32();
+     try expect(s.a[0] == 10);
+@@ -16284,7 +16284,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
      if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_5_f32();
+     try expect(s.a[0] == 12);
+@@ -16318,7 +16318,7 @@
+     if (builtin.cpu.arch.isAARCH64()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
+ 
+     var sentinel_index: usize = 0;
+@@ -16353,7 +16353,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64 and builtin.abi.float() == .hard) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
+ 
+     var sentinel_index: usize = 1;
+@@ -16390,7 +16390,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     var sentinel_index: usize = 2;
+     _ = &sentinel_index;
+@@ -16428,7 +16428,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     var sentinel_index: usize = 3;
+     _ = &sentinel_index;
+@@ -16467,7 +16467,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     var sentinel_index: usize = 4;
+     _ = &sentinel_index;
+@@ -16502,7 +16502,7 @@
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRiscv32()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .x86) return error.SkipZigTest;
+ 
+@@ -16535,7 +16535,7 @@
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .x86) return error.SkipZigTest;
+ 
+@@ -16569,7 +16569,7 @@
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_f32f32_f32();
+     try expect(s.a.b == 1.0);
+@@ -16602,7 +16602,7 @@
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_f32_f32f32();
+     try expect(s.a == 1.0);
+@@ -16630,7 +16630,7 @@
+ 
+ test "struct f64" {
+     if (builtin.cpu.arch.isArm() and builtin.abi.float() == .soft) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRiscv32()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .x86 and builtin.os.tag == .windows) return error.SkipZigTest;
+ 
+@@ -16661,7 +16661,7 @@
+ test "struct f64, f64" {
+     if (builtin.cpu.arch.isArm() and builtin.abi.float() == .soft) return error.SkipZigTest;
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_f64_f64();
+     try expect(s.a == 6);
+@@ -16693,7 +16693,7 @@
+ test "struct f64, f64, f64" {
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_f64_f64_f64();
+     try expect(s.a == 8);
+@@ -16728,7 +16728,7 @@
+ test "struct f64, f64, f64, f64" {
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_f64_f64_f64_f64();
+     try expect(s.a == 10);
+@@ -16766,7 +16766,7 @@
+ test "struct f64, f64, f64, f64, f64" {
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_f64_f64_f64_f64_f64();
+     try expect(s.a == 12);
+@@ -16798,7 +16798,7 @@
+     if (builtin.cpu.arch.isAARCH64()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_1_f64();
+@@ -16830,7 +16830,7 @@
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch == .loongarch64 and builtin.abi.float() == .hard) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRISCV()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_2_f64();
+@@ -16863,7 +16863,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_3_f64();
+     try expect(s.a[0] == 8);
+@@ -16897,7 +16897,7 @@
+     if (builtin.cpu.arch.isArm()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_4_f64();
+     try expect(s.a[0] == 10);
+@@ -16931,7 +16931,7 @@
+ test "struct [5]f64" {
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     const s = c_ret_struct_array_5_f64();
+     try expect(s.a[0] == 12);
+@@ -16962,7 +16962,7 @@
+ test "union f64" {
+     if (builtin.cpu.arch.isArm() and builtin.abi.float() == .soft) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRiscv32()) return error.SkipZigTest;
+     if (builtin.cpu.arch == .s390x) return error.SkipZigTest;
+     if (builtin.cpu.arch == .x86 and builtin.os.tag == .windows) return error.SkipZigTest;
+@@ -17342,7 +17342,7 @@
+ extern fn c_test_sse_budget_straddle() void;
+ 
+ test "float aggregate straddling the float register budget" {
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isRiscv32()) return error.SkipZigTest;
+ 
+     const s: Struct_f64_f64 = .{ .a = 100.0, .b = 23.0 };
+@@ -17480,7 +17480,7 @@
+     if (builtin.cpu.arch == .hexagon) return error.SkipZigTest;
+     if (builtin.cpu.arch.isLoongArch()) return error.SkipZigTest;
+     if (builtin.cpu.arch.isMIPS64()) return error.SkipZigTest;
+-    if (builtin.cpu.arch.isPowerPC()) return error.SkipZigTest;
++    if (builtin.cpu.arch.isPowerPC32()) return error.SkipZigTest;
+ 
+     c_float_array_struct(.{
+         .origin = .{
