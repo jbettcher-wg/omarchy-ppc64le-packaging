@@ -1,0 +1,72 @@
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/fantasi at
+# 79cfc8be, the version in Omarchy's stable channel (0.3.4-1). New in
+# Omarchy 4.6.0: in its base packages, and migration 1795023056 installs it
+# with omarchy-pkg-add. The image models run in omarchy-local-ai.
+#
+# ppc64le: powerpc64le added to arch=(). Qt 6 C++/QML with Qt Shader Tools,
+# no architecture-specific code. pkgrel 1.1 sorts above their 1.
+#
+# One packaging change, not a POWER one: build() runs the two cmake commands
+# of upstream's bin/build rather than bin/build itself. bin/build first runs
+# `pacman -T` on its build packages and `sudo pacman -S` for any it reports
+# missing. Under bq the makedepends are staged into a sysroot that pacman -T
+# cannot see (it reads the host's local db, as bq.py notes), so on a builder
+# whose host lacks qt6-shadertools the build would stop at sudo. The cmake
+# lines themselves are unchanged, and CMake reads makepkg's
+# CFLAGS/CXXFLAGS/LDFLAGS from the environment, so the baseline pool's
+# -mcpu=power8 reaches the compiler.
+#
+# Maintainer: David Heinemeier Hansson <david@hey.com>
+
+pkgname=fantasi
+pkgver=0.3.4
+pkgrel=1.1
+pkgdesc='Make and change images with Omarchy local image models'
+arch=('x86_64' 'aarch64' 'powerpc64le')
+url='https://github.com/omacom/fantasi'
+license=('MIT')
+install='fantasi.install'
+options=('!debug')
+depends=(
+  'ffmpeg'
+  'hicolor-icon-theme'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-multimedia'
+  'qt6-multimedia-ffmpeg'
+  'qt6-svg'
+  'qt6-wayland'
+  'xdg-desktop-portal'
+)
+optdepends=(
+  'omarchy-local-ai: runs the image models Fantasi uses'
+)
+makedepends=(
+  'cmake'
+  'gcc'
+  'make'
+  'qt6-shadertools'
+)
+checkdepends=(
+  'noto-fonts'
+)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('35c55e6aa236847b1759fe8e8fff0dae7f278fc77250edd43d410107bcf5f372')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  # bin/build without its pacman -T / sudo pacman -S step (see the header).
+  cmake -S . -B build -DCMAKE_BUILD_TYPE=Release >/dev/null
+  cmake --build build -j"$(nproc)"
+}
+
+check() {
+  cd "$srcdir/$pkgname-$pkgver"
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  DESTDIR="$pkgdir" cmake --install build --prefix /usr
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

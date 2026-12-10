@@ -1,0 +1,68 @@
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/folio at
+# 0453b209, the version in Omarchy's stable channel (0.8.4-1). New in
+# Omarchy 4.6.0 (Files, replacing Nautilus): in its base packages, and
+# migration 1794330979 installs it with omarchy-pkg-add.
+#
+# ppc64le: powerpc64le added to arch=(), nothing else. Qt 6 C++/QML over
+# libarchive and glib2, no architecture-specific code; its plugins are shell
+# scripts. pkgrel 1.1 sorts above their 1.
+#
+# Upstream builds with CMake through bin/build (configure as Release, then
+# cmake --build -j$(nproc)). CMake reads makepkg's CFLAGS/CXXFLAGS/LDFLAGS
+# from the environment, so the hardening flags and the baseline pool's
+# -mcpu=power8 reach the compiler unchanged; the CMakeLists sets no flags of
+# its own. In a bq -j run nproc is the slot's taskset CPU count, so
+# -j$(nproc) stays inside the slot.
+#
+# Maintainer: David Heinemeier Hansson <david@hey.com>
+
+pkgname=folio
+pkgver=0.8.4
+pkgrel=1.1
+pkgdesc="Files: Omarchy's file manager, quiet, keyboard-first and following the theme"
+arch=('x86_64' 'aarch64' 'powerpc64le')
+url='https://github.com/omacom/folio'
+license=('MIT')
+options=('!debug')
+depends=(
+  'glib2'
+  'hicolor-icon-theme'
+  'libarchive'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-imageformats'
+  'qt6-multimedia'
+  'qt6-svg'
+  'qt6-wayland'
+  'xdg-utils'
+  'zlib'
+)
+optdepends=(
+  'qt6-webengine: PDF previews (Qt PDF)'
+  'ffmpegthumbnailer: video thumbnails'
+  'papers: PDF thumbnails'
+  'poppler: PDF thumbnails without Papers'
+  'glycin: HEIC, JPEG XL and other image thumbnails'
+  'gvfs: browsing tailnet machines over SFTP'
+  'tailscale: listing tailnet machines and Taildrop'
+  'jq: the Tailscale plugin, which reads tailscale status with it'
+  'dropbox-cli: Dropbox sync status and share links'
+  'localsend: sharing with nearby devices'
+  'xdg-terminal-exec: Open Terminal Here'
+)
+makedepends=('cmake' 'gcc' 'make')
+checkdepends=('jq' 'poppler')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('1753f5823047d28c237787dbb669bfacd5c88385e634266535d1e345c72ce045')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  ./bin/build
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+  # Folio's own install rules: the binary, desktop files, portal, icon,
+  # licence, docs and plugins, their commands still executable.
+  DESTDIR="$pkgdir" cmake --install build
+}
