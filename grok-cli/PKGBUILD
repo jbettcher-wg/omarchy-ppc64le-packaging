@@ -1,0 +1,59 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# Upstream maintainer: Omarchy <https://omarchy.org>
+#
+# Omarchy's recipe (github.com/omacom/omarchy-pkgs, pkgbuilds/grok-cli at
+# 7ac7793c, Omarchy stable 1.0.106-1), with POWER added.
+#
+# ppc64le: Grok Build has no ppc64le build, so POWER installs the vendor's aarch64
+# build and POWERarm (a default package on POWER) runs it through binfmt_misc.
+# SpaceXAI publishes it under Apache-2.0 (LICENSE), so the package can be
+# shared like any other. xai-org/grok-build has the Rust source, but its last
+# sync is 1.0.45 (2026-09-29), 61 releases behind this one; build it natively
+# once the sync catches up. Measured on .24 (2026-12-09): the aarch64 1.0.106
+# binary (static) prints its version under POWERarm 0.21.0.
+# Everything ppc64le-specific is a *_powerpc64le array or a CARCH test; x86_64
+# and aarch64 build exactly as Omarchy's recipe does. The powerpc64le download
+# is saved under this CARCH's name so package() is unchanged. The wrapper also
+# sets POWERARM_HOSTSHELL, as POWER's mise settings do for agent CLIs, so the
+# shells the agent starts for its tools are the native host's, not the guest's.
+# pkgrel stays above Omarchy's, whose migrations compare versions.
+#
+# Omarchy's recipe follows.
+pkgname=grok-cli
+pkgver=1.0.106
+pkgrel=1.1
+pkgdesc="Grok Build, xAI's terminal coding agent"
+arch=('x86_64' 'aarch64' 'powerpc64le')
+url="https://x.ai/build"
+license=('Apache-2.0')
+# The AUR packages of the same CLI also install /usr/bin/grok.
+conflicts=('grok-build' 'grok-build-bin' 'grok-build-git')
+options=('!strip' '!debug')
+# xAI's own installer downloads these statically linked builds from the same bucket.
+_dl="https://storage.googleapis.com/grok-build-public-artifacts/cli/grok-${pkgver}-linux"
+source=('LICENSE')
+source_x86_64=("grok-${pkgver}-x86_64::${_dl}-x86_64")
+source_aarch64=("grok-${pkgver}-aarch64::${_dl}-aarch64")
+source_powerpc64le=("grok-${pkgver}-powerpc64le::${_dl}-aarch64")
+depends_powerpc64le=('powerarm')
+sha256sums=('116f7778b9802e569b7fa3a532b17bd80eb13c67837def01eed093d4ea472f28')
+sha256sums_x86_64=('73e6e0dcb737e85ead1f463073fae12662262493e4bbc4df5368042ae0bfa1cd')
+sha256sums_aarch64=('235612a56544557bef8cac1b4384a1c17e817df857e640f3f945a2d848fdec13')
+sha256sums_powerpc64le=('235612a56544557bef8cac1b4384a1c17e817df857e640f3f945a2d848fdec13')
+
+package() {
+  install -Dm755 "${srcdir}/grok-${pkgver}-${CARCH}" "${pkgdir}/usr/lib/grok-cli/grok"
+  install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
+
+  # pacman updates this install, so Grok's own updater must not replace it.
+  install -dm755 "${pkgdir}/usr/bin"
+  cat >"${pkgdir}/usr/bin/grok" <<'WRAPPER'
+#!/bin/sh
+export GROK_DISABLE_AUTOUPDATER=1
+exec /usr/lib/grok-cli/grok "$@"
+WRAPPER
+  chmod 755 "${pkgdir}/usr/bin/grok"
+  if [[ $CARCH == powerpc64le ]]; then
+    sed -i '2i export POWERARM_HOSTSHELL=${POWERARM_HOSTSHELL:-1}' "${pkgdir}/usr/bin/grok"
+  fi
+}
