@@ -1,27 +1,31 @@
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs
+# pkgbuilds/omarchy-speedtest at 336d7a75, the version in Omarchy's stable
+# channel (0.2.4-1). omarchy 4.6.0 hard-depends on it (omarchy-network-speedtest
+# runs /usr/lib/omarchy/speedtest), so it goes in both pools.
+#
+# ppc64le: powerpc64le added to arch=(), nothing else. Plain Go with no module
+# dependencies (go.mod requires nothing) and no assembly. TCP_INFO is read
+# through the standard library's syscall.Syscall6(SYS_GETSOCKOPT) and
+# tcpi_bytes_acked is decoded with binary.NativeEndian, so the offset holds on
+# every Linux architecture. GOPPC64 comes from the build environment
+# (build-ppc64le.sh pins power8 for the baseline pool). pkgrel 1.1 sorts above
+# their 1.
+#
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 # Upstream maintainer: Emir Beganovic <emir@omarchy.org>
-#
-# Omarchy's network speed test client, run by omarchy-network-speedtest.
-# omarchy 4.5.0 hard-depends on it. Taken from upstream's own recipe
-# (github.com/omacom/omarchy-pkgs, pkgbuilds/omarchy-speedtest); the version is
-# Omarchy's stable channel (pkgs.omarchy.org/stable omarchy-speedtest 0.2.1-1).
-#
-# ppc64le: powerpc64le added to arch=(), nothing else. Plain Go with no cgo
-# beyond the external link and no assembly; GOPPC64 comes from the build
-# environment (build-ppc64le.sh pins power8 for the baseline pool).
 
 pkgname=omarchy-speedtest
-pkgver=0.2.1
-pkgrel=1
+pkgver=0.2.4
+pkgrel=1.1
 pkgdesc="Omarchy's network speed test client"
-arch=(x86_64 aarch64 powerpc64le)
+arch=('x86_64' 'aarch64' 'powerpc64le')
 url='https://github.com/omacom/omarchy-speedtest'
-license=(MIT)
-options=(!debug)
-depends=(glibc)
-makedepends=(go)
+license=('MIT')
+options=('!debug')
+depends=('glibc')
+makedepends=('go')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('ae939a2e7db8b2eba58c9d728808b0331508c8f848c5bbc309f5286b4da11bb3')
+sha256sums=('af3cb0c1d7d37425082ac776a694c0e8d45ff1806ad3d144272320a4985b602c')
 
 build() {
   cd "$pkgname-$pkgver"

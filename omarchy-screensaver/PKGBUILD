@@ -1,0 +1,53 @@
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs
+# pkgbuilds/omarchy-screensaver at a6f019cf, the version in Omarchy's stable
+# channel (1.3.1-1). New in Omarchy 4.6: in the base list, and migration
+# 1793108054 runs `omarchy-pkg-add omarchy-screensaver`, so without it every
+# later migration stops there. omarchy-launch-screensaver hands off to
+# /usr/lib/omarchy-screensaver/omarchy-screensaver.
+#
+# ppc64le: powerpc64le added to arch=(), nothing else. Rust on
+# smithay-client-toolkit/wayland-client and fontdue, with ttfx 0.5.1 pulled in
+# as a git crate; none of its 86 locked crates has a per-architecture build
+# script (no ring, no bindgen), and the binary's own source has no
+# target_arch code. ttfx's SSE/AVX/NEON kernels are behind
+# cfg(target_arch) with scalar paths, which is what powerpc64le compiles.
+# prepare()'s "$CARCH-unknown-linux-gnu" is powerpc64le-unknown-linux-gnu,
+# rustc's name for this target. pkgrel 1.1 sorts above their 1.
+#
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+
+pkgname=omarchy-screensaver
+pkgver=1.3.1
+pkgrel=1.1
+pkgdesc="Native Wayland screensaver for Omarchy"
+arch=('x86_64' 'aarch64' 'powerpc64le')
+url="https://github.com/omacom/omarchy-screensaver"
+license=('MIT')
+depends=('gcc-libs' 'glibc' 'libxkbcommon' 'fontconfig')
+makedepends=('cargo' 'pkgconf')
+options=('!debug')
+
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('7bd9b75abc4fea072f63dec3a8fc339eee282bd1aca148a27a979766b657ff61')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+
+  cargo fetch --locked --target "$CARCH-unknown-linux-gnu"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+
+  # omarchy-launch-screensaver in Omarchy hands off to this path.
+  install -Dm755 "target/release/omarchy-launch-screensaver" "$pkgdir/usr/lib/$pkgname/omarchy-screensaver"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+}
