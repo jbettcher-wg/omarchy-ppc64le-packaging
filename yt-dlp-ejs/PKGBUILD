@@ -1,9 +1,10 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 # Arch maintainer: Antonio Rojas <arojas@archlinux.org>
 #
-# yt-dlp's JavaScript challenge solver. yt-dlp 2026.10.26 pins
-# yt-dlp-ejs==0.8.0; without it YouTube's JS challenges go unsolved.
-# Imported from Arch, which runs it under deno.
+# yt-dlp's JavaScript challenge solver. yt-dlp 2026.12.06 pins
+# yt-dlp-ejs==0.9.0 and checks the solver scripts against that release's
+# hashes; without it YouTube's JS challenges go unsolved. Imported from Arch
+# (0.9.0-1), which runs it under deno. pkgrel 1.1 sorts above Arch's 1.
 #
 # ppc64le: the runtime is bun, not deno.
 #  - deno is Rust around V8 and has no ppc64le build anywhere we can reach.
@@ -17,16 +18,20 @@
 # interpreter with no JIT) is the fallback: swap the depend and the runtime in
 # yt-dlp's /etc/yt-dlp.conf.
 #
-# bun does the bundling too (bun install --frozen-lockfile against the repo's
-# bun.lock, then rollup), so node's V8 never minifies the solver either.
-# hatch_build.py takes the first of pnpm, deno, bun or npm on PATH, and bq's
-# sandbox carries the whole pool, pnpm included: the first build bundled with
-# pnpm. prepare() takes pnpm and deno out of that choice, and build() asserts
-# the result.
+# bun does the installing and bundling too (bun install --frozen-lockfile
+# against the repo's bun.lock, then esbuild through build.mjs run by bun), so
+# node's V8 never runs in the build either. esbuild itself is the
+# @esbuild/linux-ppc64 binary that bun.lock pins (0.28.2); it runs only at
+# build time and nothing of it is packaged. hatch_build.py otherwise takes
+# the first of esbuild/pnpm/deno/bun/node on PATH, and bq's sandbox carries
+# the whole pool, pnpm included: the 0.8.0 build first bundled with pnpm.
+# From 0.9.0 upstream reads EJS_BUILD_INSTALLER and EJS_BUILD_BUNDLER, so
+# build() names bun there (0.8.0 needed a sed in prepare()) and asserts the
+# commands it ran.
 
 pkgname=yt-dlp-ejs
-pkgver=0.8.0
-pkgrel=2
+pkgver=0.9.0
+pkgrel=1.1
 pkgdesc='External JavaScript for yt-dlp supporting many runtimes'
 arch=(any)
 url='https://github.com/yt-dlp/ejs'
@@ -41,26 +46,20 @@ makedepends=(git
 optdepends=('quickjs-ng: fallback runtime, with --js-runtimes quickjs in /etc/yt-dlp.conf')
 checkdepends=(python-pytest)
 source=(git+https://github.com/yt-dlp/ejs#tag=$pkgver)
-sha256sums=('90b1d3285609709ec364fbd97ab3344346f21e1649484bf163a2b5c12f660082')
-
-prepare() {
-  cd ejs
-  sed -i -e 's/if pnpm := shutil.which("pnpm"):/if pnpm := None:/' \
-         -e 's/elif deno := shutil.which("deno"):/elif deno := None:/' hatch_build.py
-  grep -qF 'if pnpm := None:' hatch_build.py && grep -qF 'elif deno := None:' hatch_build.py ||
-    { echo "yt-dlp-ejs: hatch_build.py changed; redo the bundler selection" >&2; return 1; }
-}
+sha256sums=('eb6ddc52153b5017106c9e1ec7873e37e22149a87805e2c9f1ce8223cc24ac12')
 
 build() {
   cd ejs
-  # hatch-vcs takes the version from git, and prepare()'s edit leaves the
-  # checkout dirty, which makes it 0.8.1.dev0+g<hash>.d<date> -- the version the
-  # solver scripts then report to yt-dlp. Name the release instead.
+  # hatch-vcs takes the version from git; a dirty checkout would make it
+  # <next>.dev0+g<hash>.d<date>, the version the solver scripts then report
+  # to yt-dlp. Name the release instead.
   export SETUPTOOLS_SCM_PRETEND_VERSION=$pkgver
+  export EJS_BUILD_INSTALLER=bun EJS_BUILD_BUNDLER=bun
   python -m build --wheel --no-isolation >"$srcdir/wheel.log" 2>&1 ||
     { cat "$srcdir/wheel.log"; return 1; }
   cat "$srcdir/wheel.log"
-  grep -q 'Building with bun' "$srcdir/wheel.log" ||
+  grep -q '^Install command: .*bun install --frozen-lockfile' "$srcdir/wheel.log" &&
+    grep -q '^Bundle command: .*bun --bun run build.mjs' "$srcdir/wheel.log" ||
     { echo "yt-dlp-ejs: the bundle was not built with bun" >&2; return 1; }
   [[ -f dist/yt_dlp_ejs-$pkgver-py3-none-any.whl ]] ||
     { echo "yt-dlp-ejs: the wheel is not version $pkgver:" dist/* >&2; return 1; }

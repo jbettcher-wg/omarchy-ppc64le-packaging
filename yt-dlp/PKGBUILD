@@ -3,13 +3,16 @@
 # Contributor: Stefan Tatschner <stefan@rumpelsepp.org>
 # Contributor: katt <magunasu.b97@gmail.com>
 #
-# Arch's source build (archlinux/packaging/packages/yt-dlp at e057c001,
-# 2026.10.26-1), via Arch POWER, at the version Omarchy's stable channel
-# ships.  Omarchy's own recipe (omacom/omarchy-pkgs pkgbuilds/yt-dlp at
-# a1734f98a962) is a different shape: it installs upstream's prebuilt zipapp,
-# which bundles yt-dlp-ejs, with depends=(python nodejs) and an
-# /etc/yt-dlp.conf of `--js-runtimes node`.  This recipe keeps building the
-# wheel from the release sdist.
+# Arch's source build (archlinux/packaging/packages/yt-dlp, tag
+# 2026.12.06-1), at the version Omarchy's stable channel ships
+# (2026.12.06-1); pkgrel 1.1 sorts above both. Omarchy's own recipe
+# (omacom/omarchy-pkgs pkgbuilds/yt-dlp) is a different shape: it installs
+# upstream's prebuilt zipapp, which bundles yt-dlp-ejs, with
+# depends=(python nodejs) and an /etc/yt-dlp.conf of `--js-runtimes node`.
+# This recipe keeps building the wheel from the release sdist.
+#
+# 2026.12.06 pins yt-dlp-ejs==0.9.0 and checks the solver scripts against
+# that release's hashes, so yt-dlp-ejs 0.9.0 must be in the pool first.
 #
 # One deliberate difference from Arch: the challenge solver runs under bun.
 # Arch's yt-dlp-ejs depends on deno, which has no ppc64le build; ours depends
@@ -18,8 +21,8 @@
 # deno by default.  The file is a backup, so local edits survive upgrades.
 
 pkgname=yt-dlp
-pkgver=2026.11.23
-pkgrel=1
+pkgver=2026.12.06
+pkgrel=1.1
 pkgdesc='A youtube-dl fork with additional features and fixes'
 arch=(any)
 url='https://github.com/yt-dlp/yt-dlp'
@@ -49,7 +52,7 @@ optdepends=('ffmpeg: for video post-processing'
             'python-secretstorage: For -cookies-from-browser to access the GNOME keyring while decrypting cookies of Chromium-based browsers')
 source=($pkgname-$pkgver.tar.gz::https://github.com/yt-dlp/yt-dlp/releases/download/$pkgver/yt-dlp.tar.gz
         yt-dlp.conf)
-sha256sums=('8f757547e94c723415fd82bb5da857d8e1b24be2e34218890dfaac134907723e'
+sha256sums=('cab73de8438ec1e56bd7bc50d7924e56cce46a75927cd58c5ea9ca8ad0676e4f'
             '24ede20a3709f3aeeab16711f767838657a79ecd571598ab3b84b5d6565268cc')
 backup=(etc/yt-dlp.conf)
 
