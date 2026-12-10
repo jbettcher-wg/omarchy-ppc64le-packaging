@@ -1,0 +1,67 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# Upstream maintainer: Omarchy <https://omarchy.org>
+#
+# Omarchy 4.6's hey-cli (Install > CLI > HEY, and migration 1795441383 for
+# anyone who had mise's hey-cli). Omarchy's recipe
+# (github.com/omacom/omarchy-pkgs, pkgbuilds/hey-cli, stable 1.14.0-2)
+# repackages 37signals' x86_64/aarch64 release binaries. 37signals publishes
+# the source (MIT, Go) and no ppc64le build, so this builds the same program
+# from the release tag, with the ldflags upstream's .goreleaser.yaml stamps.
+# The name, provides/conflicts and file layout follow Omarchy's recipe.
+#
+# ppc64le: built the way crush is in this tree (cgo, external PIE link with
+# the pool's flags, GOPPC64 from the pool, GOTOOLCHAIN=local). pkgrel stays
+# above Omarchy's, whose migrations compare versions.
+
+pkgname=hey-cli
+pkgver=1.14.0
+pkgrel=2.1
+_commit=4ae75720a491d58735da47c755dbea478fc55483
+pkgdesc="CLI for HEY email"
+arch=('powerpc64le')
+url="https://github.com/basecamp/hey-cli"
+license=('MIT')
+depends=('glibc')
+makedepends=('go>=2:1.27.0')
+provides=('hey')
+conflicts=('hey')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('729480abca7b166baa7c239a4c9b3f5d7f22bde5b82674486a83fc7abc1acd80')
+
+prepare() {
+  cd "${pkgname}-${pkgver}"
+  export GOTOOLCHAIN=local GOFLAGS="-mod=readonly -modcacherw"
+  go mod download
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  export GOTOOLCHAIN=local
+  export CGO_CPPFLAGS="${CPPFLAGS}" CGO_CFLAGS="${CFLAGS}" CGO_CXXFLAGS="${CXXFLAGS}" CGO_LDFLAGS="${LDFLAGS}"
+  export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
+  local _date
+  _date=$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)
+  local _v=github.com/basecamp/hey-cli/internal/version
+  go build -o hey -ldflags "-linkmode=external -s -w -buildid= \
+    -X ${_v}.Version=${pkgver} -X ${_v}.Commit=${_commit} -X ${_v}.Date=${_date}" \
+    ./cmd/hey
+  # The completions .goreleaser.yaml generates before each release.
+  mkdir -p completions
+  ./hey shell-completion generate bash >completions/hey.bash
+  ./hey shell-completion generate zsh >completions/_hey
+  ./hey shell-completion generate fish >completions/hey.fish
+  # The stamped version, read without touching the builder's home.
+  mkdir -p "${srcdir}/home"
+  [[ $(HOME="${srcdir}/home" ./hey version) == *"${pkgver}"* ]]
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  # As Omarchy's: no background update check; only an explicit `hey upgrade`
+  # looks for a newer release, so no wrapper.
+  install -Dm755 hey "${pkgdir}/usr/bin/hey"
+  install -Dm644 LICENSE.md "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE.md"
+  install -Dm644 completions/hey.bash "${pkgdir}/usr/share/bash-completion/completions/hey"
+  install -Dm644 completions/_hey "${pkgdir}/usr/share/zsh/site-functions/_hey"
+  install -Dm644 completions/hey.fish "${pkgdir}/usr/share/fish/vendor_completions.d/hey.fish"
+}

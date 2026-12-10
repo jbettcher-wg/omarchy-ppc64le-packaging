@@ -1,0 +1,79 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# Upstream maintainer: Omarchy <https://omarchy.org>
+#
+# Omarchy 4.6's basecamp-cli (Install > CLI > Basecamp, and migration
+# 1795441383 for anyone who had mise's basecamp). Omarchy's recipe
+# (github.com/omacom/omarchy-pkgs, pkgbuilds/basecamp-cli, stable 0.31.0-1)
+# repackages 37signals' x86_64/aarch64 release binaries. 37signals publishes
+# the source (MIT, Go) and no ppc64le build, so this builds the same program
+# from the release tag, with the ldflags upstream's .goreleaser.yaml stamps.
+# Everything else follows Omarchy's recipe: the name, provides/conflicts, the
+# /usr/lib layout and the wrapper that turns off the update check.
+#
+# ppc64le: built the way crush is in this tree. cgo and an external PIE link
+# pick up the pool's CFLAGS/LDFLAGS (upstream's CGO_ENABLED=0 static binary
+# is a release convenience, not a requirement). GOPPC64 is left to the pool's
+# makepkg.conf, and GOTOOLCHAIN=local keeps go from fetching Google's
+# toolchain when go.mod asks for a newer one: fail instead.
+# pkgrel stays above Omarchy's, whose migrations compare versions.
+
+pkgname=basecamp-cli
+pkgver=0.31.0
+pkgrel=1.1
+_commit=c496327e2fd08aac8ca2533f54a5ca04fb9d7f10
+pkgdesc="CLI for Basecamp project management"
+arch=('powerpc64le')
+url="https://github.com/basecamp/basecamp-cli"
+license=('MIT')
+depends=('glibc')
+makedepends=('go>=2:1.26.7')
+provides=('basecamp')
+conflicts=('basecamp' 'basecamp-bin')
+source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
+sha256sums=('ea62633df7d23584b91b3c20dd3d7dc417fe52c5fb079cd4df4b423184c23a08')
+
+prepare() {
+  cd "${pkgname}-${pkgver}"
+  export GOTOOLCHAIN=local GOFLAGS="-mod=readonly -modcacherw"
+  go mod download
+}
+
+build() {
+  cd "${pkgname}-${pkgver}"
+  export GOTOOLCHAIN=local
+  export CGO_CPPFLAGS="${CPPFLAGS}" CGO_CFLAGS="${CFLAGS}" CGO_CXXFLAGS="${CXXFLAGS}" CGO_LDFLAGS="${LDFLAGS}"
+  export GOFLAGS="-buildmode=pie -trimpath -mod=readonly -modcacherw"
+  local _date
+  _date=$(date -u -d "@${SOURCE_DATE_EPOCH}" +%Y-%m-%dT%H:%M:%SZ)
+  local _v=github.com/basecamp/basecamp-cli/internal/version
+  go build -o basecamp -ldflags "-linkmode=external -s -w -buildid= \
+    -X ${_v}.Version=${pkgver} -X ${_v}.Commit=${_commit} -X ${_v}.Date=${_date}" \
+    ./cmd/basecamp
+  # The completions .goreleaser.yaml generates before each release.
+  mkdir -p completions
+  ./basecamp completion bash >completions/basecamp.bash
+  ./basecamp completion zsh >completions/_basecamp
+  ./basecamp completion fish >completions/basecamp.fish
+  # The stamped version, read without touching the builder's home.
+  mkdir -p "${srcdir}/home"
+  [[ $(HOME="${srcdir}/home" BASECAMP_NO_UPDATE_CHECK=1 ./basecamp version) == *"${pkgver}"* ]]
+}
+
+package() {
+  cd "${pkgname}-${pkgver}"
+  install -Dm755 basecamp "${pkgdir}/usr/lib/${pkgname}/basecamp"
+  install -Dm644 MIT-LICENSE "${pkgdir}/usr/share/licenses/${pkgname}/MIT-LICENSE"
+  install -Dm644 completions/basecamp.bash "${pkgdir}/usr/share/bash-completion/completions/basecamp"
+  install -Dm644 completions/_basecamp "${pkgdir}/usr/share/zsh/site-functions/_basecamp"
+  install -Dm644 completions/basecamp.fish "${pkgdir}/usr/share/fish/vendor_completions.d/basecamp.fish"
+
+  # As Omarchy's: pacman updates this install, so skip the daily GitHub check
+  # that ends interactive commands with a notice to run `basecamp upgrade`.
+  install -dm755 "${pkgdir}/usr/bin"
+  cat >"${pkgdir}/usr/bin/basecamp" <<'WRAPPER'
+#!/bin/bash
+export BASECAMP_NO_UPDATE_CHECK=1
+exec /usr/lib/basecamp-cli/basecamp "$@"
+WRAPPER
+  chmod 755 "${pkgdir}/usr/bin/basecamp"
+}
