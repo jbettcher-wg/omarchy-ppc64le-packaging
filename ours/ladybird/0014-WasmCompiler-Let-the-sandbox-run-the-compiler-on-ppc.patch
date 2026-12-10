@@ -1,0 +1,32 @@
+From a7c9e349a4cdc1c2d923dd87cd01142a93adf2f2 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 23:25:51 -0600
+Subject: [PATCH 8/8] WasmCompiler: Let the sandbox run the compiler on ppc64le
+
+The service starts cranelift-compiler from inside its Landlock sandbox.
+Starting a dynamically linked program makes the kernel open the
+program's ELF interpreter for execution, so the sandbox has to grant
+that for the dynamic loader. The loader's path differs by
+architecture, and ppc64le's /lib64/ld64.so.2 was not listed: every
+compilation failed with "Permission denied", and WebAssembly silently
+stayed in the interpreter.
+---
+ Services/WasmCompiler/SandboxLinux.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Services/WasmCompiler/SandboxLinux.cpp b/Services/WasmCompiler/SandboxLinux.cpp
+index 1943400223..9d0e7593a5 100644
+--- a/Services/WasmCompiler/SandboxLinux.cpp
++++ b/Services/WasmCompiler/SandboxLinux.cpp
+@@ -27,6 +27,8 @@ ErrorOr<void> apply_sandbox()
+     TRY(Sandbox::add_landlock_path_if_exists(paths, "/lib/ld-linux-aarch64.so.1"sv, Sandbox::LandlockPath::Access::ReadAndExecute));
+ #elif ARCH(RISCV64)
+     TRY(Sandbox::add_landlock_path_if_exists(paths, "/lib/ld-linux-riscv64-lp64d.so.1"sv, Sandbox::LandlockPath::Access::ReadAndExecute));
++#elif ARCH(PPC64LE)
++    TRY(Sandbox::add_landlock_path_if_exists(paths, "/lib64/ld64.so.2"sv, Sandbox::LandlockPath::Access::ReadAndExecute));
+ #endif
+     TRY(Sandbox::add_landlock_path_if_exists(paths, "/lib"sv, Sandbox::LandlockPath::Access::ReadOnly));
+     TRY(Sandbox::add_landlock_path_if_exists(paths, "/lib64"sv, Sandbox::LandlockPath::Access::ReadOnly));
+-- 
+2.56.1
+

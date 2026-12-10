@@ -1,0 +1,1391 @@
+From c0982b5b5684b8ae5108fe972ad5f572b196c105 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:08:10 -0600
+Subject: [PATCH 5/6] cranelift: Run the runtests the ppc64 backend supports
+
+Add `powerpc64le` targets, with and without `has_isa_3_0`, to every file
+under `runtests` in which the backend can compile all functions. On a
+POWER9 host both lanes execute natively.
+
+The files left out use vectors, `i128`, `f16`/`f128`, atomics, tail
+calls, or one of a few scalar operations that are not lowered yet
+(`bswap`, `bitrev`, `cls`, overflow arithmetic, and saturating
+float-to-int conversions to 8 and 16 bits).
+---
+ cranelift/filetests/filetests/runtests/alias.clif               | 2 ++
+ cranelift/filetests/filetests/runtests/arithmetic-extends.clif  | 2 ++
+ cranelift/filetests/filetests/runtests/arithmetic.clif          | 2 ++
+ cranelift/filetests/filetests/runtests/bitcast.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/bitops.clif              | 2 ++
+ cranelift/filetests/filetests/runtests/bitselect.clif           | 2 ++
+ cranelift/filetests/filetests/runtests/bmask.clif               | 2 ++
+ cranelift/filetests/filetests/runtests/bnot.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/br.clif                  | 2 ++
+ cranelift/filetests/filetests/runtests/br_table.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/brif.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/call.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/call_indirect.clif       | 2 ++
+ cranelift/filetests/filetests/runtests/ceil.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/clz.clif                 | 2 ++
+ cranelift/filetests/filetests/runtests/const.clif               | 2 ++
+ cranelift/filetests/filetests/runtests/conversion.clif          | 2 ++
+ cranelift/filetests/filetests/runtests/ctz.clif                 | 2 ++
+ cranelift/filetests/filetests/runtests/div-checks.clif          | 2 ++
+ cranelift/filetests/filetests/runtests/extend.clif              | 2 ++
+ cranelift/filetests/filetests/runtests/f32const.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/f64const.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fabs.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/fadd.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-eq.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-ge.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-gt.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-le.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-lt.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-ne.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-one.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-ord.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-ueq.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-uge.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-ugt.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-ule.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-ult.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fcmp-uno.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fcopysign.clif           | 2 ++
+ cranelift/filetests/filetests/runtests/fdemote.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/fdiv.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/fibonacci.clif           | 2 ++
+ cranelift/filetests/filetests/runtests/floor.clif               | 2 ++
+ cranelift/filetests/filetests/runtests/fma.clif                 | 2 ++
+ cranelift/filetests/filetests/runtests/fmax-pseudo.clif         | 2 ++
+ cranelift/filetests/filetests/runtests/fmax.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/fmin-pseudo.clif         | 2 ++
+ cranelift/filetests/filetests/runtests/fmin.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/fmul.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/fneg.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/fpromote.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/fsub.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/global_value.clif        | 2 ++
+ cranelift/filetests/filetests/runtests/iabs.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-eq-imm.clif         | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-eq.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-ne.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-of-icmp.clif        | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-sge.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-sgt.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-sle.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-slt.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-uge.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-ugt.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-ule.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/icmp-ult.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/icmp.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/ineg.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/integer-minmax.clif      | 2 ++
+ cranelift/filetests/filetests/runtests/ireduce.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/issue-5498.clif          | 2 ++
+ cranelift/filetests/filetests/runtests/issue-5690.clif          | 2 ++
+ cranelift/filetests/filetests/runtests/issue-6859.clif          | 2 ++
+ cranelift/filetests/filetests/runtests/issue5839.clif           | 2 ++
+ cranelift/filetests/filetests/runtests/issue5952.clif           | 2 ++
+ cranelift/filetests/filetests/runtests/long-jump.clif           | 2 ++
+ cranelift/filetests/filetests/runtests/nearest.clif             | 2 ++
+ cranelift/filetests/filetests/runtests/or-and-y-with-not-y.clif | 2 ++
+ cranelift/filetests/filetests/runtests/popcnt.clif              | 2 ++
+ cranelift/filetests/filetests/runtests/rotl.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/rotr.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/select-float.clif        | 2 ++
+ cranelift/filetests/filetests/runtests/select.clif              | 2 ++
+ cranelift/filetests/filetests/runtests/shift-right-left.clif    | 2 ++
+ cranelift/filetests/filetests/runtests/shifts.clif              | 2 ++
+ cranelift/filetests/filetests/runtests/smulhi-aarch64.clif      | 2 ++
+ cranelift/filetests/filetests/runtests/smulhi.clif              | 2 ++
+ cranelift/filetests/filetests/runtests/spill-reload.clif        | 2 ++
+ cranelift/filetests/filetests/runtests/sqrt.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/srem.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/stack-addr-64.clif       | 2 ++
+ cranelift/filetests/filetests/runtests/stack.clif               | 2 ++
+ cranelift/filetests/filetests/runtests/trunc.clif               | 2 ++
+ cranelift/filetests/filetests/runtests/umulhi.clif              | 2 ++
+ cranelift/filetests/filetests/runtests/urem.clif                | 2 ++
+ cranelift/filetests/filetests/runtests/x64-bmi1.clif            | 2 ++
+ cranelift/filetests/filetests/runtests/x64-bmi2.clif            | 2 ++
+ .../filetests/filetests/runtests/x64-xmm-mem-align-bug.clif     | 2 ++
+ 98 files changed, 196 insertions(+)
+
+diff --git a/cranelift/filetests/filetests/runtests/alias.clif b/cranelift/filetests/filetests/runtests/alias.clif
+index be80713ad..67e7c1f57 100644
+--- a/cranelift/filetests/filetests/runtests/alias.clif
++++ b/cranelift/filetests/filetests/runtests/alias.clif
+@@ -8,6 +8,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %alias(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/arithmetic-extends.clif b/cranelift/filetests/filetests/runtests/arithmetic-extends.clif
+index 8249483b7..e07d133b9 100644
+--- a/cranelift/filetests/filetests/runtests/arithmetic-extends.clif
++++ b/cranelift/filetests/filetests/runtests/arithmetic-extends.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ ;; Various runtests intended to target the instructions encoded by the RISC-V `Zba` Extension
+ ;; Although other targets may also benefit from these tests and may implement similar optimizations
+diff --git a/cranelift/filetests/filetests/runtests/arithmetic.clif b/cranelift/filetests/filetests/runtests/arithmetic.clif
+index 79674e03a..64148f221 100644
+--- a/cranelift/filetests/filetests/runtests/arithmetic.clif
++++ b/cranelift/filetests/filetests/runtests/arithmetic.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %add_i64(i64, i64) -> i64 {
+ block0(v0: i64,v1: i64):
+diff --git a/cranelift/filetests/filetests/runtests/bitcast.clif b/cranelift/filetests/filetests/runtests/bitcast.clif
+index 117e630db..301907dcc 100644
+--- a/cranelift/filetests/filetests/runtests/bitcast.clif
++++ b/cranelift/filetests/filetests/runtests/bitcast.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %bitcast_if32(i32) -> f32 {
+ block0(v0: i32):
+diff --git a/cranelift/filetests/filetests/runtests/bitops.clif b/cranelift/filetests/filetests/runtests/bitops.clif
+index f33cf2669..78085fff2 100644
+--- a/cranelift/filetests/filetests/runtests/bitops.clif
++++ b/cranelift/filetests/filetests/runtests/bitops.clif
+@@ -22,6 +22,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %bnot_band() -> i8 {
+ block0:
+diff --git a/cranelift/filetests/filetests/runtests/bitselect.clif b/cranelift/filetests/filetests/runtests/bitselect.clif
+index b76781a73..baad799c2 100644
+--- a/cranelift/filetests/filetests/runtests/bitselect.clif
++++ b/cranelift/filetests/filetests/runtests/bitselect.clif
+@@ -13,6 +13,8 @@ target s390x
+ target s390x has_mie2
+ target riscv64
+ target x86_64
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %bitselect_i8(i8, i8, i8) -> i8 {
+ block0(v0: i8, v1: i8, v2: i8):
+diff --git a/cranelift/filetests/filetests/runtests/bmask.clif b/cranelift/filetests/filetests/runtests/bmask.clif
+index 01417d9fe..2bc930913 100644
+--- a/cranelift/filetests/filetests/runtests/bmask.clif
++++ b/cranelift/filetests/filetests/runtests/bmask.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %bmask_i64_i64(i64) -> i64 {
+ block0(v0: i64):
+diff --git a/cranelift/filetests/filetests/runtests/bnot.clif b/cranelift/filetests/filetests/runtests/bnot.clif
+index 1ad506248..b43a8e662 100644
+--- a/cranelift/filetests/filetests/runtests/bnot.clif
++++ b/cranelift/filetests/filetests/runtests/bnot.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %bnot_i8(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/br.clif b/cranelift/filetests/filetests/runtests/br.clif
+index 7308c78bf..c5b4e6ca4 100644
+--- a/cranelift/filetests/filetests/runtests/br.clif
++++ b/cranelift/filetests/filetests/runtests/br.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %jump() -> i8 {
+ block0:
+diff --git a/cranelift/filetests/filetests/runtests/br_table.clif b/cranelift/filetests/filetests/runtests/br_table.clif
+index 855f67f6e..12e9d7c1b 100644
+--- a/cranelift/filetests/filetests/runtests/br_table.clif
++++ b/cranelift/filetests/filetests/runtests/br_table.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %br_table_i32(i32) -> i32 {
+ block0(v0: i32):
+diff --git a/cranelift/filetests/filetests/runtests/brif.clif b/cranelift/filetests/filetests/runtests/brif.clif
+index 54dea5ee6..5b5b78edf 100644
+--- a/cranelift/filetests/filetests/runtests/brif.clif
++++ b/cranelift/filetests/filetests/runtests/brif.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %brif_value(i8) -> i64 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/call.clif b/cranelift/filetests/filetests/runtests/call.clif
+index d435d48c6..bd93592f9 100644
+--- a/cranelift/filetests/filetests/runtests/call.clif
++++ b/cranelift/filetests/filetests/runtests/call.clif
+@@ -7,6 +7,8 @@ target aarch64 has_pauth sign_return_address
+ target s390x
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %callee_i64(i64) -> i64 {
+diff --git a/cranelift/filetests/filetests/runtests/call_indirect.clif b/cranelift/filetests/filetests/runtests/call_indirect.clif
+index 1973c0dfb..5e2c834d0 100644
+--- a/cranelift/filetests/filetests/runtests/call_indirect.clif
++++ b/cranelift/filetests/filetests/runtests/call_indirect.clif
+@@ -7,6 +7,8 @@ target aarch64 has_pauth sign_return_address
+ target s390x
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %callee_indirect(i64) -> i64 {
+diff --git a/cranelift/filetests/filetests/runtests/ceil.clif b/cranelift/filetests/filetests/runtests/ceil.clif
+index ddb5d6cd1..734780275 100644
+--- a/cranelift/filetests/filetests/runtests/ceil.clif
++++ b/cranelift/filetests/filetests/runtests/ceil.clif
+@@ -13,6 +13,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %ceil_f32(f32) -> f32 {
+ block0(v0: f32):
+diff --git a/cranelift/filetests/filetests/runtests/clz.clif b/cranelift/filetests/filetests/runtests/clz.clif
+index 5ed66600e..7015431ba 100644
+--- a/cranelift/filetests/filetests/runtests/clz.clif
++++ b/cranelift/filetests/filetests/runtests/clz.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %clz_i8(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/const.clif b/cranelift/filetests/filetests/runtests/const.clif
+index 451c4e03d..0437e929d 100644
+--- a/cranelift/filetests/filetests/runtests/const.clif
++++ b/cranelift/filetests/filetests/runtests/const.clif
+@@ -8,6 +8,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %i8_iconst_0() -> i8 {
+ block0:
+diff --git a/cranelift/filetests/filetests/runtests/conversion.clif b/cranelift/filetests/filetests/runtests/conversion.clif
+index e6b717bfe..7d31a0e70 100644
+--- a/cranelift/filetests/filetests/runtests/conversion.clif
++++ b/cranelift/filetests/filetests/runtests/conversion.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %f32_to_i32(f32) -> i32 {
+ block0(v0: f32):
+diff --git a/cranelift/filetests/filetests/runtests/ctz.clif b/cranelift/filetests/filetests/runtests/ctz.clif
+index 42d33a988..e72740c25 100644
+--- a/cranelift/filetests/filetests/runtests/ctz.clif
++++ b/cranelift/filetests/filetests/runtests/ctz.clif
+@@ -12,6 +12,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %ctz_i8(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/div-checks.clif b/cranelift/filetests/filetests/runtests/div-checks.clif
+index fc1dc9b12..510ab50df 100644
+--- a/cranelift/filetests/filetests/runtests/div-checks.clif
++++ b/cranelift/filetests/filetests/runtests/div-checks.clif
+@@ -8,6 +8,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/extend.clif b/cranelift/filetests/filetests/runtests/extend.clif
+index f13a2efc6..818ace804 100644
+--- a/cranelift/filetests/filetests/runtests/extend.clif
++++ b/cranelift/filetests/filetests/runtests/extend.clif
+@@ -12,6 +12,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ ;;;; basic uextend
+ 
+diff --git a/cranelift/filetests/filetests/runtests/f32const.clif b/cranelift/filetests/filetests/runtests/f32const.clif
+index b88f34ca0..1a3225bd5 100644
+--- a/cranelift/filetests/filetests/runtests/f32const.clif
++++ b/cranelift/filetests/filetests/runtests/f32const.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ ;; These values are special for RISC-V since it has a dedicated
+diff --git a/cranelift/filetests/filetests/runtests/f64const.clif b/cranelift/filetests/filetests/runtests/f64const.clif
+index 07b050300..2a06725e8 100644
+--- a/cranelift/filetests/filetests/runtests/f64const.clif
++++ b/cranelift/filetests/filetests/runtests/f64const.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ ;; These values are special for RISC-V since it has a dedicated
+diff --git a/cranelift/filetests/filetests/runtests/fabs.clif b/cranelift/filetests/filetests/runtests/fabs.clif
+index 0fda48787..7d338934f 100644
+--- a/cranelift/filetests/filetests/runtests/fabs.clif
++++ b/cranelift/filetests/filetests/runtests/fabs.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fabs_f32(f32) -> f32 {
+ block0(v0: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fadd.clif b/cranelift/filetests/filetests/runtests/fadd.clif
+index c82229c1b..db2b3d772 100644
+--- a/cranelift/filetests/filetests/runtests/fadd.clif
++++ b/cranelift/filetests/filetests/runtests/fadd.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fadd_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-eq.clif b/cranelift/filetests/filetests/runtests/fcmp-eq.clif
+index d82cd3e30..847a74eae 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-eq.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-eq.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_eq_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-ge.clif b/cranelift/filetests/filetests/runtests/fcmp-ge.clif
+index dfdfd6a5f..b46929979 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-ge.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-ge.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_ge_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-gt.clif b/cranelift/filetests/filetests/runtests/fcmp-gt.clif
+index 450148921..92f21a70e 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-gt.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-gt.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_gt_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-le.clif b/cranelift/filetests/filetests/runtests/fcmp-le.clif
+index 0d9a37017..15874f88c 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-le.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-le.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_le_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-lt.clif b/cranelift/filetests/filetests/runtests/fcmp-lt.clif
+index dd1aa6f5c..da2024ca1 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-lt.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-lt.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_lt_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-ne.clif b/cranelift/filetests/filetests/runtests/fcmp-ne.clif
+index ef92a76bc..25d74c383 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-ne.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-ne.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_ne_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-one.clif b/cranelift/filetests/filetests/runtests/fcmp-one.clif
+index d34a8e27c..a7fcca334 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-one.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-one.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_one_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-ord.clif b/cranelift/filetests/filetests/runtests/fcmp-ord.clif
+index 907fd14bc..5eaad72f9 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-ord.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-ord.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_ord_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-ueq.clif b/cranelift/filetests/filetests/runtests/fcmp-ueq.clif
+index 6d7f3a936..58beaf94a 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-ueq.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-ueq.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_ueq_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-uge.clif b/cranelift/filetests/filetests/runtests/fcmp-uge.clif
+index 3348771ae..955978e95 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-uge.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-uge.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_uge_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-ugt.clif b/cranelift/filetests/filetests/runtests/fcmp-ugt.clif
+index 0775aac63..9bf5fd150 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-ugt.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-ugt.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_ugt_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-ule.clif b/cranelift/filetests/filetests/runtests/fcmp-ule.clif
+index 55a24c217..d66b8c96e 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-ule.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-ule.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_ule_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-ult.clif b/cranelift/filetests/filetests/runtests/fcmp-ult.clif
+index bf05e8db8..4023df5c0 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-ult.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-ult.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcmp_ult_f32(f32, f32) -> i8 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fcmp-uno.clif b/cranelift/filetests/filetests/runtests/fcmp-uno.clif
+index f4e1995a4..ba6a5708b 100644
+--- a/cranelift/filetests/filetests/runtests/fcmp-uno.clif
++++ b/cranelift/filetests/filetests/runtests/fcmp-uno.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %fcmp_uno_f32(f32, f32) -> i8 {
+diff --git a/cranelift/filetests/filetests/runtests/fcopysign.clif b/cranelift/filetests/filetests/runtests/fcopysign.clif
+index 670cfdf38..8937c97c3 100644
+--- a/cranelift/filetests/filetests/runtests/fcopysign.clif
++++ b/cranelift/filetests/filetests/runtests/fcopysign.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fcopysign_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fdemote.clif b/cranelift/filetests/filetests/runtests/fdemote.clif
+index 74bc4c9cb..c7a8a46fa 100644
+--- a/cranelift/filetests/filetests/runtests/fdemote.clif
++++ b/cranelift/filetests/filetests/runtests/fdemote.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %fdemote(f64) -> f32 {
+diff --git a/cranelift/filetests/filetests/runtests/fdiv.clif b/cranelift/filetests/filetests/runtests/fdiv.clif
+index 7f278c7f4..a2cdd2a4f 100644
+--- a/cranelift/filetests/filetests/runtests/fdiv.clif
++++ b/cranelift/filetests/filetests/runtests/fdiv.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fdiv_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fibonacci.clif b/cranelift/filetests/filetests/runtests/fibonacci.clif
+index 9344fd102..39fa99fb9 100644
+--- a/cranelift/filetests/filetests/runtests/fibonacci.clif
++++ b/cranelift/filetests/filetests/runtests/fibonacci.clif
+@@ -7,6 +7,8 @@ target aarch64 has_pauth sign_return_address
+ target s390x
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ ; A non-recursive fibonacci implementation.
+ function %fibonacci(i32) -> i32 {
+diff --git a/cranelift/filetests/filetests/runtests/floor.clif b/cranelift/filetests/filetests/runtests/floor.clif
+index 8c79f93a8..c9d827cc8 100644
+--- a/cranelift/filetests/filetests/runtests/floor.clif
++++ b/cranelift/filetests/filetests/runtests/floor.clif
+@@ -13,6 +13,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %floor_f32(f32) -> f32 {
+ block0(v0: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fma.clif b/cranelift/filetests/filetests/runtests/fma.clif
+index c2638595a..0189061c4 100644
+--- a/cranelift/filetests/filetests/runtests/fma.clif
++++ b/cranelift/filetests/filetests/runtests/fma.clif
+@@ -6,6 +6,8 @@ target x86_64 has_avx has_fma
+ target x86_64 has_avx=false has_fma=false
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fma_f32(f32, f32, f32) -> f32 {
+ block0(v0: f32, v1: f32, v2: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fmax-pseudo.clif b/cranelift/filetests/filetests/runtests/fmax-pseudo.clif
+index d54e86220..484ff4140 100644
+--- a/cranelift/filetests/filetests/runtests/fmax-pseudo.clif
++++ b/cranelift/filetests/filetests/runtests/fmax-pseudo.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fmax_p_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fmax.clif b/cranelift/filetests/filetests/runtests/fmax.clif
+index ad0a82177..94cc1e332 100644
+--- a/cranelift/filetests/filetests/runtests/fmax.clif
++++ b/cranelift/filetests/filetests/runtests/fmax.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fmax_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fmin-pseudo.clif b/cranelift/filetests/filetests/runtests/fmin-pseudo.clif
+index f1b52b1c8..d5979d399 100644
+--- a/cranelift/filetests/filetests/runtests/fmin-pseudo.clif
++++ b/cranelift/filetests/filetests/runtests/fmin-pseudo.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fmin_p_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fmin.clif b/cranelift/filetests/filetests/runtests/fmin.clif
+index c58b7d481..af2cc6927 100644
+--- a/cranelift/filetests/filetests/runtests/fmin.clif
++++ b/cranelift/filetests/filetests/runtests/fmin.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fmin_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fmul.clif b/cranelift/filetests/filetests/runtests/fmul.clif
+index 230c7e859..635b547de 100644
+--- a/cranelift/filetests/filetests/runtests/fmul.clif
++++ b/cranelift/filetests/filetests/runtests/fmul.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fmul_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fneg.clif b/cranelift/filetests/filetests/runtests/fneg.clif
+index b16eb1ebf..388f906d5 100644
+--- a/cranelift/filetests/filetests/runtests/fneg.clif
++++ b/cranelift/filetests/filetests/runtests/fneg.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fneg_f32(f32) -> f32 {
+ block0(v0: f32):
+diff --git a/cranelift/filetests/filetests/runtests/fpromote.clif b/cranelift/filetests/filetests/runtests/fpromote.clif
+index 37ba3970e..f95cf9e2e 100644
+--- a/cranelift/filetests/filetests/runtests/fpromote.clif
++++ b/cranelift/filetests/filetests/runtests/fpromote.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %fpromote(f32) -> f64 {
+diff --git a/cranelift/filetests/filetests/runtests/fsub.clif b/cranelift/filetests/filetests/runtests/fsub.clif
+index 1f592cc00..0116db36f 100644
+--- a/cranelift/filetests/filetests/runtests/fsub.clif
++++ b/cranelift/filetests/filetests/runtests/fsub.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %fsub_f32(f32, f32) -> f32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/global_value.clif b/cranelift/filetests/filetests/runtests/global_value.clif
+index 25da63b76..157e05ae7 100644
+--- a/cranelift/filetests/filetests/runtests/global_value.clif
++++ b/cranelift/filetests/filetests/runtests/global_value.clif
+@@ -5,6 +5,8 @@ target s390x
+ target aarch64
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ 
+diff --git a/cranelift/filetests/filetests/runtests/iabs.clif b/cranelift/filetests/filetests/runtests/iabs.clif
+index f227ac55b..dbf9ca712 100644
+--- a/cranelift/filetests/filetests/runtests/iabs.clif
++++ b/cranelift/filetests/filetests/runtests/iabs.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %iabs_i8(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-eq-imm.clif b/cranelift/filetests/filetests/runtests/icmp-eq-imm.clif
+index ac72db1a8..aa98f4286 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-eq-imm.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-eq-imm.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %icmp_imm_eq_i8(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-eq.clif b/cranelift/filetests/filetests/runtests/icmp-eq.clif
+index b4e15b8d2..0f513772a 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-eq.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-eq.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %icmp_eq_i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-ne.clif b/cranelift/filetests/filetests/runtests/icmp-ne.clif
+index bd363bc07..13348c52d 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-ne.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-ne.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %icmp_ne_i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-of-icmp.clif b/cranelift/filetests/filetests/runtests/icmp-of-icmp.clif
+index f09994170..572717b8f 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-of-icmp.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-of-icmp.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %eq_eq_zero(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-sge.clif b/cranelift/filetests/filetests/runtests/icmp-sge.clif
+index 8175811cd..3baf99b14 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-sge.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-sge.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %icmp_sge_i8(i8, i8) -> i8 {
+diff --git a/cranelift/filetests/filetests/runtests/icmp-sgt.clif b/cranelift/filetests/filetests/runtests/icmp-sgt.clif
+index fb113a7b5..bf6b10bff 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-sgt.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-sgt.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %icmp_sgt_i8(i8, i8) -> i8 {
+diff --git a/cranelift/filetests/filetests/runtests/icmp-sle.clif b/cranelift/filetests/filetests/runtests/icmp-sle.clif
+index 4e65199a7..6d85b1085 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-sle.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-sle.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %icmp_sle_i8(i8, i8) -> i8 {
+diff --git a/cranelift/filetests/filetests/runtests/icmp-slt.clif b/cranelift/filetests/filetests/runtests/icmp-slt.clif
+index 75d7c33e5..ec18a042b 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-slt.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-slt.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %icmp_slt_i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-uge.clif b/cranelift/filetests/filetests/runtests/icmp-uge.clif
+index 0af1097c5..6745807b7 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-uge.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-uge.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %icmp_uge_i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-ugt.clif b/cranelift/filetests/filetests/runtests/icmp-ugt.clif
+index 2b1aa6e81..fc8d9b7c9 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-ugt.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-ugt.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %icmp_ugt_i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-ule.clif b/cranelift/filetests/filetests/runtests/icmp-ule.clif
+index c3f949cfe..b1e0c5a7f 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-ule.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-ule.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %icmp_ule_i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp-ult.clif b/cranelift/filetests/filetests/runtests/icmp-ult.clif
+index 53bea0064..8ae6dea79 100644
+--- a/cranelift/filetests/filetests/runtests/icmp-ult.clif
++++ b/cranelift/filetests/filetests/runtests/icmp-ult.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %icmp_ult_i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/icmp.clif b/cranelift/filetests/filetests/runtests/icmp.clif
+index 8fe798068..b638a536a 100644
+--- a/cranelift/filetests/filetests/runtests/icmp.clif
++++ b/cranelift/filetests/filetests/runtests/icmp.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ ; This test is also a regression test for aarch64.
+ ; We were not correctly handling the fact that the rhs constant value
+diff --git a/cranelift/filetests/filetests/runtests/ineg.clif b/cranelift/filetests/filetests/runtests/ineg.clif
+index 6500a532d..3cfd5f705 100644
+--- a/cranelift/filetests/filetests/runtests/ineg.clif
++++ b/cranelift/filetests/filetests/runtests/ineg.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %ineg_i8(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/integer-minmax.clif b/cranelift/filetests/filetests/runtests/integer-minmax.clif
+index a09b9aa3b..28c0cca70 100644
+--- a/cranelift/filetests/filetests/runtests/integer-minmax.clif
++++ b/cranelift/filetests/filetests/runtests/integer-minmax.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ ; sort three signed i8s with smin and smax only
+diff --git a/cranelift/filetests/filetests/runtests/ireduce.clif b/cranelift/filetests/filetests/runtests/ireduce.clif
+index 1db35bd39..2e7971864 100644
+--- a/cranelift/filetests/filetests/runtests/ireduce.clif
++++ b/cranelift/filetests/filetests/runtests/ireduce.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %ireduce_i16_i8(i16) -> i8 {
+ block0(v0: i16):
+diff --git a/cranelift/filetests/filetests/runtests/issue-5498.clif b/cranelift/filetests/filetests/runtests/issue-5498.clif
+index 05904d4c6..144b5603d 100644
+--- a/cranelift/filetests/filetests/runtests/issue-5498.clif
++++ b/cranelift/filetests/filetests/runtests/issue-5498.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %a(i16, i8) -> i16 {
+ block0(v0: i16, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/issue-5690.clif b/cranelift/filetests/filetests/runtests/issue-5690.clif
+index b2729924c..5612480a4 100644
+--- a/cranelift/filetests/filetests/runtests/issue-5690.clif
++++ b/cranelift/filetests/filetests/runtests/issue-5690.clif
+@@ -11,6 +11,8 @@ target aarch64
+ target x86_64
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %u1() -> i64 sext, f64, i8, i8 sext, i8 sext system_v {
+ block0:
+diff --git a/cranelift/filetests/filetests/runtests/issue-6859.clif b/cranelift/filetests/filetests/runtests/issue-6859.clif
+index 6354f6d42..66e7f302d 100644
+--- a/cranelift/filetests/filetests/runtests/issue-6859.clif
++++ b/cranelift/filetests/filetests/runtests/issue-6859.clif
+@@ -7,6 +7,8 @@ target aarch64
+ target s390x
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %a(f32, f32) -> f32 fast {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/issue5839.clif b/cranelift/filetests/filetests/runtests/issue5839.clif
+index 5d44fa16f..71ffbc7ab 100644
+--- a/cranelift/filetests/filetests/runtests/issue5839.clif
++++ b/cranelift/filetests/filetests/runtests/issue5839.clif
+@@ -6,6 +6,8 @@ target s390x
+ target x86_64
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %a(i8, i8) -> i32 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/issue5952.clif b/cranelift/filetests/filetests/runtests/issue5952.clif
+index 7e29ba668..bbe251cf2 100644
+--- a/cranelift/filetests/filetests/runtests/issue5952.clif
++++ b/cranelift/filetests/filetests/runtests/issue5952.clif
+@@ -5,6 +5,8 @@ target x86_64
+ target s390x
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %a(i16 uext) -> f32 {
+ block0(v0: i16):
+diff --git a/cranelift/filetests/filetests/runtests/long-jump.clif b/cranelift/filetests/filetests/runtests/long-jump.clif
+index 6c1462b4a..e77fb8bf8 100644
+--- a/cranelift/filetests/filetests/runtests/long-jump.clif
++++ b/cranelift/filetests/filetests/runtests/long-jump.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %a(i16) -> i16 {
+ block0(v0: i16):
+diff --git a/cranelift/filetests/filetests/runtests/nearest.clif b/cranelift/filetests/filetests/runtests/nearest.clif
+index 0b8e48cc2..f444e1c6d 100644
+--- a/cranelift/filetests/filetests/runtests/nearest.clif
++++ b/cranelift/filetests/filetests/runtests/nearest.clif
+@@ -13,6 +13,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %nearest_f32(f32) -> f32 {
+ block0(v0: f32):
+diff --git a/cranelift/filetests/filetests/runtests/or-and-y-with-not-y.clif b/cranelift/filetests/filetests/runtests/or-and-y-with-not-y.clif
+index d43210134..3970c3e38 100644
+--- a/cranelift/filetests/filetests/runtests/or-and-y-with-not-y.clif
++++ b/cranelift/filetests/filetests/runtests/or-and-y-with-not-y.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %or_and_y_with_not_y(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/popcnt.clif b/cranelift/filetests/filetests/runtests/popcnt.clif
+index b4e4ead77..4adda4bf5 100644
+--- a/cranelift/filetests/filetests/runtests/popcnt.clif
++++ b/cranelift/filetests/filetests/runtests/popcnt.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %popcnt_i8(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/rotl.clif b/cranelift/filetests/filetests/runtests/rotl.clif
+index 1aad67cec..fe53bfea3 100644
+--- a/cranelift/filetests/filetests/runtests/rotl.clif
++++ b/cranelift/filetests/filetests/runtests/rotl.clif
+@@ -6,6 +6,8 @@ target x86_64 has_bmi2
+ target s390x
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %rotl_i64_i64(i64, i64) -> i64 {
+ block0(v0: i64, v1: i64):
+diff --git a/cranelift/filetests/filetests/runtests/rotr.clif b/cranelift/filetests/filetests/runtests/rotr.clif
+index 2065f0220..e87bb2c4a 100644
+--- a/cranelift/filetests/filetests/runtests/rotr.clif
++++ b/cranelift/filetests/filetests/runtests/rotr.clif
+@@ -6,6 +6,8 @@ target x86_64 has_bmi2
+ target s390x
+ target riscv64
+ target riscv64 has_c has_zcb
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %rotr_i64_i64(i64, i64) -> i64 {
+diff --git a/cranelift/filetests/filetests/runtests/select-float.clif b/cranelift/filetests/filetests/runtests/select-float.clif
+index 08a43934e..d9d7110df 100644
+--- a/cranelift/filetests/filetests/runtests/select-float.clif
++++ b/cranelift/filetests/filetests/runtests/select-float.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %select_icmp_i8_f32(i8, f32, f32) -> f32 {
+ block0(v0: i8, v1: f32, v2: f32):
+diff --git a/cranelift/filetests/filetests/runtests/select.clif b/cranelift/filetests/filetests/runtests/select.clif
+index 6966d29f1..9a6bb403b 100644
+--- a/cranelift/filetests/filetests/runtests/select.clif
++++ b/cranelift/filetests/filetests/runtests/select.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %select_eq_f32(f32, f32) -> i32 {
+ block0(v0: f32, v1: f32):
+diff --git a/cranelift/filetests/filetests/runtests/shift-right-left.clif b/cranelift/filetests/filetests/runtests/shift-right-left.clif
+index 69af30b75..67df6b41a 100644
+--- a/cranelift/filetests/filetests/runtests/shift-right-left.clif
++++ b/cranelift/filetests/filetests/runtests/shift-right-left.clif
+@@ -12,6 +12,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %unsigned_shift_right_shift_left_i8(i8) -> i8 {
+ block0(v0: i8):
+diff --git a/cranelift/filetests/filetests/runtests/shifts.clif b/cranelift/filetests/filetests/runtests/shifts.clif
+index da0817f85..d2aaa8710 100644
+--- a/cranelift/filetests/filetests/runtests/shifts.clif
++++ b/cranelift/filetests/filetests/runtests/shifts.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %ishl_i64_i64(i64, i64) -> i64 {
+ block0(v0: i64, v1: i64):
+diff --git a/cranelift/filetests/filetests/runtests/smulhi-aarch64.clif b/cranelift/filetests/filetests/runtests/smulhi-aarch64.clif
+index ee5222565..dbe4c3df6 100644
+--- a/cranelift/filetests/filetests/runtests/smulhi-aarch64.clif
++++ b/cranelift/filetests/filetests/runtests/smulhi-aarch64.clif
+@@ -4,6 +4,8 @@ target aarch64
+ target riscv64
+ target riscv64 has_c has_zcb
+ target s390x
++target powerpc64le
++target powerpc64le has_isa_3_0
+ ; x86_64 backend only supports `i16`, `i32`, and `i64` types.
+ 
+ function %smulhi_i8(i8, i8) -> i8 {
+diff --git a/cranelift/filetests/filetests/runtests/smulhi.clif b/cranelift/filetests/filetests/runtests/smulhi.clif
+index b5d0790be..7595b335d 100644
+--- a/cranelift/filetests/filetests/runtests/smulhi.clif
++++ b/cranelift/filetests/filetests/runtests/smulhi.clif
+@@ -12,6 +12,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ 
+ function %smulhi_i8(i8, i8) -> i8 {
+diff --git a/cranelift/filetests/filetests/runtests/spill-reload.clif b/cranelift/filetests/filetests/runtests/spill-reload.clif
+index 9f671fcf7..aba7fea50 100644
+--- a/cranelift/filetests/filetests/runtests/spill-reload.clif
++++ b/cranelift/filetests/filetests/runtests/spill-reload.clif
+@@ -8,6 +8,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %f(i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32, i32) -> i64 {
+ block0(v0: i32, v1: i32, v2: i32, v3: i32, v4: i32, v5: i32, v6: i32, v7: i32, v8: i32, v9: i32, v10: i32, v11: i32, v12: i32, v13: i32, v14: i32, v15: i32, v16: i32, v17: i32, v18: i32, v19: i32):
+diff --git a/cranelift/filetests/filetests/runtests/sqrt.clif b/cranelift/filetests/filetests/runtests/sqrt.clif
+index 90c8b7639..2f5daffb7 100644
+--- a/cranelift/filetests/filetests/runtests/sqrt.clif
++++ b/cranelift/filetests/filetests/runtests/sqrt.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %sqrt_f32(f32) -> f32 {
+ block0(v0: f32):
+diff --git a/cranelift/filetests/filetests/runtests/srem.clif b/cranelift/filetests/filetests/runtests/srem.clif
+index 38eca30e1..216165386 100644
+--- a/cranelift/filetests/filetests/runtests/srem.clif
++++ b/cranelift/filetests/filetests/runtests/srem.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %srem_i64(i64, i64) -> i64 {
+ block0(v0: i64,v1: i64):
+diff --git a/cranelift/filetests/filetests/runtests/stack-addr-64.clif b/cranelift/filetests/filetests/runtests/stack-addr-64.clif
+index 902be9c0b..53471788d 100644
+--- a/cranelift/filetests/filetests/runtests/stack-addr-64.clif
++++ b/cranelift/filetests/filetests/runtests/stack-addr-64.clif
+@@ -7,6 +7,8 @@ target riscv64
+ target riscv64 has_c has_zcb
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %stack_addr_iadd(i64) -> i8 {
+     ss0 = explicit_slot 16
+diff --git a/cranelift/filetests/filetests/runtests/stack.clif b/cranelift/filetests/filetests/runtests/stack.clif
+index e7dc0a88b..50a19610d 100644
+--- a/cranelift/filetests/filetests/runtests/stack.clif
++++ b/cranelift/filetests/filetests/runtests/stack.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %stack_simple(i64) -> i64 {
+     ss0 = explicit_slot 8
+diff --git a/cranelift/filetests/filetests/runtests/trunc.clif b/cranelift/filetests/filetests/runtests/trunc.clif
+index a688f4c8d..698ac0fdd 100644
+--- a/cranelift/filetests/filetests/runtests/trunc.clif
++++ b/cranelift/filetests/filetests/runtests/trunc.clif
+@@ -13,6 +13,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %trunc_f32(f32) -> f32 {
+ block0(v0: f32):
+diff --git a/cranelift/filetests/filetests/runtests/umulhi.clif b/cranelift/filetests/filetests/runtests/umulhi.clif
+index 6aca3d240..4b16b6fe9 100644
+--- a/cranelift/filetests/filetests/runtests/umulhi.clif
++++ b/cranelift/filetests/filetests/runtests/umulhi.clif
+@@ -11,6 +11,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %umulhi_i8(i8, i8) -> i8 {
+ block0(v0: i8, v1: i8):
+diff --git a/cranelift/filetests/filetests/runtests/urem.clif b/cranelift/filetests/filetests/runtests/urem.clif
+index d9c6906bb..2ea625513 100644
+--- a/cranelift/filetests/filetests/runtests/urem.clif
++++ b/cranelift/filetests/filetests/runtests/urem.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %urem_i64(i64, i64) -> i64 {
+ block0(v0: i64,v1: i64):
+diff --git a/cranelift/filetests/filetests/runtests/x64-bmi1.clif b/cranelift/filetests/filetests/runtests/x64-bmi1.clif
+index e1d5ec222..32912b0dd 100644
+--- a/cranelift/filetests/filetests/runtests/x64-bmi1.clif
++++ b/cranelift/filetests/filetests/runtests/x64-bmi1.clif
+@@ -10,6 +10,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %blsi32(i32) -> i32 {
+ block0(v0: i32):
+diff --git a/cranelift/filetests/filetests/runtests/x64-bmi2.clif b/cranelift/filetests/filetests/runtests/x64-bmi2.clif
+index 9c6561906..118ede2a5 100644
+--- a/cranelift/filetests/filetests/runtests/x64-bmi2.clif
++++ b/cranelift/filetests/filetests/runtests/x64-bmi2.clif
+@@ -9,6 +9,8 @@ target pulley32
+ target pulley32be
+ target pulley64
+ target pulley64be
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ function %bzhi32(i32, i32) -> i32 {
+ block0(v0: i32, v1: i32):
+diff --git a/cranelift/filetests/filetests/runtests/x64-xmm-mem-align-bug.clif b/cranelift/filetests/filetests/runtests/x64-xmm-mem-align-bug.clif
+index e858c742e..5f3a78381 100644
+--- a/cranelift/filetests/filetests/runtests/x64-xmm-mem-align-bug.clif
++++ b/cranelift/filetests/filetests/runtests/x64-xmm-mem-align-bug.clif
+@@ -2,6 +2,8 @@ test run
+ set enable_llvm_abi_extensions
+ target x86_64
+ target x86_64 has_avx
++target powerpc64le
++target powerpc64le has_isa_3_0
+ 
+ ; Regression test for unaligned loads to xmm registers when relying on automatic
+ ; conversion to XmmMem arguments in ISLE.
+-- 
+2.56.1
+

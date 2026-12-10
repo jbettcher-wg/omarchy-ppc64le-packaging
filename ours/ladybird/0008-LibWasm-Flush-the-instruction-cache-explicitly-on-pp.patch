@@ -1,0 +1,80 @@
+From bb4bc65c92e7744c9ce3cfe1c4fc1885114ab783 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:47:21 -0600
+Subject: [PATCH 2/8] LibWasm: Flush the instruction cache explicitly on
+ ppc64le
+
+GCC and Clang compile __builtin___clear_cache() to nothing for PowerPC,
+but the processor does not keep its instruction cache coherent with
+stores. Freshly installed native code could therefore be executed from
+stale instruction cache contents.
+
+Write each data cache block out with dcbst, invalidate each
+instruction cache block with icbi, and finish with isync, which is the
+sequence the Power ISA prescribes for making modified code visible.
+The block sizes come from the auxiliary vector.
+---
+ Libraries/LibWasm/CraneliftBridge.cpp | 32 +++++++++++++++++++++++++++
+ 1 file changed, 32 insertions(+)
+
+diff --git a/Libraries/LibWasm/CraneliftBridge.cpp b/Libraries/LibWasm/CraneliftBridge.cpp
+index c04b8dcfb5..0e0caa12c1 100644
+--- a/Libraries/LibWasm/CraneliftBridge.cpp
++++ b/Libraries/LibWasm/CraneliftBridge.cpp
+@@ -37,6 +37,10 @@
+ #    include <pthread.h>
+ #endif
+ 
++#if ARCH(PPC64LE)
++#    include <sys/auxv.h>
++#endif
++
+ using namespace Wasm;
+ using namespace Cranelift;
+ 
+@@ -233,6 +237,30 @@ static CraneliftCompileCallback& cranelift_compile_callback()
+     return *callback;
+ }
+ 
++#if ARCH(PPC64LE)
++// The compiler's __builtin___clear_cache() does nothing for PowerPC, and the processor does not keep its instruction
++// cache in step with stores, so newly written code has to be made visible explicitly: write each data cache block
++// out, invalidate each instruction cache block, and discard what has already been fetched.
++static void flush_instruction_cache(void* start, size_t size)
++{
++    auto block_size = [](unsigned long type) -> FlatPtr {
++        auto reported = getauxval(type);
++        // Too small a step only repeats work; too large a one would skip blocks.
++        return is_power_of_two(reported) ? reported : 32;
++    };
++    auto step = min(block_size(AT_DCACHEBSIZE), block_size(AT_ICACHEBSIZE));
++    auto first = bit_cast<FlatPtr>(start) & ~(step - 1);
++    auto end = bit_cast<FlatPtr>(start) + size;
++
++    for (auto block = first; block < end; block += step)
++        asm volatile("dcbst 0, %0" : : "r"(block) : "memory");
++    asm volatile("sync" : : : "memory");
++    for (auto block = first; block < end; block += step)
++        asm volatile("icbi 0, %0" : : "r"(block) : "memory");
++    asm volatile("sync\n\tisync" : : : "memory");
++}
++#endif
++
+ static u64 compute_layout_hash(RuntimeLayout const& layout)
+ {
+     auto fnv1a = [](u64 hash, u64 value) {
+@@ -334,7 +362,11 @@ static bool install_compiled_function(CompiledInstructions& target, ReadonlyByte
+         munmap(rw_mapping, rx_aligned_size);
+         return false;
+     }
++#    if ARCH(PPC64LE)
++    flush_instruction_cache(rw_mapping, code_size);
++#    else
+     __builtin___clear_cache(static_cast<char*>(rw_mapping), static_cast<char*>(rw_mapping) + code_size);
++#    endif
+     auto* func_ptr = static_cast<u8 const*>(rw_mapping);
+     auto* handle = new CodeMapping { rw_mapping, rx_aligned_size, {} };
+ #endif
+-- 
+2.56.1
+

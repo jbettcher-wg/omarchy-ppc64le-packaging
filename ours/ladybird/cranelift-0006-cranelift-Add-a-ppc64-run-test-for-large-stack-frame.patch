@@ -1,0 +1,73 @@
+From 12a2e3593950cdc1b727e2f41e04059e9357082e Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:58:22 -0600
+Subject: [PATCH 6/6] cranelift: Add a ppc64 run test for large stack frames
+
+The compile test for a large frame shows which instructions are chosen
+once a stack offset no longer fits a 16-bit displacement, but not that
+they compute the right address. Run such a frame, with and without a
+call in the function.
+---
+ .../runtests/stack-large-frame-ppc64.clif     | 50 +++++++++++++++++++
+ 1 file changed, 50 insertions(+)
+ create mode 100644 cranelift/filetests/filetests/runtests/stack-large-frame-ppc64.clif
+
+diff --git a/cranelift/filetests/filetests/runtests/stack-large-frame-ppc64.clif b/cranelift/filetests/filetests/runtests/stack-large-frame-ppc64.clif
+new file mode 100644
+index 000000000..24b36504b
+--- /dev/null
++++ b/cranelift/filetests/filetests/runtests/stack-large-frame-ppc64.clif
+@@ -0,0 +1,50 @@
++; Stack slots at offsets that do not fit the signed 16-bit displacement of a
++; load, store or `addi`, with and without a call in the function.
++
++test run
++target powerpc64le
++target powerpc64le has_isa_3_0
++
++function %big_frame(i64, i64) -> i64 {
++  ss0 = explicit_slot 100000
++  ss1 = explicit_slot 8
++  ss2 = explicit_slot 70000
++
++block0(v0: i64, v1: i64):
++  stack_store v0, ss0+99992
++  stack_store v1, ss1
++  stack_store v0, ss2+65536
++  stack_store v1, ss2+32760
++  v2 = stack_load.i64 ss0+99992
++  v3 = stack_load.i64 ss1
++  v4 = stack_load.i64 ss2+65536
++  v5 = stack_load.i64 ss2+32760
++  v6 = iadd v2, v3
++  v7 = imul v4, v5
++  v8 = iadd v6, v7
++  v9 = stack_addr.i64 ss2+65536
++  v10 = load.i64 v9
++  v11 = iadd v8, v10
++  return v11
++}
++; run: %big_frame(3, 5) == 26
++; run: %big_frame(-1, 7) == -2
++
++function %callee(i64) -> i64 {
++block0(v0: i64):
++  v1 = iadd_imm v0, 1
++  return v1
++}
++
++function %big_frame_call(i64) -> i64 {
++  ss0 = explicit_slot 200000
++  fn0 = %callee(i64) -> i64
++
++block0(v0: i64):
++  stack_store v0, ss0+199992
++  v1 = call fn0(v0)
++  v2 = stack_load.i64 ss0+199992
++  v3 = iadd v1, v2
++  return v3
++}
++; run: %big_frame_call(20) == 41
+-- 
+2.56.1
+

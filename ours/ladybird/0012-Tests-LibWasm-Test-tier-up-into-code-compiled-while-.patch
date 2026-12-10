@@ -1,0 +1,149 @@
+From 8b59fb0cc219a0881bc9d8a57872974d26ec5de1 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:47:22 -0600
+Subject: [PATCH 6/8] Tests/LibWasm: Test tier-up into code compiled while a
+ loop runs
+
+A long-running loop moves from the interpreter to native code at a
+checkpoint in its header, once a background compilation has installed
+the code. Nothing covered that path: the tests compile every module
+before running it.
+
+Add a test whose loop calls a host function that compiles the module
+part of the way through, and check that the loop finishes with the
+right result and makes every call exactly once.
+---
+ Tests/LibWasm/Fixtures/tier-up.wasm | Bin 0 -> 224 bytes
+ Tests/LibWasm/Fixtures/tier-up.wat  |  22 ++++++++++
+ Tests/LibWasm/TestWasmExecution.cpp |  65 ++++++++++++++++++++++++++++
+ 3 files changed, 87 insertions(+)
+ create mode 100644 Tests/LibWasm/Fixtures/tier-up.wasm
+ create mode 100644 Tests/LibWasm/Fixtures/tier-up.wat
+
+diff --git a/Tests/LibWasm/Fixtures/tier-up.wasm b/Tests/LibWasm/Fixtures/tier-up.wasm
+new file mode 100644
+index 0000000000000000000000000000000000000000..368f01e9ada36d616000305dcc9f72aa3d8f62c2
+GIT binary patch
+literal 224
+zcmZQbEY4+QU|?Y6VoG4FXGmbIXRK%9Wn?KyEiPdx$j?q?U|?oqWMpS&WG*VrV_@W}
+zWvpgos(0M^`R>O`MJ8qk1x5h|1ttZ?VnrqeCdbLm4IDWjmI9L_ZwXjTfyq&@48~%G
+zi?Nqyfz>fOGFN1SSxk=H5Ot2Pr>tLJ0WyZskugh=QGro`!IPJPTY-t2L7ycrF*lWw
+qosj|TIwoO8MrH=q<owdS5=O>MCYFrE;tXakMn*;k*2MJ0%sc>A6D!dG
+
+literal 0
+HcmV?d00001
+
+diff --git a/Tests/LibWasm/Fixtures/tier-up.wat b/Tests/LibWasm/Fixtures/tier-up.wat
+new file mode 100644
+index 0000000000..71640831d1
+--- /dev/null
++++ b/Tests/LibWasm/Fixtures/tier-up.wat
+@@ -0,0 +1,22 @@
++(module
++  (import "test" "poke" (func $poke (param i32)))
++
++  ;; The body is long enough for the loop header to get a tier-up checkpoint.
++  (func (export "run") (param $count i32) (result i32)
++    (local $i i32)
++    (local $hash i32)
++    (local.set $hash (i32.const 0x9e3779b9))
++    (loop $again
++      (call $poke (local.get $i))
++      (local.set $hash (i32.xor (local.get $hash) (local.get $i)))
++      (local.set $hash (i32.mul (local.get $hash) (i32.const 0x01000193)))
++      (local.set $hash (i32.xor (local.get $hash) (i32.shl (local.get $hash) (i32.const 13))))
++      (local.set $hash (i32.xor (local.get $hash) (i32.shr_u (local.get $hash) (i32.const 17))))
++      (local.set $hash (i32.xor (local.get $hash) (i32.shl (local.get $hash) (i32.const 5))))
++      (local.set $hash (i32.add (local.get $hash) (i32.rotl (local.get $hash) (i32.const 7))))
++      (local.set $hash (i32.sub (local.get $hash) (i32.rotr (local.get $i) (i32.const 3))))
++      (local.set $hash (i32.xor (local.get $hash) (i32.shr_u (local.get $hash) (i32.const 11))))
++      (local.set $hash (i32.mul (local.get $hash) (i32.const 0x85ebca6b)))
++      (local.set $i (i32.add (local.get $i) (i32.const 1)))
++      (br_if $again (i32.lt_u (local.get $i) (local.get $count))))
++    (local.get $hash)))
+diff --git a/Tests/LibWasm/TestWasmExecution.cpp b/Tests/LibWasm/TestWasmExecution.cpp
+index 47f3dee3d7..15dbd045f7 100644
+--- a/Tests/LibWasm/TestWasmExecution.cpp
++++ b/Tests/LibWasm/TestWasmExecution.cpp
+@@ -9,6 +9,7 @@
+ #include <LibTest/TestCase.h>
+ #include <LibWasm/AbstractMachine/AbstractMachine.h>
+ #include <LibWasm/AbstractMachine/Configuration.h>
++#include <LibWasm/AbstractMachine/Validator.h>
+ #include <LibWasm/Constants.h>
+ 
+ TEST_CASE(compiled_to_interpreter_call_restores_label_stack)
+@@ -157,6 +158,70 @@ TEST_CASE(compiled_indirect_call_preserves_arguments_and_result)
+     EXPECT_EQ(result.values()[0].to<i32>(), 42);
+ }
+ 
++TEST_CASE(running_loop_tiers_up_to_code_compiled_meanwhile)
++{
++    auto file = MUST(Core::File::open("Fixtures/tier-up.wasm"sv, Core::File::OpenMode::Read));
++    auto bytes = MUST(file->read_until_eof());
++    FixedMemoryStream stream { bytes.bytes() };
++    auto module = MUST(Wasm::Module::parse(stream));
++
++    Wasm::AbstractMachine machine;
++    // Validate without compiling, so that the loop starts out in the interpreter.
++    VERIFY(!machine.validate(*module, {}, Wasm::CompileToNative::No).is_error());
++
++    constexpr i32 iterations = 1000;
++    constexpr i32 iteration_to_compile_at = 100;
++    i32 calls = 0;
++    Wasm::FunctionType poke_type { { Wasm::ValueType(Wasm::ValueType::I32) }, {} };
++    auto poke = machine.store().allocate(Wasm::HostFunction {
++        [&](Wasm::Configuration&, Span<Wasm::Value> arguments) -> Wasm::Result {
++            auto iteration = arguments[0].to<i32>();
++            EXPECT_EQ(iteration, calls);
++            ++calls;
++            // Stand in for a background compilation that finishes while the loop is running.
++            if (iteration == iteration_to_compile_at)
++                Wasm::start_cranelift_compilation(*module);
++            return Wasm::Result { Vector<Wasm::Value> {} };
++        },
++        poke_type,
++        "poke" });
++    VERIFY(poke.has_value());
++
++    Vector<Wasm::ExternValue> imports;
++    imports.append(*poke);
++    auto instance = MUST(machine.instantiate(*module, move(imports)));
++
++    Optional<Wasm::FunctionAddress> run;
++    for (auto const& export_ : instance->exports()) {
++        if (export_.name() == "run"sv)
++            run = export_.value().get<Wasm::FunctionAddress>();
++    }
++    VERIFY(run.has_value());
++
++    auto const& compiled_instructions = machine.store().get(*run)->get<Wasm::WasmFunction>().code().func().body().compiled_instructions;
++    EXPECT(compiled_instructions.has_tier_up_checkpoints);
++    EXPECT_EQ(Wasm::cranelift_entry_acquire(compiled_instructions), 0u);
++
++    u32 expected = 0x9e3779b9;
++    for (u32 i = 0; i < static_cast<u32>(iterations); ++i) {
++        expected ^= i;
++        expected *= 0x01000193;
++        expected ^= expected << 13;
++        expected ^= expected >> 17;
++        expected ^= expected << 5;
++        expected += (expected << 7) | (expected >> 25);
++        expected -= (i >> 3) | (i << 29);
++        expected ^= expected >> 11;
++        expected *= 0x85ebca6b;
++    }
++
++    auto result = machine.invoke(*run, { Wasm::Value(iterations) });
++    EXPECT(!result.is_trap());
++    EXPECT_EQ(result.values().size(), 1u);
++    EXPECT_EQ(result.values()[0].to<u32>(), expected);
++    EXPECT_EQ(calls, iterations);
++}
++
+ TEST_CASE(compiled_memory_access_traps_out_of_bounds)
+ {
+     auto file = MUST(Core::File::open("Fixtures/memory-guard-trap.wasm"sv, Core::File::OpenMode::Read));
+-- 
+2.56.1
+

@@ -1,7 +1,9 @@
 # Maintainer: Jordan Bettcher
 #
 # Ladybird, built natively on POWER: upstream $_commit plus our ppc64le port
-# ($_port_commit, branch `ppc64le` of ~/Development/ladybird) as one patch.
+# ($_port_commit) and the 13 commits of branch `ppc64le-jit` on top of it
+# (up to $_jit_commit), each as a patch file, with WebAssembly compiled to
+# native code by a Cranelift fork that has a ppc64le backend.
 #
 # It provides and conflicts with ladybird-bin. Omarchy 4.6's browser menu runs
 # `omarchy-pkg-add ladybird-bin`; ladybird-bin is Ladybird's own Ubuntu .deb
@@ -10,77 +12,70 @@
 # resolves provides. omarchy-default-browser wants the command `ladybird` and
 # org.ladybird.Ladybird.desktop; package() makes both and asserts them.
 #
-# WHAT RUNS JAVASCRIPT. LibJS has no JIT. Its bytecode interpreter is
-# assembly that flapc (Libraries/LibJS/Flap, Rust) generates at build time;
-# the port adds Flap's ppc64le backend. Nothing generates code at run time.
-# The one code generator Ladybird has is Cranelift, for WebAssembly, run as a
-# WasmCompiler helper process. Cranelift has no ppc64 backend, so this builds
-# with ENABLE_CRANELIFT_JIT=OFF: LibWasm links CraneliftStubs.cpp and runs
-# every module in its bytecode interpreter. build() asserts all of that.
+# WHAT RUNS JAVASCRIPT AND WEBASSEMBLY.
+#   JavaScript: LibJS has no JIT. Its bytecode interpreter is assembly that
+#     flapc (Libraries/LibJS/Flap, Rust) generates at build time, for the
+#     Power ISA level the C++ flags target (LADYBIRD_PPC64_ISA=auto): ISA 2.07
+#     in the POWER8 lane, ISA 3.0 in the POWER9 lane.
+#   WebAssembly: Cranelift, run as `cranelift-compiler` by the sandboxed
+#     WasmCompiler service, from wasmtime $_wasmtime_ver plus the ppc64le
+#     backend patches. The compiled code chooses ISA 2.07 or 3.0 at run time
+#     from the CPU (LADYBIRD_CRANELIFT_FORCE_POWER8=1 forces the 2.07 arm),
+#     and LibWasm caches native code per ISA level. Functions Ladybird's own
+#     front end refuses stay in the bytecode interpreter.
+#   build() gates both; see _gates().
 #
-# PATCHES, applied in order, each stage checked against a known tree:
-#   0001        the port, ad8e6b490b                          -> $_tree
-#   0002, 0003  two fixes from branch `ppc64le-jit`, needed in -> $_fix_tree
-#               either pool (51e79a59e8, c51f68c48a):
-#               0002 finds cbindgen headers in cargo 1.100's build layout
-#                    ("Failed to find RustFFI.h ... libunicode_rust" without);
-#               0003 stops LibGC madvise()ing 16 KiB blocks on 64 KiB-page
-#                    kernels (abort at BlockAllocator.cpp:134 without; build()
-#                    has a control-checked gate for it)
-#   0004-0006   the POWER8 series, see the hook below          -> $_p8_tree
-#   0010        ours: rust_crate.cmake replaced the JOB_POOLS property, so
+# PATCHES, applied in order, each stage checked against the matching commit's
+# own tree:
+#   0001        the port, ad8e6b490b                               -> $_tree
+#   0002-0003   cbindgen headers in cargo 1.100's layout (without:  -> $_fix_tree
+#               "Failed to find RustFFI.h ... libunicode_rust"); LibGC on
+#               64 KiB pages (without: abort at BlockAllocator.cpp:134)
+#   0004-0006   POWER8: a build's own -mcpu wins over -mcpu=native; Flap's
+#               ISA 2.07 arm; the interpreter follows the C++ flags -> $_p8_tree
+#   0007-0014   the native Wasm tier: Cargo [patch] to ../wasmtime-ppc64le,
+#               icache flush, per-ISA code cache, ELFv2 argument extension,
+#               the tier enabled, a tier-up test, --dump-native on ppc64le,
+#               and the WasmCompiler sandbox letting the compiler run
+#                                                                  -> $_jit_tree
+#   0101        ours: rust_crate.cmake replaced the JOB_POOLS property, so
 #               LAGOM_LINK_POOL_SIZE made ninja reject build.ninja ("unknown
-#               pool name 'link_pool'"); content-checked, no commit tree
+#               pool name 'link_pool'")
+#   0102        ours: LADYBIRD_CRANELIFT_COMPILER_PATH, so LibWasm compiles in
+#               /opt/ladybird/libexec/cranelift-compiler rather than the build
+#               tree's path (which an installed browser on the build host
+#               would otherwise use while the build tree exists)
+#   0103        ours: RequestServer's Landlock sandbox allowed /etc/ssl, not
+#               where Arch's trust store symlinks lead
+#               (/etc/ca-certificates/extracted), so every HTTPS request
+#               failed with curl error 77 and 0.20260905-1 loaded no site.
+#               Now it allows curl's and OpenSSL's default trust store and
+#               each --certificate as given and as resolved. build() has the
+#               gate (ladybird-tls-gate.sh) that would have caught it.
+#   cranelift-0001..0006, to wasmtime $_wasmtime_ver: the ppc64 backend, its
+#               compile tests, ISA 3.0 detection, the icache flush in
+#               jit-icache-coherence, enabled runtests, a large-frame test;
+#               cranelift/ and crates/jit-icache-coherence/ must then equal
+#               the fork's trees
 #   vcpkg-linux-toolchain-ppc64le.patch, to the vcpkg checkout: vcpkg sets no
 #               CMAKE_SYSTEM_PROCESSOR for ppc64le, which stops ANGLE's
-#               configure (the first bq build, 2026-12-09). Jordan's dev
-#               build had the same change uncommitted in its vcpkg checkout.
+#               configure. Jordan's dev build had it uncommitted.
 #   vcpkg-openssl-linux-ppc64le.patch, to vcpkg's openssl port, used as an
 #               overlay: vcpkg builds OpenSSL as linux-generic32 on ppc64le,
 #               i.e. no assembly, 32-bit bignums and table-lookup AES, which
 #               is not constant-time. linux-ppc64le instead, plus a fix for
 #               two perlasm scripts that otherwise write no output here.
-#   All three local fixes are written to go upstream as they stand; nothing
-#   has been sent (Jordan, 2026-12-09: carry them for now).
+#   Our local fixes are written to go upstream as they stand; nothing has been
+#   sent (Jordan, 2026-12-09: carry them for now).
+#
+# BOTH POOLS (_baseline=1). The POWER8 lane is refused when _baseline=0.
 #
 # GANDALF: the static OpenSSL brings words above the lane's floor, as the
-# pool's own openssl does; tools/isa-allow.tsv needs a ladybird row. Per copy
+# pool's own openssl does; tools/isa-allow.tsv carries a ladybird row. Per copy
 # of libcrypto (measured 2026-12-09): 21 above POWER9, all data in .text
 # (AES T-tables, aesp8 rcon, K512, vpaes consts) or OPENSSL_brd31_probe,
-# which ppccap.c compiles out on Linux; seven packaged executables link it.
-# Proof (static test under qemu -cpu power8/9/10, SIGILL controls):
-# /var/tmp/ladybird-pkg/ossl-proof.
-#
-# ISA FLOOR: POWER9 for now, so this goes to omarchy-power9 only. Measured
-# 2026-12-09: the interpreter flapc generates from $_tree holds 11 mcrxrx and
-# 2 modsw (ISA 3.0), unconditionally, and that flapc has no ISA selector.
-# GCC's driver assembles them even at -mcpu=power8, so only a strict check
-# sees it; ladybird-isa-floor.sh is that check. prepare() refuses the POWER8
-# lane while _baseline=0.
-#
-# ---- HOOK: POWER8 / baseline pool ------------------------------------------
-# Wired, NOT enabled: the three `ppc64le-jit` commits on top of c51f68c48a,
-# 55efa9e5e9 (a build's own -mcpu beats -mcpu=native; ENABLE_CI_BASELINE_CPU
-# becomes -mcpu=power8), d08f2fc5b7 (Flap's ISA 2.07 arm) and 93140c1444
-# (LADYBIRD_PPC64_ISA, default auto: the interpreter's ISA follows the C++
-# flags). _baseline=1 applies them in BOTH lanes, lets the POWER8 lane build,
-# and switches ENABLE_CI_BASELINE_CPU off, because with 0004 it would add
-# -mcpu=power8 to the POWER9 lane too; 0004 already keeps -mcpu=native out
-# when CFLAGS names a CPU. build() then also asserts the interpreter level
-# CMake chose. Leave it at 0 until the coordinator says otherwise.
-_p8_series=(
-  0004-Meta-Let-a-build-s-own-mcpu-take-precedence-over-mcp.patch
-  0005-LibJS-Give-Flap-s-ppc64le-backend-an-ISA-2.07-POWER8.patch
-  0006-LibJS-Generate-the-ppc64le-interpreter-for-the-build.patch
-)
-_p8_sha256sums=(
-  '258fe42eaa7ce83f2c8d7a645dc55193560a9406aa045526f7424fffb6a82867'
-  'c6c15fffc785590a39c1267b4bbd086fcdcd933b8ad66c8c68132fee0d037c6c'
-  '8e61b49a0755fde15a1292b9e8c58a87312ec55c91dc8f00aac8a8aee32edce2'
-)
-_p8_tree=62989f78602e38c1012a4cf7832521ea3b9eff14     # 93140c1444^{tree}
-_baseline=0
-# ----------------------------------------------------------------------------
+# which ppccap.c never calls on Linux. Proof (static test under qemu -cpu
+# power8/9/10, SIGILL controls): /var/tmp/ladybird-pkg/ossl-proof.
 #
 # LIBRARIES ARE VENDORED, as upstream's own packages do. This is the
 # Distribution preset: every vcpkg dependency (skia 148, ANGLE, ICU 78.3,
@@ -90,36 +85,43 @@ _baseline=0
 # ladybird-bin .deb and the AUR `ladybird` recipe. The system-library route
 # (AUR ladybird-git's) needs skia, ANGLE, wuffs and VMA packaged first, which
 # our pools do not have, plus ports to FFmpeg 9 and OpenSSL 4. The dynamic
-# vcpkg build that Jordan's Build/release uses cannot be packaged: its install
-# step leaves the vcpkg .so files behind, and at run time it already mixes
-# vcpkg and system copies of the same sonames (measured with ldd: harfbuzz,
-# png16, icuuc from /usr/lib, icudata and fontconfig from vcpkg).
+# vcpkg build of a dev checkout cannot be packaged: its install step leaves
+# the vcpkg .so files behind, and at run time it mixes vcpkg and system copies
+# of the same sonames.
 #
 # Sources that would otherwise be fetched during the build are pinned here
-# (vcpkg, vcpkg-tool, the HSTS preload list) or cached: vcpkg verifies each
-# download's SHA512 and keeps it in $SRCDEST/ladybird-vcpkg-downloads, which
-# can be seeded from a dev checkout's Build/vcpkg/downloads.
+# (vcpkg, vcpkg-tool, wasmtime, the HSTS preload list) or cached: vcpkg
+# verifies each download's SHA512 and keeps it in
+# $SRCDEST/ladybird-vcpkg-downloads, which can be seeded from a dev checkout's
+# Build/vcpkg/downloads.
 
 pkgname=ladybird
 pkgdesc='Truly independent web browser (native POWER build)'
 _commit=4912ae70361e41b218e0e520fe5ab82a9e6cf421       # upstream master, 2026-09-05
 _port_commit=ad8e6b490b5f546cfaab42449fe6fe3f691bae50  # ladybird `ppc64le`
-_tree=d97a6c02d7f3484d62b61d7089416bef6ae7713a         # $_port_commit^{tree}
+_tree=d97a6c02d7f3484d62b61d7089416bef6ae7713a         # ad8e6b490b^{tree}
 _fix_tree=2184cc57a867ab065ee7f043c96a66880bbf0eb7     # c51f68c48a^{tree}
+_p8_tree=62989f78602e38c1012a4cf7832521ea3b9eff14      # 93140c1444^{tree}
+_jit_commit=a7c9e349a4cdc1c2d923dd87cd01142a93adf2f2   # ladybird `ppc64le-jit`
+_jit_tree=6097fbcdae9ca3c7277bea585137332aa950abfe     # a7c9e349a4^{tree}
+_wasmtime_ver=29.0.1
+_cranelift_tree=f8ac4e2abc545dfdbdb5672cd7d79b43e8b7ed54  # fork 12a2e3593:cranelift
+_icache_tree=e82035a048dd491ace0769c0a9285c8fcac73734     # fork 12a2e3593:crates/jit-icache-coherence
 _vcpkg_openssl=b4a2360e8425d8d5e2a24436804b592bef26980b  # openssl 3.6.3#0 port tree
 _vcpkg_commit=7f3781e19cc7d4e4882a4caec01668c6f7b5c163 # vcpkg.json builtin-baseline
 _vcpkg_tool=2026-07-27                                  # vcpkg's vcpkg-tool-metadata.txt
 _hsts_chromium=158.0.8127.107                           # our chromium's tag
+_baseline=1
 pkgver=0.20260905
-pkgrel=1
+pkgrel=2
 arch=('powerpc64le')
 url='https://ladybird.org'
 # Ladybird, plus what is linked in statically: skia, ANGLE, harfbuzz, libpng
 # and friends (BSD/MIT), FFmpeg (LGPL-2.1, no GPL parts enabled), ICU
-# (Unicode-3.0), OpenSSL (Apache-2.0). Every vendored port's own copyright
-# file is installed under /usr/share/licenses/ladybird/vcpkg/.
+# (Unicode-3.0), OpenSSL and Cranelift (Apache-2.0). Every vendored port's own
+# copyright file is installed under /usr/share/licenses/ladybird/vcpkg/.
 license=('BSD-2-Clause' 'BSD-3-Clause' 'MIT' 'LGPL-2.1-or-later'
-         'Unicode-3.0' 'Apache-2.0')
+         'Unicode-3.0' 'Apache-2.0' 'Apache-2.0 WITH LLVM-exception')
 # From what the binaries load outside the static vcpkg set, the way
 # ladybird-bin's list was made, with system Qt in place of its bundled one.
 # Qt GuiPrivate is linked (Wayland presentation), so a qt6-base minor update
@@ -139,42 +141,94 @@ makedepends=('cmake' 'ninja' 'git' 'python' 'gn' 'pkgconf' 'rust'
              'curl' 'zip' 'unzip' 'tar' 'glslang'
              'libpulse' 'libpipewire' 'alsa-lib'
              'libxext' 'libxi' 'libxrandr' 'mesa'
-             'binutils')
+             'binutils' 'openssl')
 provides=('ladybird-bin')
 conflicts=('ladybird-bin')
 # !lto: GCC LTO objects in vcpkg's static archives would need the plugin
 # for every link; upstream turns LTO off for static GCC builds too.
 options=('!lto' '!debug' '!staticlibs' '!emptydirs')
 
-source=(
-  "ladybird::git+https://github.com/LadybirdBrowser/ladybird.git#commit=$_commit"
-  "vcpkg::git+https://github.com/microsoft/vcpkg.git#commit=$_vcpkg_commit"
-  "vcpkg-tool-$_vcpkg_tool.zip::https://github.com/microsoft/vcpkg-tool/archive/$_vcpkg_tool.zip"
-  "hsts-$_hsts_chromium.json::https://raw.githubusercontent.com/chromium/chromium/$_hsts_chromium/net/http/transport_security_state_static.json"
+_ladybird_patches=(
   0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch
   0002-Meta-Find-Rust-FFI-headers-in-Cargo-s-new-build-dire.patch
   0003-LibGC-Keep-heap-blocks-committed-when-a-page-is-larg.patch
-  0010-Meta-Add-the-cargo-job-pool-without-dropping-the-others.patch
+  0004-Meta-Let-a-build-s-own-mcpu-take-precedence-over-mcp.patch
+  0005-LibJS-Give-Flap-s-ppc64le-backend-an-ISA-2.07-POWER8.patch
+  0006-LibJS-Generate-the-ppc64le-interpreter-for-the-build.patch
+  0007-Meta-Build-Cranelift-from-a-fork-with-a-PowerPC-back.patch
+  0008-LibWasm-Flush-the-instruction-cache-explicitly-on-pp.patch
+  0009-LibWasm-Choose-and-cache-native-code-by-Power-ISA-le.patch
+  0010-LibWasm-Extend-narrow-helper-arguments-for-the-Power.patch
+  0011-LibWasm-Enable-the-native-tier-on-ppc64le.patch
+  0012-Tests-LibWasm-Test-tier-up-into-code-compiled-while-.patch
+  0013-Utilities-Disassemble-ppc64le-code-in-wasm-dump-nati.patch
+  0014-WasmCompiler-Let-the-sandbox-run-the-compiler-on-ppc.patch
+  0101-Meta-Add-the-cargo-job-pool-without-dropping-the-others.patch
+  0102-LibWasm-Let-an-installation-name-where-cranelift-compiler-is.patch
+  0103-RequestServer-Let-the-sandbox-read-trust-stores-reached-through-symlinks.patch
+)
+_cranelift_patches=(
+  cranelift-0001-cranelift-Add-a-backend-for-64-bit-little-endian-Pow.patch
+  cranelift-0002-cranelift-Add-compile-tests-for-the-ppc64-backend.patch
+  cranelift-0003-cranelift-native-Detect-Power-ISA-3.0-on-powerpc64le.patch
+  cranelift-0004-jit-icache-coherence-Flush-the-instruction-cache-on-.patch
+  cranelift-0005-cranelift-Run-the-runtests-the-ppc64-backend-support.patch
+  cranelift-0006-cranelift-Add-a-ppc64-run-test-for-large-stack-frame.patch
+)
+source=(
+  "ladybird::git+https://github.com/LadybirdBrowser/ladybird.git#commit=$_commit"
+  "vcpkg::git+https://github.com/microsoft/vcpkg.git#commit=$_vcpkg_commit"
+  "wasmtime-v$_wasmtime_ver.tar.gz::https://github.com/bytecodealliance/wasmtime/archive/refs/tags/v$_wasmtime_ver.tar.gz"
+  "vcpkg-tool-$_vcpkg_tool.zip::https://github.com/microsoft/vcpkg-tool/archive/$_vcpkg_tool.zip"
+  "hsts-$_hsts_chromium.json::https://raw.githubusercontent.com/chromium/chromium/$_hsts_chromium/net/http/transport_security_state_static.json"
+  "${_ladybird_patches[@]}"
+  "${_cranelift_patches[@]}"
   vcpkg-linux-toolchain-ppc64le.patch
   vcpkg-openssl-linux-ppc64le.patch
   ladybird-isa-floor.sh
+  ladybird-tls-gate.sh
+  jit-code-scan.py
+  test-must-be-compiled.js
+  jit-isa-probe.wasm
 )
 noextract=("vcpkg-tool-$_vcpkg_tool.zip")
 sha256sums=(
   'SKIP'
   'SKIP'
+  'b94b6c6fd6aebaf05d4c69c1b12b5dc217b0d42c1a95f435b33af63dddfa5304'
   'b7258960c1e068ea2721c2e73762623ade8436b54cd20a0a18becf9be5c1da42'
   'd132107cad8e71df05e39b042a23843ea1eba648f8206f42ab59e070e2d2486c'
   '329df1fb0b96c60e97fee57ab50d9858ba879b80e13e632d72891ba8bb8ed24a'
   '0724c69b996bdb86a738e10954985084a65905489a6ac9801b74e1cb0e68787b'
   '13195da3d439adb6594f73fec836f8b452eed4e604cbb27b693440f04be72e9b'
+  '258fe42eaa7ce83f2c8d7a645dc55193560a9406aa045526f7424fffb6a82867'
+  'c6c15fffc785590a39c1267b4bbd086fcdcd933b8ad66c8c68132fee0d037c6c'
+  '8e61b49a0755fde15a1292b9e8c58a87312ec55c91dc8f00aac8a8aee32edce2'
+  '266104e6da41bc45ec48c79f5d8d837df772b4c85cee832e4a22f3881be1162a'
+  '09a7343311661675970775280d66faa56b1c8bc898ab31693033559f72e1842a'
+  '0d39693ffa951c1d6741476517ae25ac4b68889d7d8359b39ae058d3649406d2'
+  'e438ea21deb5e4a39e0cbcf99b34ed095b51de7dfb438a54ab1d666aa393c336'
+  '6cc6a44b941b666c8703f5aa8cfe8327497b3352ab6dc5363a5f03ecb225f3bf'
+  'd06f86e952846f7d02c831ce6a59915dc7d92ab39f8273ebff2bd5b4c4f6dccf'
+  'b9f3ddd79c44942e5a9af6935269af5eefc8c1fc98bd5dcb6b9e08b5d54b8b6b'
+  'c4b53546f1797a2f60c3980f67125b462ff6af1578a9a65424cfe3e465f72710'
   '475ee8990d3f43ba0d5a13a8a7bffdf9a9bfac75ad58dbba3b2927511533e4a5'
+  'adeff74450a473e22c076c8f5c372bd4ae104cb7387d02c4c46634cd18b537e1'
+  '187227482e4acb3813efe1580546c8b546c994cd7fe5efaab2c40683f62f370a'
+  'b45dfc41bf833ab6a7c59b1cb5c4e2b1a42ae8b054bc3b979923c8c007c2c6c5'
+  '01a990838d98acc80d1d6cfe7cc4a45908161c7fe89df0bf8b36697e07da172d'
+  'd7cb01f3e4485c75b079cfc121f9679dfe379fbb6531453648cff9e4b18329b2'
+  '0df392b367f4c01955577a5c75e378589125f8b70f807a9413fe1e18bba4262c'
+  '89bd1086d38247dc69b1f7a85a290dcca67c8b230a70644d4ea26740dde1c012'
+  '1cb2af6d6f4039aa98891f1b1d703e65f6d19da1f432126dc801d48d79f744d0'
   '3dd73c68ef18e343bbe97155b8cd9aca65bac8d4547dd548706291a0bdb84a16'
   'd9bafadfcefbe84db5715f7346e98d529ec4e905be7a797de1f640aa4f01d3a8'
   '43a4cb31b5eef3db0124ecee90d5340f48a8b223e051bf12fc8de189b23b9277'
+  '0bc0435dc48564a93521be152b64be1ce6b860361410fa7f6aca899cfee28858'
+  '65fb4f5ab989cd1dd02d0f239df6585749e64045b568d21e6d4882fcae0a6ea1'
+  'fe79438072c643c4b3c3c4ae7481dddad32cca8030b6749bdbaa846bffaf9c16'
+  '39a94de1ab9a7d1c092ec3c098ff77bea8b1168bb6b5661c87324b367cd1276d'
 )
-source+=("${_p8_series[@]}")
-sha256sums+=("${_p8_sha256sums[@]}")
 
 _die() { printf 'ladybird: %s\n' "$*" >&2; exit 1; }
 
@@ -209,7 +263,7 @@ _apply_and_check() {
   git add -A
   got=$(git write-tree)
   [[ $got == "$want" ]] || _die "tree after $* is $got, expected $want"
-  echo "ladybird: tree $got matches after $*"
+  echo "ladybird: tree $got matches after ${#@} patch(es) ending ${!#}"
 }
 
 _vcpkg_env() {
@@ -224,12 +278,10 @@ _vcpkg_env() {
 }
 
 prepare() {
-  local floor got p
+  local floor p
   floor=$(_floor) || exit 1
   if [[ $floor == power8 && $_baseline != 1 ]]; then
-    _die "the POWER8 lane is refused: the Flap interpreter at tree $_tree is" \
-         "POWER9-only (11 mcrxrx, 2 modsw). The POWER8 series is wired in the" \
-         "HOOK at the top of the PKGBUILD but _baseline=0."
+    _die "the POWER8 lane is refused while _baseline=0"
   fi
 
   # vcpkg's Linux toolchain has to name the target processor (see the patch).
@@ -252,19 +304,42 @@ prepare() {
   mkdir -p "$srcdir/vcpkg-overlay"
   cp -aT "$srcdir/vcpkg/ports/openssl" "$srcdir/vcpkg-overlay/openssl"
 
+  # The Cranelift fork: wasmtime $_wasmtime_ver plus the ppc64le patches,
+  # where 0007's Cargo [patch] expects it (../wasmtime-ppc64le from the
+  # Ladybird root). GitHub's tarball has no submodules, so the check is on
+  # the two subtrees the build uses rather than on the whole tree.
+  [[ ! -e $srcdir/wasmtime-ppc64le ]] || _die "stale $srcdir/wasmtime-ppc64le; rebuild with makepkg -C"
+  mv "$srcdir/wasmtime-$_wasmtime_ver" "$srcdir/wasmtime-ppc64le"
+  (
+    cd "$srcdir/wasmtime-ppc64le"
+    for p in "${_cranelift_patches[@]}"; do
+      git apply --whitespace=nowarn "$srcdir/$p" || _die "$p does not apply"
+    done
+    git init -q
+    git add -A
+    [[ $(git write-tree --prefix=cranelift/) == "$_cranelift_tree" ]] ||
+      _die "cranelift/ is not the fork's tree $_cranelift_tree"
+    [[ $(git write-tree --prefix=crates/jit-icache-coherence/) == "$_icache_tree" ]] ||
+      _die "crates/jit-icache-coherence/ is not the fork's tree $_icache_tree"
+    echo "ladybird: wasmtime $_wasmtime_ver + ${#_cranelift_patches[@]} patches matches the fork"
+  ) || exit 1
+
   # Each stage is exact: the tree after it must be the matching commit's own.
   cd ladybird
-  _apply_and_check "$_tree" 0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch
-  _apply_and_check "$_fix_tree" \
-    0002-Meta-Find-Rust-FFI-headers-in-Cargo-s-new-build-dire.patch \
-    0003-LibGC-Keep-heap-blocks-committed-when-a-page-is-larg.patch
-  if [[ $_baseline == 1 ]]; then
-    _apply_and_check "$_p8_tree" "${_p8_series[@]}"
-  fi
+  _apply_and_check "$_tree" "${_ladybird_patches[@]:0:1}"
+  _apply_and_check "$_fix_tree" "${_ladybird_patches[@]:1:2}"
+  _apply_and_check "$_p8_tree" "${_ladybird_patches[@]:3:3}"
+  _apply_and_check "$_jit_tree" "${_ladybird_patches[@]:6:8}"
   # Ours, after every commit-checked stage; checked by content.
-  git apply --whitespace=nowarn "$srcdir/0010-Meta-Add-the-cargo-job-pool-without-dropping-the-others.patch"
+  for p in "${_ladybird_patches[@]:14}"; do
+    git apply --whitespace=nowarn "$srcdir/$p" || _die "$p does not apply"
+  done
   grep -qx 'set_property(GLOBAL APPEND PROPERTY JOB_POOLS cargo=1)' Meta/CMake/rust_crate.cmake ||
-    _die "JOB_POOLS patch did not take"
+    _die "0101 did not take"
+  grep -q 'LADYBIRD_CRANELIFT_COMPILER_PATH' Libraries/LibWasm/CMakeLists.txt ||
+    _die "0102 did not take"
+  grep -q 'add_default_trust_store(paths)' Services/RequestServer/SandboxLinux.cpp ||
+    _die "0103 did not take"
 
   # Everything below is build configuration, made after the tree gate on
   # purpose so it is never mistaken for part of the port.
@@ -303,9 +378,13 @@ prepare() {
   # For every platform, not just ours: the crates' build.rs run cbindgen,
   # which runs `cargo metadata`, which wants the whole lock file resolved.
   # Fetched for our triple only, it stops offline on anstyle-wincon, a
-  # Windows-only crate (measured 2026-12-09).
+  # Windows-only crate (measured 2026-12-09). The Cranelift crates resolve
+  # through 0007's [patch] to ../wasmtime-ppc64le; the metadata call proves
+  # the lock file resolves with no network.
   cargo fetch --locked --manifest-path Cargo.toml
   cargo fetch --locked --manifest-path Libraries/LibJS/Flap/Cargo.toml
+  CARGO_NET_OFFLINE=true cargo metadata --locked --offline --format-version 1 \
+    --manifest-path Cargo.toml > /dev/null || _die "the Rust workspace does not resolve offline"
 }
 
 build() {
@@ -317,27 +396,25 @@ build() {
   # defaults to every CPU.
   export CMAKE_BUILD_PARALLEL_LEVEL=$jobs VCPKG_MAX_CONCURRENCY=$jobs CARGO_BUILD_JOBS=$jobs
   export CARGO_NET_OFFLINE=true
-  # The Rust half must be built for the lane's CPU too. makepkg's RUSTFLAGS
-  # carry it (00-power8.conf rewrites pwr9 to pwr8), and an exported
-  # RUSTFLAGS is what keeps ~/.cargo/config.toml's target-cpu=pwr9 out: a
-  # baseline build that fell back to it measured 14,535 ISA 3.0 instructions
-  # from Rust alone (ppc64le-jit work, 2026-12-09).
+  # The Rust half, cranelift-compiler included, must be built for the lane's
+  # CPU too. makepkg's RUSTFLAGS carry it (00-power8.conf rewrites pwr9 to
+  # pwr8), and an exported RUSTFLAGS is what keeps ~/.cargo/config.toml's
+  # target-cpu=pwr9 out: a baseline build that fell back to it measured
+  # 14,535 ISA 3.0 instructions from Rust alone (ppc64le-jit, 2026-12-09).
   local rcpu="pwr${floor#power}" cpus
   cpus=$(grep -o 'target-cpu=[^ ]*' <<< "${RUSTFLAGS:-}" | sort -u | tr '\n' ' ')
   [[ $cpus == "target-cpu=$rcpu " ]] ||
     _die "RUSTFLAGS must name target-cpu=$rcpu and no other CPU for floor $floor: '${RUSTFLAGS:-}'"
-  # Ladybird passes `-D warnings` to rustc; our rustc is newer than its
-  # rust-toolchain.toml, so cap lints as -Werror was dropped above.
+  # Ladybird passes `-D warnings` to rustc and pins 1.98; ours is 1.100,
+  # whose dropping_copy_types lint stops libweb_rust
+  # (css/computed_values.rs). Cap lints, as -Werror was dropped above.
   export RUSTFLAGS="$RUSTFLAGS --cap-lints warn"
 
-  # Keep compile_options.cmake from adding -mcpu=native on PowerPC, so the
-  # lane's CFLAGS decide the CPU. Without the POWER8 series that takes
-  # ENABLE_CI_BASELINE_CPU=ON (it has no ppc64le arm there). With it, 0004
-  # already skips -mcpu=native when CFLAGS names a CPU, and its new ppc64le
-  # arm of ENABLE_CI_BASELINE_CPU would force -mcpu=power8 onto the POWER9
-  # lane, so it must be OFF.
-  local cibase=ON
-  [[ $_baseline == 1 ]] && cibase=OFF
+  # 0004 keeps -mcpu=native out when CFLAGS names a CPU, so the lane's CFLAGS
+  # decide it. ENABLE_CI_BASELINE_CPU must stay OFF: 0004 gives it a ppc64le
+  # arm that adds -mcpu=power8, which would reach the POWER9 lane too.
+  # BUILD_TESTING is on for the Wasm gates' test binaries; the build below
+  # names its targets, so the rest of the test suite is never built.
   cmake -S ladybird -B build -G Ninja -Wno-dev \
     -DCMAKE_TOOLCHAIN_FILE="$srcdir/vcpkg/scripts/buildsystems/vcpkg.cmake" \
     -DVCPKG_OVERLAY_TRIPLETS="$srcdir/ladybird/Meta/CMake/vcpkg/distribution-triplets" \
@@ -351,37 +428,50 @@ build() {
     -DLADYBIRD_GUI_FRAMEWORK=Qt \
     -DLADYBIRD_CACHE_DIR="$srcdir/caches" \
     -DENABLE_NETWORK_DOWNLOADS=OFF \
-    -DENABLE_CI_BASELINE_CPU=$cibase \
-    -DENABLE_CRANELIFT_JIT=OFF \
+    -DENABLE_CI_BASELINE_CPU=OFF \
+    -DLADYBIRD_PPC64_ISA=auto \
+    -DENABLE_CRANELIFT_JIT=ON \
+    -DLADYBIRD_CRANELIFT_COMPILER_PATH=/opt/ladybird/libexec/cranelift-compiler \
     -DENABLE_LTO_FOR_RELEASE=OFF \
     -DENABLE_LAGOM_CCACHE=OFF \
     -DENABLE_INSTALL_HEADERS=OFF \
-    -DBUILD_TESTING=OFF \
+    -DBUILD_TESTING=ON \
     -DLAGOM_LINK_POOL_SIZE=16
-  # The link pool needs 0010; without it ninja rejects build.ninja.
-  cmake --build build
+  # The link pool needs 0101; without it ninja rejects build.ninja.
+  cmake --build build --target "${_targets[@]}"
 
-  _gates "$floor" "$cibase"
+  _gates "$floor"
+}
+
+# What the package installs, plus what the gates run.
+_targets=(ladybird Compositor ImageDecoder RequestServer WebContent WebWorker WasmCompiler
+          js wasm test-wasm TestWasmExecution TestWasmMemory)
+
+# Whether this machine implements ISA 3.0 (AT_HWCAP2 bit 23, PPC_FEATURE2_ARCH_3_00).
+# glibc prints AT_HWCAP2 by name or as hex depending on version.
+_host_isa30() {
+  local v
+  v=$(LD_SHOW_AUXV=1 /bin/true | awk '/^AT_HWCAP2:/ { $1 = ""; print }')
+  [[ $v == *arch_3_00* ]] && return 0
+  [[ $v =~ (0x[0-9a-fA-F]+) ]] && (( BASH_REMATCH[1] & 0x800000 ))
 }
 
 # bq runs makepkg --nocheck, so these live in build(), not check().
 _gates() {
-  local floor=$1 cibase=$2 b="$srcdir/build" s obj lib out rt
+  local floor=$1 b="$srcdir/build" s obj lib out rt rc arm
   echo "ladybird: gates at floor $floor"
 
-  # 1. Configuration: no Wasm JIT, static vcpkg, no host CPU detection.
-  grep -qx 'ENABLE_CRANELIFT_JIT:BOOL=OFF' "$b/CMakeCache.txt" || _die "ENABLE_CRANELIFT_JIT is not OFF"
-  grep -qx "ENABLE_CI_BASELINE_CPU:BOOL=$cibase" "$b/CMakeCache.txt" || _die "ENABLE_CI_BASELINE_CPU is not $cibase"
-  if [[ $_baseline == 1 ]]; then
-    # 0006 asks the compiler whether the C++ flags target ISA 3.0 and
-    # generates the interpreter to match (LADYBIRD_PPC64_ISA=auto).
-    if [[ $floor == power9 ]]; then
-      grep -qx 'LADYBIRD_CXX_TARGETS_POWER9:INTERNAL=1' "$b/CMakeCache.txt" ||
-        _die "CMake did not see POWER9 C++ flags, so the interpreter is not POWER9"
-    else
-      ! grep -qx 'LADYBIRD_CXX_TARGETS_POWER9:INTERNAL=1' "$b/CMakeCache.txt" ||
-        _die "CMake saw POWER9 C++ flags in the POWER8 lane"
-    fi
+  # 1. Configuration: the native Wasm tier on, static vcpkg, no host CPU
+  #    detection, the interpreter level following the C++ flags.
+  grep -qx 'ENABLE_CRANELIFT_JIT:BOOL=ON' "$b/CMakeCache.txt" || _die "ENABLE_CRANELIFT_JIT is not ON"
+  grep -qx 'ENABLE_CI_BASELINE_CPU:BOOL=OFF' "$b/CMakeCache.txt" || _die "ENABLE_CI_BASELINE_CPU is not OFF"
+  grep -qx 'LADYBIRD_PPC64_ISA:STRING=auto' "$b/CMakeCache.txt" || _die "LADYBIRD_PPC64_ISA is not auto"
+  if [[ $floor == power9 ]]; then
+    grep -qx 'LADYBIRD_CXX_TARGETS_POWER9:INTERNAL=1' "$b/CMakeCache.txt" ||
+      _die "CMake did not see POWER9 C++ flags, so the interpreter is not POWER9"
+  else
+    ! grep -qx 'LADYBIRD_CXX_TARGETS_POWER9:INTERNAL=1' "$b/CMakeCache.txt" ||
+      _die "CMake saw POWER9 C++ flags in the POWER8 lane"
   fi
   grep -qx 'VCPKG_TARGET_TRIPLET:STRING=ppc64le-linux' "$b/CMakeCache.txt" ||
     _die "vcpkg triplet is not the static ppc64le-linux"
@@ -416,27 +506,70 @@ for f, c in other[:5]: print("  other -mcpu:", f, c)
 sys.exit(1 if (bad_native or missing or other) else 0)
 PY
 
-  # 3. JavaScript runs on the Flap-generated ppc64le interpreter, and the
-  #    Wasm JIT is not there.
+  # 3. What was built: the Flap interpreter, the Wasm bridge, the compiler.
   s="$b/Libraries/LibJS/Interpreter/interpreter_ppc64le.S"
   [[ -f $s ]] && head -1 "$s" | grep -q '^// Generated by flapc' || _die "no flapc-generated $s"
   obj=$(find "$b/Libraries/LibJS" -name 'interpreter_ppc64le.S.o' -print -quit)
   [[ -n $obj ]] || _die "interpreter_ppc64le.S.o not found"
-  [[ -n $(find "$b/Libraries/LibWasm" -name 'CraneliftStubs.cpp.o' -print -quit) ]] ||
-    _die "LibWasm was not built with CraneliftStubs.cpp"
-  [[ -z $(find "$b" \( -name WasmCompiler -o -name 'cranelift-compiler*' \) -type f -print -quit) ]] ||
-    _die "a Cranelift compiler was built"
+  [[ -n $(find "$b/Libraries/LibWasm" -name 'CraneliftBridge.cpp.o' -print -quit) ]] ||
+    _die "LibWasm was not built with CraneliftBridge.cpp"
+  [[ -x $b/bin/cranelift-compiler && -x $b/libexec/WasmCompiler ]] ||
+    _die "cranelift-compiler or WasmCompiler was not built"
 
-  # 4. Nothing above the lane's floor in the generated interpreter or in
-  #    LibJS (C++, the merged Rust objects and the assembled interpreter).
+  # 4. Nothing above the lane's floor in the generated interpreter, in LibJS
+  #    (C++, merged Rust objects, the assembled interpreter) or in the Rust
+  #    compiler binary.
   lib="$b/lib/liblagom-js.a"
   [[ -f $lib ]] || _die "$lib not found"
-  bash "$srcdir/ladybird-isa-floor.sh" "$floor" "$s" "$obj" "$lib" ||
+  bash "$srcdir/ladybird-isa-floor.sh" "$floor" "$s" "$obj" "$lib" "$b/bin/cranelift-compiler" ||
     _die "ISA gate failed at floor $floor"
 
-  # 5. It runs. The script exercises int32 overflow into a double, signed
-  #    modulo (the interpreter's mcrxrx and modsw paths on POWER9), INT_MIN
-  #    % -1 and -0. Expected values measured 2026-12-09 on Jordan's build of
+  # 5. The native Wasm tier, once as this CPU runs it and once forced to the
+  #    ISA 2.07 arm. Gates and controls from the ppc64le-jit work: the
+  #    must-be-compiled test asserts isCraneliftCompiled, so it fails when the
+  #    tier is silently off (control below), unlike the in-tree tests.
+  export LADYBIRD_SOURCE_DIR="$srcdir/ladybird"
+  mkdir -p "$srcdir/jit-control"
+  cp -f "$srcdir/test-must-be-compiled.js" "$srcdir/jit-control/"
+  for arm in native power8; do
+    local -a aenv=(env)
+    [[ $arm == power8 ]] && aenv=(env LADYBIRD_CRANELIFT_FORCE_POWER8=1)
+    (cd "$srcdir/ladybird/Tests/LibWasm" && "${aenv[@]}" timeout 600 "$b/bin/TestWasmExecution") ||
+      _die "TestWasmExecution failed ($arm arm)"
+    (cd "$srcdir/ladybird/Tests/LibWasm" && "${aenv[@]}" timeout 600 "$b/bin/TestWasmMemory") ||
+      _die "TestWasmMemory failed ($arm arm)"
+    (cd "$srcdir/ladybird" && "${aenv[@]}" timeout 900 "$b/bin/test-wasm" --show-progress=false Libraries/LibWasm/Tests) ||
+      _die "test-wasm on Libraries/LibWasm/Tests failed ($arm arm)"
+    (cd "$srcdir/ladybird" && "${aenv[@]}" timeout 300 "$b/bin/test-wasm" --show-progress=false "$srcdir/jit-control") ||
+      _die "the must-be-compiled test failed ($arm arm): the native tier is not engaged"
+    echo "ladybird: Wasm gates passed ($arm arm)"
+  done
+  # Control: with a compiler that always fails, the same test must fail.
+  if (cd "$srcdir/ladybird" && LADYBIRD_CRANELIFT_COMPILER=/usr/bin/false timeout 300 \
+      "$b/bin/test-wasm" --show-progress=false "$srcdir/jit-control") > "$srcdir/gate-control.log" 2>&1; then
+    _die "control: test-must-be-compiled passed with /usr/bin/false as the compiler"
+  fi
+  echo "ladybird: must-be-compiled control fails as it should"
+
+  # 6. The code the tier emits. Forced to the ISA 2.07 arm it must hold no
+  #    ISA 3.0 word. Control, on hardware that has ISA 3.0: the native arm
+  #    must show some (cnttz*, mod*, lnia).
+  { echo "$srcdir/jit-isa-probe.wasm"
+    find "$srcdir/ladybird/Tests/LibWasm" "$srcdir/ladybird/Libraries/LibWasm/Tests" -name '*.wasm' | sort
+  } > "$srcdir/jit-scan.list"
+  LADYBIRD_CRANELIFT_FORCE_POWER8=1 SCAN_JOBS=8 python3 "$srcdir/jit-code-scan.py" \
+    "$b/bin/wasm" "$srcdir/jit-scan-p8.bin" "$srcdir/jit-scan.list" ||
+    _die "the ISA 2.07 arm emitted ISA 3.0 code (or nothing)"
+  if _host_isa30; then
+    rc=0
+    SCAN_JOBS=8 python3 "$srcdir/jit-code-scan.py" "$b/bin/wasm" "$srcdir/jit-scan-p9.bin" "$srcdir/jit-scan.list" || rc=$?
+    (( rc == 1 )) || _die "control: the native arm on ISA 3.0 hardware emitted no ISA 3.0 (rc $rc)"
+    echo "ladybird: JIT code scan clean on the ISA 2.07 arm; control fires on the native arm"
+  fi
+
+  # 7. JavaScript. The script exercises int32 overflow into a double, signed
+  #    modulo (the interpreter's overflow and remainder paths), INT_MIN % -1
+  #    and -0. Expected values measured 2026-12-09 on a build of
   #    $_port_commit; the loop sum is checked in Python.
   local expect='LBGATE 545003 2147583632 0 2 -2 0.30000000000000004 0 9007199254740992 2147483648 2147483648'
   local fn='function f(n){let a=0x7ffffff0|0;let s=0;for(let i=0;i<n;i++){s=(s+i*7)%1000003;a=a+1;}return [s,a,(-2147483647-1)%-1,17%5,-17%5,0.1+0.2,Math.trunc(-0.5),2**53+1,(-2147483647-1)*-1,-(-2147483647-1)];}'
@@ -452,7 +585,7 @@ PY
   # LibGC on 64 KiB pages (patch 0003). Each round frees whole heap blocks,
   # and the busy wait outlasts the decommit worker's 50 ms delay, so the
   # worker madvise()s them while js is still running. Control, 2026-12-09 on
-  # this 64K-page host: Jordan's build of ad8e6b490b (no 0003) aborts with
+  # this 64K-page host: a build of ad8e6b490b (no 0003) aborts with
   # "madvise(MADV_DONTNEED): Invalid argument" at BlockAllocator.cpp:134
   # (exit 133) in ~3 s; the ppc64le-jit build with c51f68c48a prints the line
   # 3 of 3 runs.
@@ -469,7 +602,7 @@ for (let round = 0; round < 8; round++) {
 }
 console.log("LBGC " + keep);
 JS
-  local rc=0
+  rc=0
   out=$(timeout 120 "$b/bin/js" -i "$srcdir/gc.js" 2>"$srcdir/gate-gc.log") || rc=$?
   if (( rc )); then
     sed 's/\x1b\[[0-9;]*m//g' "$srcdir/gate-gc.log" | head -3 >&2
@@ -479,6 +612,9 @@ JS
   [[ $out == 'LBGC 800000' ]] || _die "LibGC gate printed '$out'"
   echo "ladybird: LibGC decommit gate passed (page size $(getconf PAGESIZE))"
 
+  # 8. The browser starts, and renders a page headless with the sandbox on:
+  #    WebContent, RequestServer and the seccomp policy the port fixed all
+  #    take part in loading a file:// page.
   rt=$(mktemp -d /tmp/lbgate.XXXXXX)
   chmod 700 "$rt"
   local -a genv=(env -u DISPLAY -u WAYLAND_DISPLAY -u DBUS_SESSION_BUS_ADDRESS
@@ -488,8 +624,6 @@ JS
   mkdir -p "$srcdir/gate-home"
   out=$("${genv[@]}" timeout 60 "$b/bin/Ladybird" --version) || _die "Ladybird --version exited $?"
   [[ $out == 'Version 1.0' ]] || _die "Ladybird --version printed '$out'"
-  # Headless with the sandbox on: WebContent, RequestServer and the seccomp
-  # policy the port fixed all take part in loading a file:// page.
   rc=0
   out=$("${genv[@]}" timeout 180 "$b/bin/Ladybird" --headless=text "file://$srcdir/gate.html" 2>"$srcdir/gate-headless.log") || rc=$?
   if (( rc )); then
@@ -500,6 +634,19 @@ JS
   grep -qxF "$expect" <<< "$out" ||
     { tail -20 "$srcdir/gate-headless.log" >&2; _die "headless page printed '$out'"; }
   echo "ladybird: headless render gate passed"
+
+  # 9. HTTPS, sandbox on, from a throwaway server on 127.0.0.1 (patch 0103).
+  #    nosandbox proves the server and certificates work; symlink is the bug
+  #    (the CA reached through a link into another directory); wrongca must
+  #    fail, so verification is real; default is the system trust store and
+  #    must not hit curl error 77. Controls, 2026-12-10, against the installed
+  #    0.20260905-1 (no 0103): symlink and default fail with error 77, real,
+  #    nosandbox and wrongca behave. bq's bwrap shares the host network, so
+  #    127.0.0.1 is reachable.
+  for m in nosandbox symlink real wrongca default; do
+    bash "$srcdir/ladybird-tls-gate.sh" "$b/bin/Ladybird" "$m" || _die "HTTPS gate failed: $m"
+  done
+  echo "ladybird: HTTPS gate passed"
 }
 
 package() {
@@ -507,6 +654,10 @@ package() {
   for c in ladybird_Runtime js; do
     DESTDIR="$pkgdir" cmake --install build --component "$c"
   done
+
+  # cmake --install does not install the compiler. It goes beside the
+  # WasmCompiler service, which is also the path 0102 compiles into LibWasm.
+  install -Dm755 build/bin/cranelift-compiler "$o/libexec/cranelift-compiler"
 
   # Static build: archives, CMake package files and headers are build
   # residue. COMMIT is the base commit, which is not what was built.
@@ -530,6 +681,7 @@ package() {
   ln -s /opt/ladybird/bin/Ladybird "$pkgdir/usr/bin/ladybird"
 
   install -Dm644 ladybird/LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 wasmtime-ppc64le/LICENSE "$pkgdir/usr/share/licenses/$pkgname/cranelift/LICENSE"
   for f in build/vcpkg_installed/ppc64le-linux/share/*/copyright; do
     [[ -f $f ]] || continue
     install -Dm644 "$f" "$pkgdir/usr/share/licenses/$pkgname/vcpkg/$(basename "$(dirname "$f")")/copyright"
@@ -542,10 +694,15 @@ package() {
   f="$pkgdir/usr/share/applications/org.ladybird.Ladybird.desktop"
   [[ -f $f ]] || _die "no usr/share/applications/org.ladybird.Ladybird.desktop"
   grep -q '^Exec=Ladybird ' "$f" || _die "desktop Exec is not 'Ladybird ...'"
-  for c in WebContent RequestServer ImageDecoder WebWorker Compositor; do
-    [[ -x $o/libexec/$c ]] || _die "helper $c missing"
+  for c in WebContent RequestServer ImageDecoder WebWorker Compositor WasmCompiler cranelift-compiler; do
+    [[ -x $o/libexec/$c ]] || _die "libexec/$c missing or not executable"
   done
-  [[ ! -e $o/libexec/WasmCompiler ]] || _die "WasmCompiler should not exist"
+
+  # The compiler path: the installed one compiled in, the build tree's nowhere.
+  grep -qaF /opt/ladybird/libexec/cranelift-compiler "$o/libexec/WasmCompiler" ||
+    _die "WasmCompiler does not carry /opt/ladybird/libexec/cranelift-compiler"
+  f=$(grep -rlaF -e "$srcdir/build/bin/cranelift-compiler" -e "$srcdir/build/cargo/binaries" "$pkgdir" || true)
+  [[ -z $f ]] || _die "build-tree compiler path in: $f"
 
   # Static means static: no ELF may point into the build tree or need a
   # library that is not on the system.

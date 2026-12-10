@@ -1,0 +1,39 @@
+Subject: [PATCH] LibWasm: Let an installation name where cranelift-compiler is
+
+LibWasm looks for the compiler at a path compiled into it, and that path
+is always the build tree's bin/cranelift-compiler. An installed browser
+therefore carries the build directory in its binaries and looks there
+first, before falling back to a copy beside its own executable. On the
+machine that built it, while the build directory exists, the installed
+WasmCompiler service runs the build tree's compiler instead of the
+installed one.
+
+Add LADYBIRD_CRANELIFT_COMPILER_PATH. Left empty, nothing changes; a
+packager sets it to the installed location.
+---
+diff --git a/Libraries/LibWasm/CMakeLists.txt b/Libraries/LibWasm/CMakeLists.txt
+--- a/Libraries/LibWasm/CMakeLists.txt
++++ b/Libraries/LibWasm/CMakeLists.txt
+@@ -45,11 +45,21 @@
+ )
+ 
+ if (ENABLE_CRANELIFT_JIT)
++    # The compiler's location is compiled into LibWasm. By default that is
++    # where this build tree puts it; an installation names its own path, so
++    # that a build directory is neither recorded in nor looked up by an
++    # installed browser.
++    set(LADYBIRD_CRANELIFT_COMPILER_PATH "" CACHE STRING "Path of cranelift-compiler to compile into LibWasm (default: the build tree's)")
++    if (LADYBIRD_CRANELIFT_COMPILER_PATH)
++        set(cranelift_compiler_path "${LADYBIRD_CRANELIFT_COMPILER_PATH}")
++    else()
++        set(cranelift_compiler_path "${WASM_CRANELIFT_COMPILER_BINARY}")
++    endif()
+     add_dependencies(LibWasm cranelift-compiler-build)
+     target_include_directories(LibWasm PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+     target_compile_definitions(LibWasm PRIVATE
+         WASM_CRANELIFT=1
+-        WASM_CRANELIFT_COMPILER_PATH="${WASM_CRANELIFT_COMPILER_BINARY}"
++        WASM_CRANELIFT_COMPILER_PATH="${cranelift_compiler_path}"
+     )
+ endif()
+ 

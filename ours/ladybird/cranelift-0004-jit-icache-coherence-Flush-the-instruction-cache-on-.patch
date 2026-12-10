@@ -1,0 +1,103 @@
+From 3392ec2ef7ac5395a3b7cf7a15feeaabba64c894 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:08:10 -0600
+Subject: [PATCH 4/6] jit-icache-coherence: Flush the instruction cache on
+ powerpc64
+
+The Power ISA does not keep the instruction cache coherent with stores,
+and `clear_cache` did nothing on this architecture, so a JIT could go on
+executing the previous contents of memory it had just written.
+
+Implement the sequence the ISA prescribes for modified code: `dcbst` on
+each data cache block, `sync`, `icbi` on each instruction cache block,
+`sync`, `isync`. The block size comes from the auxiliary vector.
+
+This uses `asm!` for PowerPC, which current Rust toolchains accept
+without a feature gate (checked with 1.100).
+---
+ crates/jit-icache-coherence/src/libc.rs | 63 +++++++++++++++++++++++++
+ 1 file changed, 63 insertions(+)
+
+diff --git a/crates/jit-icache-coherence/src/libc.rs b/crates/jit-icache-coherence/src/libc.rs
+index 0e73ee54b..ab6926704 100644
+--- a/crates/jit-icache-coherence/src/libc.rs
++++ b/crates/jit-icache-coherence/src/libc.rs
+@@ -144,6 +144,67 @@ fn riscv_flush_icache(start: u64, end: u64) -> Result<()> {
+     }
+ }
+ 
++/// Make the instruction cache agree with the data cache for a range of
++/// memory, on the calling processor and on every other one.
++///
++/// The Power ISA does not keep the two caches coherent: a processor may go on
++/// executing the old contents of a block after it has been written (Power ISA
++/// v3.0C, Book II, section 1.8, "Instruction Storage"). The sequence that
++/// makes new code visible is given in Book II, section 4.3.2: write each
++/// modified data cache block to storage with `dcbst`, wait for that with
++/// `sync`, invalidate each instruction cache block with `icbi`, wait again,
++/// and discard anything already fetched with `isync`. `icbi` invalidates the
++/// block on all processors.
++///
++/// `__clear_cache` from the C runtime is not an alternative: for this
++/// architecture it does nothing.
++#[cfg(all(target_arch = "powerpc64", target_os = "linux"))]
++fn powerpc64_flush_icache(start: *const c_void, len: usize) {
++    use core::arch::asm;
++
++    if len == 0 {
++        return;
++    }
++
++    // The cache block sizes come from the auxiliary vector; POWER8 and POWER9
++    // report 128 bytes for both. Step by the smaller of the two, and by 32
++    // if the kernel reports nothing usable: too small a step only repeats
++    // work, where too large a step would skip blocks.
++    let block_size = |kind: libc::c_ulong| -> usize {
++        let size = unsafe { libc::getauxval(kind) } as usize;
++        if size.is_power_of_two() {
++            size
++        } else {
++            32
++        }
++    };
++    // From <asm/auxvec.h>; the `libc` crate does not define these for Linux.
++    const AT_DCACHEBSIZE: libc::c_ulong = 19;
++    const AT_ICACHEBSIZE: libc::c_ulong = 20;
++    let step = block_size(AT_DCACHEBSIZE).min(block_size(AT_ICACHEBSIZE));
++
++    // Start at the beginning of the first block so that a block the range
++    // only partly covers is included.
++    let start = start as usize;
++    let end = start + len;
++    let first = start & !(step - 1);
++
++    unsafe {
++        let mut block = first;
++        while block < end {
++            asm!("dcbst 0, {0}", in(reg_nonzero) block, options(nostack, preserves_flags));
++            block += step;
++        }
++        asm!("sync", options(nostack, preserves_flags));
++        let mut block = first;
++        while block < end {
++            asm!("icbi 0, {0}", in(reg_nonzero) block, options(nostack, preserves_flags));
++            block += step;
++        }
++        asm!("sync", "isync", options(nostack, preserves_flags));
++    }
++}
++
+ pub(crate) use details::*;
+ 
+ /// See docs on [crate::clear_cache] for a description of what this function is trying to do.
+@@ -157,5 +218,7 @@ pub(crate) fn clear_cache(_ptr: *const c_void, _len: usize) -> Result<()> {
+     // See: https://github.com/bytecodealliance/wasmtime/issues/3310
+     #[cfg(all(target_arch = "riscv64", target_os = "linux"))]
+     riscv_flush_icache(_ptr as u64, (_ptr as u64) + (_len as u64))?;
++    #[cfg(all(target_arch = "powerpc64", target_os = "linux"))]
++    powerpc64_flush_icache(_ptr, _len);
+     Ok(())
+ }
+-- 
+2.56.1
+

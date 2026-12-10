@@ -1,0 +1,3483 @@
+From 68930b44e373a6c6439b424fabf08dccf88007c8 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:08:10 -0600
+Subject: [PATCH 2/6] cranelift: Add compile tests for the ppc64 backend
+
+Precise-output tests for the lowering of each group of instructions, for
+calls and the argument assignment rules of the ELFv2 ABI, for stack
+frames, and for the sequences that differ when ISA 3.0 is available.
+---
+ .../filetests/isa/ppc64/arithmetic.clif       | 266 +++++++++++
+ .../filetests/filetests/isa/ppc64/bitops.clif | 290 ++++++++++++
+ .../filetests/filetests/isa/ppc64/call.clif   | 424 ++++++++++++++++++
+ .../filetests/isa/ppc64/constants.clif        | 107 +++++
+ .../filetests/isa/ppc64/control.clif          | 196 ++++++++
+ .../filetests/filetests/isa/ppc64/div.clif    | 172 +++++++
+ .../filetests/filetests/isa/ppc64/extend.clif |  99 ++++
+ .../filetests/filetests/isa/ppc64/fcvt.clif   | 313 +++++++++++++
+ .../filetests/filetests/isa/ppc64/float.clif  | 351 +++++++++++++++
+ .../filetests/filetests/isa/ppc64/icmp.clif   | 237 ++++++++++
+ .../filetests/isa/ppc64/isa-3-0.clif          | 212 +++++++++
+ .../filetests/isa/ppc64/load-store.clif       | 252 +++++++++++
+ .../filetests/filetests/isa/ppc64/shifts.clif | 248 ++++++++++
+ .../filetests/filetests/isa/ppc64/stack.clif  | 126 ++++++
+ .../filetests/filetests/isa/ppc64/traps.clif  |  56 +++
+ 15 files changed, 3349 insertions(+)
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/arithmetic.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/bitops.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/call.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/constants.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/control.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/div.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/extend.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/fcvt.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/float.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/icmp.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/isa-3-0.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/load-store.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/shifts.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/stack.clif
+ create mode 100644 cranelift/filetests/filetests/isa/ppc64/traps.clif
+
+diff --git a/cranelift/filetests/filetests/isa/ppc64/arithmetic.clif b/cranelift/filetests/filetests/isa/ppc64/arithmetic.clif
+new file mode 100644
+index 000000000..5cbeeb1f8
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/arithmetic.clif
+@@ -0,0 +1,266 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %iadd(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = iadd v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   add r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   add r3, r3, r4
++;   blr
++
++function %iadd_imm(i64) -> i64 {
++block0(v0: i64):
++  v1 = iadd_imm v0, -42
++  return v1
++}
++
++; VCode:
++; block0:
++;   addi r3, r3, -42
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   addi r3, r3, -0x2a
++;   blr
++
++;; A constant with its low halfword clear is added with `addis`.
++function %iadd_imm_shifted(i64) -> i64 {
++block0(v0: i64):
++  v1 = iadd_imm v0, 0x120000
++  return v1
++}
++
++; VCode:
++; block0:
++;   addis r3, r3, 18
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   addis r3, r3, 0x12
++;   blr
++
++function %iadd_big_imm(i64) -> i64 {
++block0(v0: i64):
++  v1 = iadd_imm v0, 0x12345
++  return v1
++}
++
++; VCode:
++; block0:
++;   lis r6, 1 ; ori r6, r6, 9029
++;   add r3, r3, r6
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r6, 1
++;   ori r6, r6, 0x2345
++;   add r3, r3, r6
++;   blr
++
++;; `subf` subtracts its first operand from its second.
++function %isub(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = isub v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   subf r3, r4, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   subf r3, r4, r3
++;   blr
++
++function %isub_imm(i32) -> i32 {
++block0(v0: i32):
++  v1 = iconst.i32 5
++  v2 = isub v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   addi r3, r3, -5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   addi r3, r3, -5
++;   blr
++
++function %ineg(i64) -> i64 {
++block0(v0: i64):
++  v1 = ineg v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   neg r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   neg r3, r3
++;   blr
++
++function %imul(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = imul v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   mulld r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mulld r3, r3, r4
++;   blr
++
++function %imul_imm(i64) -> i64 {
++block0(v0: i64):
++  v1 = imul_imm v0, 10
++  return v1
++}
++
++; VCode:
++; block0:
++;   mulli r3, r3, 10
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mulli r3, r3, 0xa
++;   blr
++
++function %umulhi_i64(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = umulhi v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   mulhdu r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mulhdu r3, r3, r4
++;   blr
++
++function %smulhi_i32(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = smulhi v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   mulhw r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mulhw r3, r3, r4
++;   blr
++
++function %smulhi_i8(i8, i8) -> i8 {
++block0(v0: i8, v1: i8):
++  v2 = smulhi v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   extsb r6, r3
++;   extsb r8, r4
++;   mullw r10, r6, r8
++;   srawi r3, r10, 8
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   extsb r6, r3
++;   extsb r8, r4
++;   mullw r10, r6, r8
++;   srawi r3, r10, 8
++;   blr
++
++function %iabs(i32) -> i32 {
++block0(v0: i32):
++  v1 = iabs v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   srawi r5, r3, 31
++;   xor r7, r3, r5
++;   subf r3, r5, r7
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   srawi r5, r3, 0x1f
++;   xor r7, r3, r5
++;   subf r3, r5, r7
++;   blr
++
++function %smax(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = smax v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpw cr0, r3, r4 ; isel r3, r3, r4, gt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpw r3, r4
++;   isel r3, r3, r4, cr0gt
++;   blr
++
++function %umin_i8(i8, i8) -> i8 {
++block0(v0: i8, v1: i8):
++  v2 = umin v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r3, 0, 56
++;   rldicl r8, r4, 0, 56
++;   cmplw cr0, r6, r8 ; isel r3, r3, r4, lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r3, 0x38
++;   clrldi r8, r4, 0x38
++;   cmplw r6, r8
++;   isel r3, r3, r4, cr0lt
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/bitops.clif b/cranelift/filetests/filetests/isa/ppc64/bitops.clif
+new file mode 100644
+index 000000000..5b7ce893e
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/bitops.clif
+@@ -0,0 +1,290 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %band(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = band v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   and r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   and r3, r3, r4
++;   blr
++
++function %band_not(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = band_not v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   andc r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   andc r3, r3, r4
++;   blr
++
++function %bor_imm(i32) -> i32 {
++block0(v0: i32):
++  v1 = bor_imm v0, 0xff00
++  return v1
++}
++
++; VCode:
++; block0:
++;   ori r3, r3, 65280
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   ori r3, r3, 0xff00
++;   blr
++
++function %bor_not(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = bor_not v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   orc r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   orc r3, r3, r4
++;   blr
++
++function %bxor_imm(i64) -> i64 {
++block0(v0: i64):
++  v1 = bxor_imm v0, 1
++  return v1
++}
++
++; VCode:
++; block0:
++;   xori r3, r3, 1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   xori r3, r3, 1
++;   blr
++
++function %bxor_not(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = bxor_not v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   eqv r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   eqv r3, r3, r4
++;   blr
++
++function %bnot(i8) -> i8 {
++block0(v0: i8):
++  v1 = bnot v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   nor r3, r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   nor r3, r3, r3
++;   blr
++
++function %bitselect(i64, i64, i64) -> i64 {
++block0(v0: i64, v1: i64, v2: i64):
++  v3 = bitselect v0, v1, v2
++  return v3
++}
++
++; VCode:
++; block0:
++;   and r7, r4, r3
++;   andc r9, r5, r3
++;   or r3, r7, r9
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   and r7, r4, r3
++;   andc r9, r5, r3
++;   or r3, r7, r9
++;   blr
++
++function %bmask(i32) -> i64 {
++block0(v0: i32):
++  v1 = bmask.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   cmpwi cr0, r3, 0 ; li r5, 1 ; isel r5, 0, r5, eq
++;   neg r3, r5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpwi r3, 0
++;   li r5, 1
++;   isel r5, 0, r5, cr0eq
++;   neg r3, r5
++;   blr
++
++function %clz_i64(i64) -> i64 {
++block0(v0: i64):
++  v1 = clz v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   cntlzd r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cntlzd r3, r3
++;   blr
++
++function %clz_i8(i8) -> i8 {
++block0(v0: i8):
++  v1 = clz v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   rldicl r5, r3, 0, 56
++;   cntlzw r7, r5
++;   addi r3, r7, -24
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r5, r3, 0x38
++;   cntlzw r7, r5
++;   addi r3, r7, -0x18
++;   blr
++
++;; Without ISA 3.0 trailing zeros are counted as the population of the mask
++;; `(x - 1) & ~x`.
++function %ctz_i64(i64) -> i64 {
++block0(v0: i64):
++  v1 = ctz v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   addi r5, r3, -1
++;   andc r7, r5, r3
++;   popcntd r3, r7
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   addi r5, r3, -1
++;   andc r7, r5, r3
++;   popcntd r3, r7
++;   blr
++
++function %ctz_i32(i32) -> i32 {
++block0(v0: i32):
++  v1 = ctz v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   addi r5, r3, -1
++;   andc r7, r5, r3
++;   popcntw r3, r7
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   addi r5, r3, -1
++;   andc r7, r5, r3
++;   popcntw r3, r7
++;   blr
++
++function %ctz_i16(i16) -> i16 {
++block0(v0: i16):
++  v1 = ctz v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   addi r5, r3, -1
++;   andc r7, r5, r3
++;   rldicl r9, r7, 0, 48
++;   popcntw r3, r9
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   addi r5, r3, -1
++;   andc r7, r5, r3
++;   clrldi r9, r7, 0x30
++;   popcntw r3, r9
++;   blr
++
++function %popcnt_i64(i64) -> i64 {
++block0(v0: i64):
++  v1 = popcnt v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   popcntd r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   popcntd r3, r3
++;   blr
++
++function %popcnt_i8(i8) -> i8 {
++block0(v0: i8):
++  v1 = popcnt v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   rldicl r5, r3, 0, 56
++;   popcntw r3, r5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r5, r3, 0x38
++;   popcntw r3, r5
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/call.clif b/cranelift/filetests/filetests/isa/ppc64/call.clif
+new file mode 100644
+index 000000000..2afa1b5c9
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/call.clif
+@@ -0,0 +1,424 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++;; A leaf function needs no frame and does not touch the link register.
++function %leaf(i64) -> i64 {
++block0(v0: i64):
++  v1 = iadd_imm v0, 1
++  return v1
++}
++
++; VCode:
++; block0:
++;   addi r3, r3, 1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   addi r3, r3, 1
++;   blr
++
++;; A call goes through r12 and the count register. The caller saves the link
++;; register in its own caller's linkage area and allocates a linkage area and
++;; a parameter save area of its own.
++function %call(i64) -> i64 {
++  fn0 = %g(i64) -> i64
++
++block0(v0: i64):
++  v1 = call fn0(v0)
++  return v1
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -96(r1)
++; block0:
++;   load_ext_name r6, %g+0
++;   mr r12, r6 ; mtctr r12 ; bctrl
++;   addi r1, r1, 96
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x60(r1)
++; block1: ; offset 0xc
++;   bdnzl 0x10
++;   mflr r6
++;   ld r6, 0xc(r6)
++;   b 0x24
++;   .byte 0x00, 0x00, 0x00, 0x00 ; reloc_external Abs8 %g 0
++;   .byte 0x00, 0x00, 0x00, 0x00
++;   mr r12, r6
++;   mtctr r12
++;   bctrl
++;   addi r1, r1, 0x60
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
++function %call_indirect(i64, i64) -> i64 {
++  sig0 = (i64) -> i64
++
++block0(v0: i64, v1: i64):
++  v2 = call_indirect sig0, v0(v1)
++  return v2
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -96(r1)
++; block0:
++;   mr r8, r3
++;   mr r3, r4
++;   mr r12, r8 ; mtctr r12 ; bctrl
++;   addi r1, r1, 96
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x60(r1)
++; block1: ; offset 0xc
++;   mr r8, r3
++;   mr r3, r4
++;   mr r12, r8
++;   mtctr r12
++;   bctrl
++;   addi r1, r1, 0x60
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
++;; A value that lives across a call is kept in a callee-saved register, which
++;; is saved at the top of the frame.
++function %live_across_call(i64, i64) -> i64 {
++  fn0 = %g(i64) -> i64
++
++block0(v0: i64, v1: i64):
++  v2 = call fn0(v0)
++  v3 = iadd v2, v1
++  return v3
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -112(r1)
++;   std r20, 104(r1)
++; block0:
++;   mr r20, r4
++;   load_ext_name r8, %g+0
++;   mr r12, r8 ; mtctr r12 ; bctrl
++;   mr r4, r20
++;   add r3, r3, r4
++;   ld r20, 104(r1)
++;   addi r1, r1, 112
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x70(r1)
++;   std r20, 0x68(r1)
++; block1: ; offset 0x10
++;   mr r20, r4
++;   bdnzl 0x18
++;   mflr r8
++;   ld r8, 0xc(r8)
++;   b 0x2c
++;   .byte 0x00, 0x00, 0x00, 0x00 ; reloc_external Abs8 %g 0
++;   .byte 0x00, 0x00, 0x00, 0x00
++;   mr r12, r8
++;   mtctr r12
++;   bctrl
++;   mr r4, r20
++;   add r3, r3, r4
++;   ld r20, 0x68(r1)
++;   addi r1, r1, 0x70
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
++;; Narrow arguments are extended as the signature of the callee says.
++function %extended_args(i32, i32) -> i32 {
++  fn0 = %g(i32 sext, i32 uext) -> i32 sext
++
++block0(v0: i32, v1: i32):
++  v2 = call fn0(v0, v1)
++  return v2
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -96(r1)
++; block0:
++;   extsw r3, r3
++;   rldicl r4, r4, 0, 32
++;   load_ext_name r11, %g+0
++;   mr r12, r11 ; mtctr r12 ; bctrl
++;   addi r1, r1, 96
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x60(r1)
++; block1: ; offset 0xc
++;   extsw r3, r3
++;   clrldi r4, r4, 0x20
++;   bdnzl 0x18
++;   mflr r11
++;   ld r11, 0xc(r11)
++;   b 0x2c
++;   .byte 0x00, 0x00, 0x00, 0x00 ; reloc_external Abs8 %g 0
++;   .byte 0x00, 0x00, 0x00, 0x00
++;   mr r12, r11
++;   mtctr r12
++;   bctrl
++;   addi r1, r1, 0x60
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
++;; Each argument takes the register of its position in the list: the float
++;; here is the second argument and uses up r4, so the integer after it is in
++;; r5.
++function %mixed_args(i64, f64, i64) -> i64 {
++block0(v0: i64, v1: f64, v2: i64):
++  return v2
++}
++
++; VCode:
++; block0:
++;   mr r3, r5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mr r3, r5
++;   blr
++
++function %call_mixed_args(i64, f64, i64) -> i64 {
++  fn0 = %g(i64, f64, i64) -> i64
++
++block0(v0: i64, v1: f64, v2: i64):
++  v3 = call fn0(v2, v1, v0)
++  return v3
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -96(r1)
++; block0:
++;   load_ext_name r8, %g+0
++;   mr r4, r3
++;   mr r3, r5
++;   mr r5, r4
++;   mr r12, r8 ; mtctr r12 ; bctrl
++;   addi r1, r1, 96
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x60(r1)
++; block1: ; offset 0xc
++;   bdnzl 0x10
++;   mflr r8
++;   ld r8, 0xc(r8)
++;   b 0x24
++;   .byte 0x00, 0x00, 0x00, 0x00 ; reloc_external Abs8 %g 0
++;   .byte 0x00, 0x00, 0x00, 0x00
++;   mr r4, r3
++;   mr r3, r5
++;   mr r5, r4
++;   mr r12, r8
++;   mtctr r12
++;   bctrl
++;   addi r1, r1, 0x60
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
++;; The ninth and tenth integer arguments are passed in memory, in the
++;; doublewords of their positions: offsets 64 and 72 of the parameter save
++;; area, which is 32 bytes above the stack pointer of the caller.
++function %stack_args(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64 {
++block0(v0: i64, v1: i64, v2: i64, v3: i64, v4: i64, v5: i64, v6: i64, v7: i64, v8: i64, v9: i64):
++  v10 = iadd v8, v9
++  return v10
++}
++
++; VCode:
++; block0:
++;   ld r3, 96(r1)
++;   ld r5, 104(r1)
++;   add r3, r3, r5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   ld r3, 0x60(r1)
++;   ld r5, 0x68(r1)
++;   add r3, r3, r5
++;   blr
++
++function %call_stack_args(i64) -> i64 {
++  fn0 = %g(i64, i64, i64, i64, i64, i64, i64, i64, i64, i64) -> i64
++
++block0(v0: i64):
++  v1 = call fn0(v0, v0, v0, v0, v0, v0, v0, v0, v0, v0)
++  return v1
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -112(r1)
++; block0:
++;   std r3, 96(r1)
++;   std r3, 104(r1)
++;   load_ext_name r11, %g+0
++;   mr r10, r3
++;   mr r4, r10
++;   mr r5, r10
++;   mr r6, r10
++;   mr r7, r10
++;   mr r8, r10
++;   mr r9, r10
++;   mr r12, r11 ; mtctr r12 ; bctrl
++;   addi r1, r1, 112
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x70(r1)
++; block1: ; offset 0xc
++;   std r3, 0x60(r1)
++;   std r3, 0x68(r1)
++;   bdnzl 0x18
++;   mflr r11
++;   ld r11, 0xc(r11)
++;   b 0x2c
++;   .byte 0x00, 0x00, 0x00, 0x00 ; reloc_external Abs8 %g 0
++;   .byte 0x00, 0x00, 0x00, 0x00
++;   mr r10, r3
++;   mr r4, r10
++;   mr r5, r10
++;   mr r6, r10
++;   mr r7, r10
++;   mr r8, r10
++;   mr r9, r10
++;   mr r12, r11
++;   mtctr r12
++;   bctrl
++;   addi r1, r1, 0x70
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
++;; Fourteen floats: thirteen in f1-f13 and the last in memory at its position.
++function %many_floats(f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64, f64) -> f64 {
++block0(v0: f64, v1: f64, v2: f64, v3: f64, v4: f64, v5: f64, v6: f64, v7: f64, v8: f64, v9: f64, v10: f64, v11: f64, v12: f64, v13: f64):
++  v14 = fadd v12, v13
++  return v14
++}
++
++; VCode:
++; block0:
++;   lfd f3, 136(r1)
++;   fadd f1, f13, f3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lfd f3, 0x88(r1)
++;   fadd f1, f13, f3
++;   blr
++
++function %multi_return(i64, i64) -> i64, i64, f64 {
++block0(v0: i64, v1: i64):
++  v2 = f64const 0x1.0
++  return v1, v0, v2
++}
++
++; VCode:
++; block0:
++;   lis r6, 16368 ; sldi r6, r6, 32
++;   mtvsrd vs1, r6
++;   mr r5, r3
++;   mr r3, r4
++;   mr r4, r5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r6, 0x3ff0
++;   sldi r6, r6, 0x20
++;   mtvsrd f1, r6
++;   mr r5, r3
++;   mr r3, r4
++;   mr r4, r5
++;   blr
++
++function %func_addr() -> i64 {
++  fn0 = %g(i64) -> i64
++
++block0:
++  v0 = func_addr.i64 fn0
++  return v0
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -96(r1)
++; block0:
++;   load_ext_name r3, %g+0
++;   addi r1, r1, 96
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x60(r1)
++; block1: ; offset 0xc
++;   bdnzl 0x10
++;   mflr r3
++;   ld r3, 0xc(r3)
++;   b 0x24
++;   .byte 0x00, 0x00, 0x00, 0x00 ; reloc_external Abs8 %g 0
++;   .byte 0x00, 0x00, 0x00, 0x00
++;   addi r1, r1, 0x60
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/constants.clif b/cranelift/filetests/filetests/isa/ppc64/constants.clif
+new file mode 100644
+index 000000000..9dab29a70
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/constants.clif
+@@ -0,0 +1,107 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %small() -> i64 {
++block0:
++  v0 = iconst.i64 -1
++  return v0
++}
++
++; VCode:
++; block0:
++;   li r3, -1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   li r3, -1
++;   blr
++
++function %halfword_boundary() -> i64 {
++block0:
++  v0 = iconst.i64 0x8000
++  return v0
++}
++
++; VCode:
++; block0:
++;   lis r3, 0 ; ori r3, r3, 32768
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r3, 0
++;   ori r3, r3, 0x8000
++;   blr
++
++function %word() -> i64 {
++block0:
++  v0 = iconst.i64 0x7fff8000
++  return v0
++}
++
++; VCode:
++; block0:
++;   lis r3, 32767 ; ori r3, r3, 32768
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r3, 0x7fff
++;   ori r3, r3, 0x8000
++;   blr
++
++function %unsigned_word() -> i64 {
++block0:
++  v0 = iconst.i64 0xffffffff
++  return v0
++}
++
++; VCode:
++; block0:
++;   li r3, -1 ; rldicl r3, r3, 0, 32
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   li r3, -1
++;   clrldi r3, r3, 0x20
++;   blr
++
++function %doubleword() -> i64 {
++block0:
++  v0 = iconst.i64 0x123456789abcdef0
++  return v0
++}
++
++; VCode:
++; block0:
++;   lis r3, 4660 ; ori r3, r3, 22136 ; sldi r3, r3, 32 ; oris r3, r3, 39612 ; ori r3, r3, 57072
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r3, 0x1234
++;   ori r3, r3, 0x5678
++;   sldi r3, r3, 0x20
++;   oris r3, r3, 0x9abc
++;   ori r3, r3, 0xdef0
++;   blr
++
++function %i8() -> i8 {
++block0:
++  v0 = iconst.i8 -1
++  return v0
++}
++
++; VCode:
++; block0:
++;   li r3, 255
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   li r3, 0xff
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/control.clif b/cranelift/filetests/filetests/isa/ppc64/control.clif
+new file mode 100644
+index 000000000..ef5ab8f68
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/control.clif
+@@ -0,0 +1,196 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %jump(i64) -> i64 {
++block0(v0: i64):
++  jump block1
++
++block1:
++  return v0
++}
++
++; VCode:
++; block0:
++;   b label1
++; block1:
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   blr
++
++function %brif(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  brif v0, block1, block2
++
++block1:
++  return v1
++
++block2:
++  v2 = iadd_imm v1, 1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r3, 0 ; bf eq, label2 ; b label1
++; block1:
++;   addi r3, r4, 1
++;   blr
++; block2:
++;   mr r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r3, 0
++;   bne 0x10
++; block1: ; offset 0x8
++;   addi r3, r4, 1
++;   blr
++; block2: ; offset 0x10
++;   mr r3, r4
++;   blr
++
++function %brif_icmp(i32, i32) -> i64 {
++block0(v0: i32, v1: i32):
++  v2 = icmp ult v0, v1
++  brif v2, block1, block2
++
++block1:
++  v3 = iconst.i64 1
++  return v3
++
++block2:
++  v4 = iconst.i64 2
++  return v4
++}
++
++; VCode:
++; block0:
++;   cmplw cr0, r3, r4 ; bt lt, label2 ; b label1
++; block1:
++;   li r3, 2
++;   blr
++; block2:
++;   li r3, 1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmplw r3, r4
++;   blt 0x10
++; block1: ; offset 0x8
++;   li r3, 2
++;   blr
++; block2: ; offset 0x10
++;   li r3, 1
++;   blr
++
++function %brif_fcmp(f64, f64) -> i64 {
++block0(v0: f64, v1: f64):
++  v2 = fcmp le v0, v1
++  brif v2, block1, block2
++
++block1:
++  v3 = iconst.i64 1
++  return v3
++
++block2:
++  v4 = iconst.i64 2
++  return v4
++}
++
++; VCode:
++; block0:
++;   fcmpu cr6, f1, f2 ; cror 4*cr7+lt, 4*cr6+lt, 4*cr6+eq ; bt 4*cr7+lt, label2 ; b label1
++; block1:
++;   li r3, 2
++;   blr
++; block2:
++;   li r3, 1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fcmpu cr6, f1, f2
++;   cror cr7lt, cr6lt, cr6eq
++;   blt cr7, 0x14
++; block1: ; offset 0xc
++;   li r3, 2
++;   blr
++; block2: ; offset 0x14
++;   li r3, 1
++;   blr
++
++function %br_table(i32) -> i64 {
++block0(v0: i32):
++  br_table v0, block4, [block1, block2, block3]
++
++block1:
++  v1 = iconst.i64 1
++  return v1
++
++block2:
++  v2 = iconst.i64 2
++  return v2
++
++block3:
++  v3 = iconst.i64 3
++  return v3
++
++block4:
++  v4 = iconst.i64 4
++  return v4
++}
++
++; VCode:
++; block0:
++;   emit_island 76
++;   br_table r3, r10, r11, label4, [MachLabel(3), MachLabel(2), MachLabel(1)]
++; block1:
++;   li r3, 3
++;   blr
++; block2:
++;   li r3, 2
++;   blr
++; block3:
++;   li r3, 1
++;   blr
++; block4:
++;   li r3, 4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   li r11, 3
++;   cmplw r3, r11
++;   bge 0x5c
++;   clrldi r11, r3, 0x20
++;   mflr r0
++;   bdnzl 0x18
++;   mflr r10
++;   mtlr r0
++;   sldi r11, r11, 2
++;   addi r10, r10, 0x20
++;   lwax r11, r10, r11
++;   add r10, r10, r11
++;   mtctr r10
++;   bctr
++;   .byte 0x1c, 0x00, 0x00, 0x00
++;   .byte 0x14, 0x00, 0x00, 0x00
++;   .byte 0x0c, 0x00, 0x00, 0x00
++; block1: ; offset 0x44
++;   li r3, 3
++;   blr
++; block2: ; offset 0x4c
++;   li r3, 2
++;   blr
++; block3: ; offset 0x54
++;   li r3, 1
++;   blr
++; block4: ; offset 0x5c
++;   li r3, 4
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/div.clif b/cranelift/filetests/filetests/isa/ppc64/div.clif
+new file mode 100644
+index 000000000..fc1a42de3
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/div.clif
+@@ -0,0 +1,172 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++;; The divide instructions never trap, so the divisor is tested first.
++function %udiv_i64(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = udiv v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r4, 0 ; bt eq, trap # trap=int_divz
++;   divdu r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r4, 0
++;   beq 0x10
++;   divdu r3, r3, r4
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_divz
++
++function %udiv_i8(i8, i8) -> i8 {
++block0(v0: i8, v1: i8):
++  v2 = udiv v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r3, 0, 56
++;   rldicl r8, r4, 0, 56
++;   cmpwi cr0, r8, 0 ; bt eq, trap # trap=int_divz
++;   divwu r3, r6, r8
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r3, 0x38
++;   clrldi r8, r4, 0x38
++;   cmpwi r8, 0
++;   beq 0x18
++;   divwu r3, r6, r8
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_divz
++
++;; Signed division also traps on the one quotient that does not fit.
++function %sdiv_i32(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = sdiv v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpwi cr0, r4, 0 ; bt eq, trap # trap=int_divz
++;   lis r7, -32768
++;   xor r9, r3, r7
++;   addi r11, r4, 1
++;   or r5, r9, r11
++;   cmpwi cr0, r5, 0 ; bt eq, trap # trap=int_ovf
++;   divw r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpwi r4, 0
++;   beq 0x28
++;   lis r7, -0x8000
++;   xor r9, r3, r7
++;   addi r11, r4, 1
++;   or r5, r9, r11
++;   cmpwi r5, 0
++;   beq 0x2c
++;   divw r3, r3, r4
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_divz
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_ovf
++
++function %sdiv_i64(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = sdiv v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r4, 0 ; bt eq, trap # trap=int_divz
++;   lis r7, -32768 ; sldi r7, r7, 32
++;   xor r9, r3, r7
++;   addi r11, r4, 1
++;   or r5, r9, r11
++;   cmpdi cr0, r5, 0 ; bt eq, trap # trap=int_ovf
++;   divd r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r4, 0
++;   beq 0x2c
++;   lis r7, -0x8000
++;   sldi r7, r7, 0x20
++;   xor r9, r3, r7
++;   addi r11, r4, 1
++;   or r5, r9, r11
++;   cmpdi r5, 0
++;   beq 0x30
++;   divd r3, r3, r4
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_divz
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_ovf
++
++;; Without ISA 3.0 a remainder is a division, a multiplication and a
++;; subtraction.
++function %urem_i32(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = urem v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpwi cr0, r4, 0 ; bt eq, trap # trap=int_divz
++;   divwu r7, r3, r4
++;   mullw r9, r7, r4
++;   subf r3, r9, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpwi r4, 0
++;   beq 0x18
++;   divwu r7, r3, r4
++;   mullw r9, r7, r4
++;   subf r3, r9, r3
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_divz
++
++;; A divisor of -1 is replaced by 1, which has the same remainder for every
++;; dividend and cannot overflow.
++function %srem_i64(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = srem v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r4, 0 ; bt eq, trap # trap=int_divz
++;   li r7, 1
++;   cmpdi cr0, r4, -1 ; isel r9, r7, r4, eq
++;   divd r11, r3, r9
++;   mulld r4, r11, r9
++;   subf r3, r4, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r4, 0
++;   beq 0x24
++;   li r7, 1
++;   cmpdi r4, -1
++;   isel r9, r7, r4, cr0eq
++;   divd r11, r3, r9
++;   mulld r4, r11, r9
++;   subf r3, r4, r3
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_divz
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/extend.clif b/cranelift/filetests/filetests/isa/ppc64/extend.clif
+new file mode 100644
+index 000000000..ebe705301
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/extend.clif
+@@ -0,0 +1,99 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %uextend_i8_i64(i8) -> i64 {
++block0(v0: i8):
++  v1 = uextend.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   rldicl r3, r3, 0, 56
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r3, r3, 0x38
++;   blr
++
++function %uextend_i32_i64(i32) -> i64 {
++block0(v0: i32):
++  v1 = uextend.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   rldicl r3, r3, 0, 32
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r3, r3, 0x20
++;   blr
++
++function %sextend_i8_i32(i8) -> i32 {
++block0(v0: i8):
++  v1 = sextend.i32 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   extsb r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   extsb r3, r3
++;   blr
++
++function %sextend_i16_i64(i16) -> i64 {
++block0(v0: i16):
++  v1 = sextend.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   extsh r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   extsh r3, r3
++;   blr
++
++function %sextend_i32_i64(i32) -> i64 {
++block0(v0: i32):
++  v1 = sextend.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   extsw r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   extsw r3, r3
++;   blr
++
++;; The bits above a narrow value are undefined, so narrowing costs nothing.
++function %ireduce(i64) -> i8 {
++block0(v0: i64):
++  v1 = ireduce.i8 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/fcvt.clif b/cranelift/filetests/filetests/isa/ppc64/fcvt.clif
+new file mode 100644
+index 000000000..76469127f
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/fcvt.clif
+@@ -0,0 +1,313 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %fpromote(f32) -> f64 {
++block0(v0: f32):
++  v1 = fpromote.f64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   frsp f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   frsp f1, f1
++;   blr
++
++function %fdemote(f64) -> f32 {
++block0(v0: f64):
++  v1 = fdemote.f32 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   frsp f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   frsp f1, f1
++;   blr
++
++function %fcvt_from_sint_i64_f64(i64) -> f64 {
++block0(v0: i64):
++  v1 = fcvt_from_sint.f64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   mtvsrd vs3, r3
++;   fcfid f1, f3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mtvsrd f3, r3
++;   fcfid f1, f3
++;   blr
++
++function %fcvt_from_sint_i32_f32(i32) -> f32 {
++block0(v0: i32):
++  v1 = fcvt_from_sint.f32 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   mtvsrwa vs3, r3
++;   fcfids f1, f3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mtvsrwa f3, r3
++;   fcfids f1, f3
++;   blr
++
++function %fcvt_from_uint_i32_f64(i32) -> f64 {
++block0(v0: i32):
++  v1 = fcvt_from_uint.f64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   mtvsrwz vs3, r3
++;   fcfidu f1, f3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mtvsrwz f3, r3
++;   fcfidu f1, f3
++;   blr
++
++function %fcvt_from_uint_i8_f32(i8) -> f32 {
++block0(v0: i8):
++  v1 = fcvt_from_uint.f32 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   rldicl r5, r3, 0, 56
++;   mtvsrwz vs5, r5
++;   fcfidus f1, f5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r5, r3, 0x38
++;   mtvsrwz f5, r5
++;   fcfidus f1, f5
++;   blr
++
++;; The conversion instructions saturate, so a NaN and a value out of range
++;; are trapped on beforehand.
++function %fcvt_to_sint_f64_i64(f64) -> i64 {
++block0(v0: f64):
++  v1 = fcvt_to_sint.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   lis r5, -15392 ; sldi r5, r5, 32 ; ori r5, r5, 1
++;   mtvsrd vs5, r5
++;   lis r9, 17376 ; sldi r9, r9, 32
++;   mtvsrd vs9, r9
++;   fcmpu cr6, f1, f1 ; bt 4*cr6+un, trap # trap=bad_toint
++;   fcmpu cr6, f1, f5 ; cror 4*cr7+lt, 4*cr6+lt, 4*cr6+eq ; bt 4*cr7+lt, trap # trap=int_ovf
++;   fcmpu cr6, f1, f9 ; cror 4*cr7+lt, 4*cr6+gt, 4*cr6+eq ; bt 4*cr7+lt, trap # trap=int_ovf
++;   fctidz f1, f1
++;   mfvsrd r3, vs1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r5, -0x3c20
++;   sldi r5, r5, 0x20
++;   ori r5, r5, 1
++;   mtvsrd f5, r5
++;   lis r9, 0x43e0
++;   sldi r9, r9, 0x20
++;   mtvsrd f9, r9
++;   fcmpu cr6, f1, f1
++;   bso cr6, 0x48
++;   fcmpu cr6, f1, f5
++;   cror cr7lt, cr6lt, cr6eq
++;   blt cr7, 0x4c
++;   fcmpu cr6, f1, f9
++;   cror cr7lt, cr6gt, cr6eq
++;   blt cr7, 0x50
++;   fctidz f1, f1
++;   mffprd r3, f1
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: bad_toint
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_ovf
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_ovf
++
++function %fcvt_to_uint_f32_i32(f32) -> i32 {
++block0(v0: f32):
++  v1 = fcvt_to_uint.i32 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   lis r5, -16400 ; sldi r5, r5, 32
++;   mtvsrd vs5, r5
++;   lis r9, 16880 ; sldi r9, r9, 32
++;   mtvsrd vs9, r9
++;   fcmpu cr6, f1, f1 ; bt 4*cr6+un, trap # trap=bad_toint
++;   fcmpu cr6, f1, f5 ; cror 4*cr7+lt, 4*cr6+lt, 4*cr6+eq ; bt 4*cr7+lt, trap # trap=int_ovf
++;   fcmpu cr6, f1, f9 ; cror 4*cr7+lt, 4*cr6+gt, 4*cr6+eq ; bt 4*cr7+lt, trap # trap=int_ovf
++;   fctiwuz f1, f1
++;   mfvsrwz r3, vs1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r5, -0x4010
++;   sldi r5, r5, 0x20
++;   mtvsrd f5, r5
++;   lis r9, 0x41f0
++;   sldi r9, r9, 0x20
++;   mtvsrd f9, r9
++;   fcmpu cr6, f1, f1
++;   bso cr6, 0x44
++;   fcmpu cr6, f1, f5
++;   cror cr7lt, cr6lt, cr6eq
++;   blt cr7, 0x48
++;   fcmpu cr6, f1, f9
++;   cror cr7lt, cr6gt, cr6eq
++;   blt cr7, 0x4c
++;   fctiwuz f1, f1
++;   mfvsrwz r3, f1
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: bad_toint
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_ovf
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_ovf
++
++;; The signed saturating conversion needs a NaN mapped to zero.
++function %fcvt_to_sint_sat_f64_i32(f64) -> i32 {
++block0(v0: f64):
++  v1 = fcvt_to_sint_sat.i32 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   li r5, 0
++;   fctiwz f5, f1
++;   mfvsrwz r9, vs5
++;   fcmpu cr6, f1, f1 ; isel r3, r5, r9, 4*cr6+un
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   li r5, 0
++;   fctiwz f5, f1
++;   mfvsrwz r9, f5
++;   fcmpu cr6, f1, f1
++;   isel r3, r5, r9, cr6un
++;   blr
++
++function %fcvt_to_uint_sat_f64_i64(f64) -> i64 {
++block0(v0: f64):
++  v1 = fcvt_to_uint_sat.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   fctiduz f3, f1
++;   mfvsrd r3, vs3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fctiduz f3, f1
++;   mffprd r3, f3
++;   blr
++
++function %bitcast_i64_f64(i64) -> f64 {
++block0(v0: i64):
++  v1 = bitcast.f64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   mtvsrd vs1, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mtvsrd f1, r3
++;   blr
++
++function %bitcast_f64_i64(f64) -> i64 {
++block0(v0: f64):
++  v1 = bitcast.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   mfvsrd r3, vs1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mffprd r3, f1
++;   blr
++
++;; A 32-bit float is held in the 64-bit format, so moving its bits to or
++;; from an integer register includes a format conversion.
++function %bitcast_i32_f32(i32) -> f32 {
++block0(v0: i32):
++  v1 = bitcast.f32 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   sldi r5, r3, 32
++;   mtvsrd vs5, r5
++;   xscvspdpn vs1, vs5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   sldi r5, r3, 0x20
++;   mtvsrd f5, r5
++;   xscvspdpn f1, vs5
++;   blr
++
++function %bitcast_f32_i32(f32) -> i32 {
++block0(v0: f32):
++  v1 = bitcast.i32 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   xscvdpspn vs3, vs1
++;   mfvsrd r7, vs3
++;   srdi r3, r7, 32
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   xscvdpspn vs3, f1
++;   mffprd r7, f3
++;   rldicl r3, r7, 0x20, 0x20
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/float.clif b/cranelift/filetests/filetests/isa/ppc64/float.clif
+new file mode 100644
+index 000000000..5082bae3e
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/float.clif
+@@ -0,0 +1,351 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %fadd_f64(f64, f64) -> f64 {
++block0(v0: f64, v1: f64):
++  v2 = fadd v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fadd f1, f1, f2
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fadd f1, f1, f2
++;   blr
++
++;; Single-precision arithmetic uses the instructions that round to single.
++function %fadd_f32(f32, f32) -> f32 {
++block0(v0: f32, v1: f32):
++  v2 = fadd v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fadds f1, f1, f2
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fadds f1, f1, f2
++;   blr
++
++function %fmul_f32(f32, f32) -> f32 {
++block0(v0: f32, v1: f32):
++  v2 = fmul v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fmuls f1, f1, f2
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fmuls f1, f1, f2
++;   blr
++
++function %fdiv_f64(f64, f64) -> f64 {
++block0(v0: f64, v1: f64):
++  v2 = fdiv v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fdiv f1, f1, f2
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fdiv f1, f1, f2
++;   blr
++
++function %sqrt_f32(f32) -> f32 {
++block0(v0: f32):
++  v1 = sqrt v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   fsqrts f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fsqrts f1, f1
++;   blr
++
++function %fma_f64(f64, f64, f64) -> f64 {
++block0(v0: f64, v1: f64, v2: f64):
++  v3 = fma v0, v1, v2
++  return v3
++}
++
++; VCode:
++; block0:
++;   fmadd f1, f1, f2, f3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fmadd f1, f1, f2, f3
++;   blr
++
++function %fneg(f64) -> f64 {
++block0(v0: f64):
++  v1 = fneg v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   fneg f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fneg f1, f1
++;   blr
++
++function %fabs(f32) -> f32 {
++block0(v0: f32):
++  v1 = fabs v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   fabs f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fabs f1, f1
++;   blr
++
++;; `fcpsgn` names the source of the sign first.
++function %fcopysign(f64, f64) -> f64 {
++block0(v0: f64, v1: f64):
++  v2 = fcopysign v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fcpsgn f1, f2, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fcpsgn f1, f2, f1
++;   blr
++
++function %ceil(f64) -> f64 {
++block0(v0: f64):
++  v1 = ceil v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   frip f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   frip f1, f1
++;   blr
++
++function %floor(f32) -> f32 {
++block0(v0: f32):
++  v1 = floor v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   frim f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   frim f1, f1
++;   blr
++
++function %trunc(f64) -> f64 {
++block0(v0: f64):
++  v1 = trunc v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   friz f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   friz f1, f1
++;   blr
++
++function %nearest(f64) -> f64 {
++block0(v0: f64):
++  v1 = nearest v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   xsrdpic vs1, vs1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   xsrdpic f1, f1
++;   blr
++
++function %fmin(f64, f64) -> f64 {
++block0(v0: f64, v1: f64):
++  v2 = fmin v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fcmpu cr6, f1, f2 ; bt 4*cr6+un, .+12 ; xsmindp vs1, vs1, vs2 ; b .+8 ; fadd f1, f1, f2
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fcmpu cr6, f1, f2
++;   bso cr6, 0x10
++;   xsmindp f1, f1, f2
++;   b 0x14
++;   fadd f1, f1, f2
++;   blr
++
++function %fmax_f32(f32, f32) -> f32 {
++block0(v0: f32, v1: f32):
++  v2 = fmax v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fcmpu cr6, f1, f2 ; bt 4*cr6+un, .+12 ; xsmaxdp vs1, vs1, vs2 ; b .+8 ; fadds f1, f1, f2
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fcmpu cr6, f1, f2
++;   bso cr6, 0x10
++;   xsmaxdp f1, f1, f2
++;   b 0x14
++;   fadds f1, f1, f2
++;   blr
++
++function %fcmp_lt(f64, f64) -> i8 {
++block0(v0: f64, v1: f64):
++  v2 = fcmp lt v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fcmpu cr6, f1, f2 ; li r0, 0 ; li r3, 1 ; isel r3, r3, r0, 4*cr6+lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fcmpu cr6, f1, f2
++;   li r0, 0
++;   li r3, 1
++;   isel r3, r3, r0, cr6lt
++;   blr
++
++;; "Less than or equal" must be false for a NaN, so it cannot be "not greater
++;; than": the two result bits are combined with `cror`.
++function %fcmp_le(f64, f64) -> i8 {
++block0(v0: f64, v1: f64):
++  v2 = fcmp le v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fcmpu cr6, f1, f2 ; cror 4*cr7+lt, 4*cr6+lt, 4*cr6+eq ; li r0, 0 ; li r3, 1 ; isel r3, r3, r0, 4*cr7+lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fcmpu cr6, f1, f2
++;   cror cr7lt, cr6lt, cr6eq
++;   li r0, 0
++;   li r3, 1
++;   isel r3, r3, r0, cr7lt
++;   blr
++
++function %fcmp_uge(f32, f32) -> i8 {
++block0(v0: f32, v1: f32):
++  v2 = fcmp uge v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   fcmpu cr6, f1, f2 ; li r3, 1 ; isel r3, 0, r3, 4*cr6+lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   fcmpu cr6, f1, f2
++;   li r3, 1
++;   isel r3, 0, r3, cr6lt
++;   blr
++
++function %f32const() -> f32 {
++block0:
++  v0 = f32const 0x1.8p1
++  return v0
++}
++
++; VCode:
++; block0:
++;   lis r3, 16392 ; sldi r3, r3, 32
++;   mtvsrd vs1, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r3, 0x4008
++;   sldi r3, r3, 0x20
++;   mtvsrd f1, r3
++;   blr
++
++function %f64const() -> f64 {
++block0:
++  v0 = f64const 0x1.8p1
++  return v0
++}
++
++; VCode:
++; block0:
++;   lis r3, 16392 ; sldi r3, r3, 32
++;   mtvsrd vs1, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r3, 0x4008
++;   sldi r3, r3, 0x20
++;   mtvsrd f1, r3
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/icmp.clif b/cranelift/filetests/filetests/isa/ppc64/icmp.clif
+new file mode 100644
+index 000000000..b03353ddb
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/icmp.clif
+@@ -0,0 +1,237 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %icmp_eq_i64(i64, i64) -> i8 {
++block0(v0: i64, v1: i64):
++  v2 = icmp eq v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpd cr0, r3, r4 ; li r0, 0 ; li r3, 1 ; isel r3, r3, r0, eq
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpd r3, r4
++;   li r0, 0
++;   li r3, 1
++;   isel r3, r3, r0, cr0eq
++;   blr
++
++function %icmp_ne_i32(i32, i32) -> i8 {
++block0(v0: i32, v1: i32):
++  v2 = icmp ne v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpw cr0, r3, r4 ; li r3, 1 ; isel r3, 0, r3, eq
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpw r3, r4
++;   li r3, 1
++;   isel r3, 0, r3, cr0eq
++;   blr
++
++function %icmp_slt_i64(i64, i64) -> i8 {
++block0(v0: i64, v1: i64):
++  v2 = icmp slt v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpd cr0, r3, r4 ; li r0, 0 ; li r3, 1 ; isel r3, r3, r0, lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpd r3, r4
++;   li r0, 0
++;   li r3, 1
++;   isel r3, r3, r0, cr0lt
++;   blr
++
++function %icmp_uge_i32(i32, i32) -> i8 {
++block0(v0: i32, v1: i32):
++  v2 = icmp uge v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmplw cr0, r3, r4 ; li r3, 1 ; isel r3, 0, r3, lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmplw r3, r4
++;   li r3, 1
++;   isel r3, 0, r3, cr0lt
++;   blr
++
++;; Narrow operands are extended to the width of the compare: by sign for a
++;; signed condition and by zero otherwise.
++function %icmp_slt_i8(i8, i8) -> i8 {
++block0(v0: i8, v1: i8):
++  v2 = icmp slt v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   extsb r6, r3
++;   extsb r8, r4
++;   cmpw cr0, r6, r8 ; li r0, 0 ; li r3, 1 ; isel r3, r3, r0, lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   extsb r6, r3
++;   extsb r8, r4
++;   cmpw r6, r8
++;   li r0, 0
++;   li r3, 1
++;   isel r3, r3, r0, cr0lt
++;   blr
++
++function %icmp_ult_i16(i16, i16) -> i8 {
++block0(v0: i16, v1: i16):
++  v2 = icmp ult v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r3, 0, 48
++;   rldicl r8, r4, 0, 48
++;   cmplw cr0, r6, r8 ; li r0, 0 ; li r3, 1 ; isel r3, r3, r0, lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r3, 0x30
++;   clrldi r8, r4, 0x30
++;   cmplw r6, r8
++;   li r0, 0
++;   li r3, 1
++;   isel r3, r3, r0, cr0lt
++;   blr
++
++function %icmp_sgt_imm(i64) -> i8 {
++block0(v0: i64):
++  v1 = icmp_imm sgt v0, -5
++  return v1
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r3, -5 ; li r0, 0 ; li r3, 1 ; isel r3, r3, r0, gt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r3, -5
++;   li r0, 0
++;   li r3, 1
++;   isel r3, r3, r0, cr0gt
++;   blr
++
++function %icmp_ult_imm(i32) -> i8 {
++block0(v0: i32):
++  v1 = icmp_imm ult v0, 1000
++  return v1
++}
++
++; VCode:
++; block0:
++;   cmplwi cr0, r3, 1000 ; li r0, 0 ; li r3, 1 ; isel r3, r3, r0, lt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmplwi r3, 0x3e8
++;   li r0, 0
++;   li r3, 1
++;   isel r3, r3, r0, cr0lt
++;   blr
++
++function %select(i64, i64, i64) -> i64 {
++block0(v0: i64, v1: i64, v2: i64):
++  v3 = select v0, v1, v2
++  return v3
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r3, 0 ; isel r3, r5, r4, eq
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r3, 0
++;   isel r3, r5, r4, cr0eq
++;   blr
++
++;; A comparison feeding a select is evaluated once, by the select.
++function %select_icmp(i32, i32, i64, i64) -> i64 {
++block0(v0: i32, v1: i32, v2: i64, v3: i64):
++  v4 = icmp sle v0, v1
++  v5 = select v4, v2, v3
++  return v5
++}
++
++; VCode:
++; block0:
++;   cmpw cr0, r3, r4 ; isel r3, r6, r5, gt
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpw r3, r4
++;   isel r3, r6, r5, cr0gt
++;   blr
++
++function %select_float(i64, f64, f64) -> f64 {
++block0(v0: i64, v1: f64, v2: f64):
++  v3 = select v0, v1, v2
++  return v3
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r3, 0 ; bf eq, .+12 ; fmr f1, f2 ; b .+8 ; fmr f1, f1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r3, 0
++;   bne 0x10
++;   fmr f1, f2
++;   b 0x14
++;   fmr f1, f1
++;   blr
++
++function %select_spectre_guard(i64, i64, i64) -> i64 {
++block0(v0: i64, v1: i64, v2: i64):
++  v3 = select_spectre_guard v0, v1, v2
++  return v3
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r3, 0 ; isel r3, r5, r4, eq
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r3, 0
++;   isel r3, r5, r4, cr0eq
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/isa-3-0.clif b/cranelift/filetests/filetests/isa/ppc64/isa-3-0.clif
+new file mode 100644
+index 000000000..e16429a2a
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/isa-3-0.clif
+@@ -0,0 +1,212 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le has_isa_3_0
++
++;; Instructions that exist from Power ISA 3.0 on, used when the target has
++;; them.
++
++function %ctz_i64(i64) -> i64 {
++block0(v0: i64):
++  v1 = ctz v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   cnttzd r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cnttzd r3, r3
++;   blr
++
++function %ctz_i32(i32) -> i32 {
++block0(v0: i32):
++  v1 = ctz v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   cnttzw r3, r3
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cnttzw r3, r3
++;   blr
++
++function %urem_i64(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = urem v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r4, 0 ; bt eq, trap # trap=int_divz
++;   modud r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r4, 0
++;   beq 0x10
++;   modud r3, r3, r4
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_divz
++
++function %srem_i32(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = srem v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   cmpwi cr0, r4, 0 ; bt eq, trap # trap=int_divz
++;   li r7, 1
++;   cmpwi cr0, r4, -1 ; isel r9, r7, r4, eq
++;   modsw r3, r3, r9
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpwi r4, 0
++;   beq 0x1c
++;   li r7, 1
++;   cmpwi r4, -1
++;   isel r9, r7, r4, cr0eq
++;   modsw r3, r3, r9
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: int_divz
++
++function %br_table(i32) -> i64 {
++block0(v0: i32):
++  br_table v0, block2, [block1, block2]
++
++block1:
++  v1 = iconst.i64 1
++  return v1
++
++block2:
++  v2 = iconst.i64 2
++  return v2
++}
++
++; VCode:
++; block0:
++;   emit_island 72
++;   br_table r3, r8, r9, label1, [MachLabel(3), MachLabel(2)]
++; block1:
++;   b label4
++; block2:
++;   b label4
++; block3:
++;   li r3, 1
++;   blr
++; block4:
++;   li r3, 2
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   li r9, 2
++;   cmplw r3, r9
++;   bge 0x40
++;   clrldi r9, r3, 0x20
++;   lnia r8
++;   sldi r9, r9, 2
++;   addi r8, r8, 0x18
++;   lwax r9, r8, r9
++;   add r8, r8, r9
++;   mtctr r8
++;   bctr
++;   .byte 0x0c, 0x00, 0x00, 0x00
++;   .byte 0x14, 0x00, 0x00, 0x00
++; block1: ; offset 0x34
++;   b 0x40
++; block2: ; offset 0x38
++;   li r3, 1
++;   blr
++; block3: ; offset 0x40
++;   li r3, 2
++;   blr
++
++;; With ISA 3.0 the address of the literal that holds a callee's address is
++;; formed with `addpcis` instead of a branch-and-link.
++function %call(i64) -> i64 {
++  fn0 = %g(i64) -> i64
++
++block0(v0: i64):
++  v1 = call fn0(v0)
++  return v1
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -96(r1)
++; block0:
++;   load_ext_name r6, %g+0
++;   mr r12, r6 ; mtctr r12 ; bctrl
++;   addi r1, r1, 96
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x60(r1)
++; block1: ; offset 0xc
++;   lnia r6
++;   ld r6, 8(r6)
++;   b 0x20
++;   .byte 0x00, 0x00, 0x00, 0x00 ; reloc_external Abs8 %g 0
++;   .byte 0x00, 0x00, 0x00, 0x00
++;   mr r12, r6
++;   mtctr r12
++;   bctrl
++;   addi r1, r1, 0x60
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
++function %func_addr() -> i64 {
++  fn0 = %g(i64) -> i64
++
++block0:
++  v0 = func_addr.i64 fn0
++  return v0
++}
++
++; VCode:
++;   mflr r0
++;   std r0, 16(r1)
++;   stdu r1, -96(r1)
++; block0:
++;   load_ext_name r3, %g+0
++;   addi r1, r1, 96
++;   ld r0, 16(r1)
++;   mtlr r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   mflr r0
++;   std r0, 0x10(r1)
++;   stdu r1, -0x60(r1)
++; block1: ; offset 0xc
++;   lnia r3
++;   ld r3, 8(r3)
++;   b 0x20
++;   .byte 0x00, 0x00, 0x00, 0x00 ; reloc_external Abs8 %g 0
++;   .byte 0x00, 0x00, 0x00, 0x00
++;   addi r1, r1, 0x60
++;   ld r0, 0x10(r1)
++;   mtlr r0
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/load-store.clif b/cranelift/filetests/filetests/isa/ppc64/load-store.clif
+new file mode 100644
+index 000000000..a82ed0f3d
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/load-store.clif
+@@ -0,0 +1,252 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %load_i64(i64) -> i64 {
++block0(v0: i64):
++  v1 = load.i64 v0+16
++  return v1
++}
++
++; VCode:
++; block0:
++;   ld r3, 16(r3)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   ld r3, 0x10(r3) ; trap: heap_oob
++;   blr
++
++;; `ld` can only encode a displacement that is a multiple of four.
++function %load_i64_unaligned(i64) -> i64 {
++block0(v0: i64):
++  v1 = load.i64 v0+6
++  return v1
++}
++
++; VCode:
++; block0:
++;   li r0, 6 ; ldx r3, r3, r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   li r0, 6
++;   ldx r3, r3, r0 ; trap: heap_oob
++;   blr
++
++function %load_i64_far(i64) -> i64 {
++block0(v0: i64):
++  v1 = load.i64 v0+0x12340
++  return v1
++}
++
++; VCode:
++; block0:
++;   lis r0, 1 ; ori r0, r0, 9024 ; ldx r3, r3, r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r0, 1
++;   ori r0, r0, 0x2340
++;   ldx r3, r3, r0 ; trap: heap_oob
++;   blr
++
++function %load_indexed(i64, i64) -> i32 {
++block0(v0: i64, v1: i64):
++  v2 = iadd v0, v1
++  v3 = load.i32 v2
++  return v3
++}
++
++; VCode:
++; block0:
++;   lwzx r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lwzx r3, r3, r4 ; trap: heap_oob
++;   blr
++
++function %load_i8(i64) -> i8 {
++block0(v0: i64):
++  v1 = load.i8 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   lbz r3, 0(r3)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lbz r3, 0(r3) ; trap: heap_oob
++;   blr
++
++function %uload16(i64) -> i64 {
++block0(v0: i64):
++  v1 = uload16.i64 v0+2
++  return v1
++}
++
++; VCode:
++; block0:
++;   lhz r3, 2(r3)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lhz r3, 2(r3) ; trap: heap_oob
++;   blr
++
++function %sload8(i64) -> i64 {
++block0(v0: i64):
++  v1 = sload8.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   lbz r5, 0(r3)
++;   extsb r3, r5
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lbz r5, 0(r3) ; trap: heap_oob
++;   extsb r3, r5
++;   blr
++
++function %sload16(i64) -> i64 {
++block0(v0: i64):
++  v1 = sload16.i64 v0
++  return v1
++}
++
++; VCode:
++; block0:
++;   lha r3, 0(r3)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lha r3, 0(r3) ; trap: heap_oob
++;   blr
++
++function %sload32(i64) -> i64 {
++block0(v0: i64):
++  v1 = sload32.i64 v0+8
++  return v1
++}
++
++; VCode:
++; block0:
++;   lwa r3, 8(r3)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lwa r3, 8(r3) ; trap: heap_oob
++;   blr
++
++function %load_f32(i64) -> f32 {
++block0(v0: i64):
++  v1 = load.f32 v0+4
++  return v1
++}
++
++; VCode:
++; block0:
++;   lfs f1, 4(r3)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lfs f1, 4(r3) ; trap: heap_oob
++;   blr
++
++function %load_f64(i64) -> f64 {
++block0(v0: i64):
++  v1 = load.f64 v0+8
++  return v1
++}
++
++; VCode:
++; block0:
++;   lfd f1, 8(r3)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lfd f1, 8(r3) ; trap: heap_oob
++;   blr
++
++function %store_i64(i64, i64) {
++block0(v0: i64, v1: i64):
++  store v0, v1+16
++  return
++}
++
++; VCode:
++; block0:
++;   std r3, 16(r4)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   std r3, 0x10(r4) ; trap: heap_oob
++;   blr
++
++function %store_i64_unaligned(i64, i64) {
++block0(v0: i64, v1: i64):
++  store v0, v1+2
++  return
++}
++
++; VCode:
++; block0:
++;   li r0, 2 ; stdx r3, r4, r0
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   li r0, 2
++;   stdx r3, r4, r0 ; trap: heap_oob
++;   blr
++
++function %istore8(i64, i64) {
++block0(v0: i64, v1: i64):
++  istore8 v0, v1
++  return
++}
++
++; VCode:
++; block0:
++;   stb r3, 0(r4)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   stb r3, 0(r4) ; trap: heap_oob
++;   blr
++
++function %store_f32(f32, i64) {
++block0(v0: f32, v1: i64):
++  store v0, v1
++  return
++}
++
++; VCode:
++; block0:
++;   stfs f1, 0(r4)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   stfs f1, 0(r4) ; trap: heap_oob
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/shifts.clif b/cranelift/filetests/filetests/isa/ppc64/shifts.clif
+new file mode 100644
+index 000000000..9ce04ae20
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/shifts.clif
+@@ -0,0 +1,248 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++;; A register shift amount is reduced modulo the width first: the shift
++;; instructions would produce zero for an amount of the width or more.
++function %ishl_i64(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = ishl v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r4, 0, 58
++;   sld r3, r3, r6
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r4, 0x3a
++;   sld r3, r3, r6
++;   blr
++
++function %ishl_i32(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = ishl v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r4, 0, 59
++;   slw r3, r3, r6
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r4, 0x3b
++;   slw r3, r3, r6
++;   blr
++
++function %ishl_i8(i8, i8) -> i8 {
++block0(v0: i8, v1: i8):
++  v2 = ishl v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r4, 0, 61
++;   slw r3, r3, r6
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r4, 0x3d
++;   slw r3, r3, r6
++;   blr
++
++function %ishl_imm_i64(i64) -> i64 {
++block0(v0: i64):
++  v1 = ishl_imm v0, 40
++  return v1
++}
++
++; VCode:
++; block0:
++;   sldi r3, r3, 40
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   sldi r3, r3, 0x28
++;   blr
++
++function %ushr_i32(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = ushr v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r4, 0, 59
++;   srw r3, r3, r6
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r4, 0x3b
++;   srw r3, r3, r6
++;   blr
++
++;; A narrow value is extended before it is shifted right.
++function %ushr_i16(i16, i16) -> i16 {
++block0(v0: i16, v1: i16):
++  v2 = ushr v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r3, 0, 48
++;   rldicl r8, r4, 0, 60
++;   srw r3, r6, r8
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r3, 0x30
++;   clrldi r8, r4, 0x3c
++;   srw r3, r6, r8
++;   blr
++
++function %ushr_imm_i64(i64) -> i64 {
++block0(v0: i64):
++  v1 = ushr_imm v0, 40
++  return v1
++}
++
++; VCode:
++; block0:
++;   srdi r3, r3, 40
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   rldicl r3, r3, 0x18, 0x28
++;   blr
++
++function %sshr_i64(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = sshr v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r4, 0, 58
++;   srad r3, r3, r6
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r4, 0x3a
++;   srad r3, r3, r6
++;   blr
++
++function %sshr_i8(i8, i8) -> i8 {
++block0(v0: i8, v1: i8):
++  v2 = sshr v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   extsb r6, r3
++;   rldicl r8, r4, 0, 61
++;   sraw r3, r6, r8
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   extsb r6, r3
++;   clrldi r8, r4, 0x3d
++;   sraw r3, r6, r8
++;   blr
++
++function %sshr_imm_i32(i32) -> i32 {
++block0(v0: i32):
++  v1 = sshr_imm v0, 7
++  return v1
++}
++
++; VCode:
++; block0:
++;   srawi r3, r3, 7
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   srawi r3, r3, 7
++;   blr
++
++;; The rotates take their amount modulo the width.
++function %rotl_i64(i64, i64) -> i64 {
++block0(v0: i64, v1: i64):
++  v2 = rotl v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rotld r3, r3, r4
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   rotld r3, r3, r4
++;   blr
++
++function %rotr_i32(i32, i32) -> i32 {
++block0(v0: i32, v1: i32):
++  v2 = rotr v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   neg r6, r4
++;   rotlw r3, r3, r6
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   neg r6, r4
++;   rotlw r3, r3, r6
++;   blr
++
++function %rotl_i16(i16, i16) -> i16 {
++block0(v0: i16, v1: i16):
++  v2 = rotl v0, v1
++  return v2
++}
++
++; VCode:
++; block0:
++;   rldicl r6, r3, 0, 48
++;   rldicl r8, r4, 0, 60
++;   neg r10, r8
++;   addi r3, r10, 16
++;   slw r5, r6, r8
++;   srw r7, r6, r3
++;   or r3, r5, r7
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   clrldi r6, r3, 0x30
++;   clrldi r8, r4, 0x3c
++;   neg r10, r8
++;   addi r3, r10, 0x10
++;   slw r5, r6, r8
++;   srw r7, r6, r3
++;   or r3, r5, r7
++;   blr
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/stack.clif b/cranelift/filetests/filetests/isa/ppc64/stack.clif
+new file mode 100644
+index 000000000..1aec481d2
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/stack.clif
+@@ -0,0 +1,126 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %stack_addr() -> i64 {
++  ss0 = explicit_slot 16
++
++block0:
++  v0 = stack_addr.i64 ss0
++  return v0
++}
++
++; VCode:
++;   stdu r1, -48(r1)
++; block0:
++;   addi r3, r1, 32
++;   addi r1, r1, 48
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   stdu r1, -0x30(r1)
++; block1: ; offset 0x4
++;   addi r3, r1, 0x20
++;   addi r1, r1, 0x30
++;   blr
++
++function %stack_load_store(i64) -> i64 {
++  ss0 = explicit_slot 8
++
++block0(v0: i64):
++  stack_store v0, ss0
++  v1 = stack_load.i64 ss0
++  return v1
++}
++
++; VCode:
++;   stdu r1, -48(r1)
++; block0:
++;   addi r7, r1, 32
++;   std r3, 0(r7)
++;   addi r8, r1, 32
++;   ld r3, 0(r8)
++;   addi r1, r1, 48
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   stdu r1, -0x30(r1)
++; block1: ; offset 0x4
++;   addi r7, r1, 0x20
++;   std r3, 0(r7)
++;   addi r8, r1, 0x20
++;   ld r3, 0(r8)
++;   addi r1, r1, 0x30
++;   blr
++
++;; A frame too large for the displacement of `stdu` and of a load.
++function %big_frame(i64) -> i64 {
++  ss0 = explicit_slot 100000
++  ss1 = explicit_slot 8
++
++block0(v0: i64):
++  stack_store v0, ss1
++  v1 = stack_load.i64 ss1
++  return v1
++}
++
++; VCode:
++;   lis r0, -2 ; ori r0, r0, 31024 ; stdux r1, r1, r0
++; block0:
++;   lis r0, 1 ; ori r0, r0, 34496 ; add r7, r1, r0
++;   std r3, 0(r7)
++;   lis r0, 1 ; ori r0, r0, 34496 ; add r8, r1, r0
++;   ld r3, 0(r8)
++;   ld r1, 0(r1)
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   lis r0, -2
++;   ori r0, r0, 0x7930
++;   stdux r1, r1, r0
++; block1: ; offset 0xc
++;   lis r0, 1
++;   ori r0, r0, 0x86c0
++;   add r7, r1, r0
++;   std r3, 0(r7)
++;   lis r0, 1
++;   ori r0, r0, 0x86c0
++;   add r8, r1, r0
++;   ld r3, 0(r8)
++;   ld r1, 0(r1)
++;   blr
++
++function %stack_limit(i64 vmctx) {
++  gv0 = vmctx
++  gv1 = load.i64 notrap aligned gv0
++  stack_limit = gv1
++  ss0 = explicit_slot 64
++
++block0(v0: i64):
++  return
++}
++
++; VCode:
++;   ld r12, 0(r3)
++;   addi r12, r12, 96
++;   cmpld cr0, r1, r12 ; bt lt, trap # trap=stk_ovf
++;   stdu r1, -96(r1)
++; block0:
++;   addi r1, r1, 96
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   ld r12, 0(r3)
++;   addi r12, r12, 0x60
++;   cmpld r1, r12
++;   blt 0x1c
++;   stdu r1, -0x60(r1)
++; block1: ; offset 0x14
++;   addi r1, r1, 0x60
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: stk_ovf
++
+diff --git a/cranelift/filetests/filetests/isa/ppc64/traps.clif b/cranelift/filetests/filetests/isa/ppc64/traps.clif
+new file mode 100644
+index 000000000..5513959c7
+--- /dev/null
++++ b/cranelift/filetests/filetests/isa/ppc64/traps.clif
+@@ -0,0 +1,56 @@
++test compile precise-output
++set unwind_info=false
++target powerpc64le
++
++function %trap() {
++block0:
++  trap user1
++}
++
++; VCode:
++; block0:
++;   .long 0 # trap=user1
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: user1
++
++;; The trapping instruction of a conditional trap is placed after the
++;; function body.
++function %trapz(i64) {
++block0(v0: i64):
++  trapz v0, user1
++  return
++}
++
++; VCode:
++; block0:
++;   cmpdi cr0, r3, 0 ; bt eq, trap # trap=user1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmpdi r3, 0
++;   beq 0xc
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: user1
++
++function %trapnz_icmp(i32, i32) {
++block0(v0: i32, v1: i32):
++  v2 = icmp uge v0, v1
++  trapnz v2, user1
++  return
++}
++
++; VCode:
++; block0:
++;   cmplw cr0, r3, r4 ; bf lt, trap # trap=user1
++;   blr
++;
++; Disassembled:
++; block0: ; offset 0x0
++;   cmplw r3, r4
++;   bge 0xc
++;   blr
++;   .byte 0x00, 0x00, 0x00, 0x00 ; trap: user1
++
+-- 
+2.56.1
+

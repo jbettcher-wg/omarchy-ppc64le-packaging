@@ -1,0 +1,126 @@
+Subject: [PATCH] RequestServer: Let the sandbox read trust stores reached through symlinks
+
+On Linux the RequestServer sandbox allows reading /etc/ssl and the
+directory of each --certificate. Trust stores are often symlinks into
+another directory. On Arch Linux /etc/ssl/certs/ca-certificates.crt,
+which is curl's default CA bundle, and /etc/ssl/cert.pem, OpenSSL's
+default, both point to /etc/ca-certificates/extracted/tls-ca-bundle.pem,
+and the hashed links in /etc/ssl/certs point into
+/etc/ca-certificates/extracted/cadir. Landlock checks the file that is
+opened after the links are followed, so the bundle cannot be read and
+every HTTPS request fails with curl error 77, "Problem with the SSL CA
+cert (path? access rights?)". No site loads with the sandbox on. The same
+happens to a --certificate that is a symlink into another directory.
+
+Ask curl and OpenSSL where they read trusted certificates from by default
+(CURLINFO_CAINFO and CURLINFO_CAPATH, X509_get_default_cert_file() and
+_dir(), and SSL_CERT_FILE and SSL_CERT_DIR when set). Allow each of those
+and every --certificate as given, as resolved, and for a directory, the
+directories its symlinks resolve into.
+---
+diff --git a/Services/RequestServer/SandboxLinux.cpp b/Services/RequestServer/SandboxLinux.cpp
+--- a/Services/RequestServer/SandboxLinux.cpp
++++ b/Services/RequestServer/SandboxLinux.cpp
+@@ -5,14 +5,86 @@
+  */
+ 
+ #include <AK/LexicalPath.h>
++#include <AK/ScopeGuard.h>
+ #include <AK/String.h>
++#include <LibCore/DirIterator.h>
+ #include <LibCore/Directory.h>
+ #include <LibSandbox/Sandbox.h>
+ #include <LibSandbox/Seccomp.h>
+ #include <RequestServer/Sandbox.h>
++#include <curl/curl.h>
++#include <limits.h>
++#include <openssl/x509.h>
++#include <stdlib.h>
++#include <string.h>
++#include <sys/stat.h>
+ 
+ namespace RequestServer {
+ 
++// Trust store files and directories are often symlinks, or hold symlinks into another directory. On Arch Linux, for
++// example, /etc/ssl/certs/ca-certificates.crt and /etc/ssl/cert.pem point to
++// /etc/ca-certificates/extracted/tls-ca-bundle.pem, and the hashed links in /etc/ssl/certs point into
++// /etc/ca-certificates/extracted/cadir. Landlock checks the file that is actually opened, after symlinks have been
++// followed, so allowing the directory a link sits in does not allow its target, and every TLS handshake fails with
++// curl error 77. Allow the path, what it resolves to, and for a directory, the directories its links lead to.
++static ErrorOr<void> add_trust_store_path(Vector<Sandbox::LandlockPath>& paths, char const* path)
++{
++    if (path == nullptr || *path == '\0')
++        return {};
++
++    TRY(Sandbox::add_landlock_path_if_exists(paths, StringView { path, strlen(path) }, Sandbox::LandlockPath::Access::ReadOnly));
++
++    char resolved_path[PATH_MAX];
++    if (realpath(path, resolved_path) == nullptr)
++        return {};
++    TRY(Sandbox::add_landlock_path_if_exists(paths, StringView { resolved_path, strlen(resolved_path) }, Sandbox::LandlockPath::Access::ReadOnly));
++
++    struct stat path_stat;
++    if (stat(resolved_path, &path_stat) < 0 || !S_ISDIR(path_stat.st_mode))
++        return {};
++
++    Core::DirIterator iterator { resolved_path, Core::DirIterator::SkipParentAndBaseDir };
++    while (iterator.has_next()) {
++        auto entry = iterator.next_full_path();
++
++        struct stat entry_stat;
++        if (lstat(entry.characters(), &entry_stat) < 0 || !S_ISLNK(entry_stat.st_mode))
++            continue;
++
++        char target_path[PATH_MAX];
++        if (realpath(entry.characters(), target_path) == nullptr)
++            continue;
++        TRY(Sandbox::add_landlock_path_if_exists(paths, LexicalPath::dirname(ByteString { target_path }), Sandbox::LandlockPath::Access::ReadOnly));
++    }
++
++    return {};
++}
++
++// The places curl and OpenSSL read trusted certificates from when they are not given one: curl's built-in CA bundle
++// and CA directory, and OpenSSL's default certificate file and directory, or the ones SSL_CERT_FILE and SSL_CERT_DIR
++// name instead.
++static ErrorOr<void> add_default_trust_store(Vector<Sandbox::LandlockPath>& paths)
++{
++    if (auto* curl = curl_easy_init()) {
++        ScopeGuard cleanup_curl = [&] { curl_easy_cleanup(curl); };
++
++        char* ca_info = nullptr;
++        if (curl_easy_getinfo(curl, CURLINFO_CAINFO, &ca_info) == CURLE_OK)
++            TRY(add_trust_store_path(paths, ca_info));
++
++        char* ca_path = nullptr;
++        if (curl_easy_getinfo(curl, CURLINFO_CAPATH, &ca_path) == CURLE_OK)
++            TRY(add_trust_store_path(paths, ca_path));
++    }
++
++    TRY(add_trust_store_path(paths, X509_get_default_cert_file()));
++    TRY(add_trust_store_path(paths, X509_get_default_cert_dir()));
++    TRY(add_trust_store_path(paths, getenv(X509_get_default_cert_file_env())));
++    TRY(add_trust_store_path(paths, getenv(X509_get_default_cert_dir_env())));
++
++    return {};
++}
++
+ ErrorOr<void> apply_sandbox(Vector<ByteString> const& certificates, StringView cache_path)
+ {
+     TRY(Sandbox::install_no_new_privileges());
+@@ -22,6 +94,7 @@
+     TRY(Core::Directory::create(cache_path, Core::Directory::CreateDirectories::Yes));
+ 
+     TRY(Sandbox::add_landlock_path_if_exists(paths, "/etc/ssl"sv, Sandbox::LandlockPath::Access::ReadOnly));
++    TRY(add_default_trust_store(paths));
+     TRY(Sandbox::add_landlock_path_if_exists(paths, "/etc/host.conf"sv, Sandbox::LandlockPath::Access::ReadOnly));
+     TRY(Sandbox::add_landlock_path_if_exists(paths, "/etc/hosts"sv, Sandbox::LandlockPath::Access::ReadOnly));
+     TRY(Sandbox::add_landlock_path_if_exists(paths, "/etc/nsswitch.conf"sv, Sandbox::LandlockPath::Access::ReadOnly));
+@@ -34,6 +107,7 @@
+             certificate_path = ".";
+ 
+         TRY(Sandbox::add_landlock_path_if_exists(paths, certificate_path, Sandbox::LandlockPath::Access::ReadOnly));
++        TRY(add_trust_store_path(paths, certificate.characters()));
+     }
+ 
+     TRY(Sandbox::add_landlock_path_if_exists(paths, cache_path, Sandbox::LandlockPath::Access::ReadWrite));

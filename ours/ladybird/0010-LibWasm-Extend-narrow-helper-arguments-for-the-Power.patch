@@ -1,0 +1,91 @@
+From c239f95f98a99c69baa0df0006efa4fc81400d5f Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:47:22 -0600
+Subject: [PATCH 4/8] LibWasm: Extend narrow helper arguments for the PowerPC
+ ABI
+
+The 64-bit PowerPC ELF ABI makes the caller sign- or zero-extend an
+integer argument narrower than a register, and compiled C++ is free to
+rely on it. Cranelift only extends an argument when the signature asks
+for it, so the runtime helpers could receive a 32-bit argument with
+undefined upper bits.
+
+Mark the 32-bit helper parameters as extended on PowerPC, by sign or
+by zero as the C++ declaration has them. That needs the memory index
+parameters, which are u32 on the C++ side, to be told apart from the
+i32 ones. Other architectures leave extension to the callee and are
+unaffected.
+---
+ Libraries/LibWasm/Rust/src/compiler.rs | 28 +++++++++++++++++++-------
+ 1 file changed, 21 insertions(+), 7 deletions(-)
+
+diff --git a/Libraries/LibWasm/Rust/src/compiler.rs b/Libraries/LibWasm/Rust/src/compiler.rs
+index d475ca3e10..c16ad115a3 100644
+--- a/Libraries/LibWasm/Rust/src/compiler.rs
++++ b/Libraries/LibWasm/Rust/src/compiler.rs
+@@ -129,7 +129,6 @@ impl CraneliftCompiler {
+         };
+         let isa = isa_builder.finish(flags).map_err(|_| "failed to build ISA")?;
+ 
+-
+         // Function signature matches handler_ptr:
+         //   u64 fn(void* interpreter, void* configuration, void* insn, u32 short_ip, void* cc, void* addrs)
+         let ptr_type = isa.pointer_type();
+@@ -178,21 +177,36 @@ impl CraneliftCompiler {
+         let trap_block = builder.create_block();
+ 
+         // Build helper call signatures. We import them as indirect calls via function pointers.
++        // The 64-bit PowerPC ABI has the caller extend a 32-bit integer argument to the full register, by sign or
++        // by zero as the parameter is declared, and the compiled C++ helpers rely on it. Cranelift only does so
++        // when the signature asks. The other ABIs leave it to the callee, so nothing changes for them.
++        let narrow_param = |signed: bool| {
++            let param = AbiParam::new(types::I32);
++            match (cfg!(target_arch = "powerpc64"), signed) {
++                (true, true) => param.sext(),
++                (true, false) => param.uext(),
++                (false, _) => param,
++            }
++        };
+         macro_rules! sig {
+             (@ty ptr) => { ptr_type };
+             (@ty i32) => { types::I32 };
+             (@ty i64) => { types::I64 };
++            (@param ptr) => { AbiParam::new(ptr_type) };
++            (@param i32) => { narrow_param(true) };
++            (@param u32) => { narrow_param(false) };
++            (@param i64) => { AbiParam::new(types::I64) };
+             (@def $name:ident : void fn($($param:ident),*)) => {
+                 let $name = {
+                     let mut s = Signature::new(host_cc);
+-                    $(s.params.push(AbiParam::new(sig!(@ty $param)));)*
++                    $(s.params.push(sig!(@param $param));)*
+                     builder.import_signature(s)
+                 };
+             };
+             (@def $name:ident : $ret:ident fn($($param:ident),*)) => {
+                 let $name = {
+                     let mut s = Signature::new(host_cc);
+-                    $(s.params.push(AbiParam::new(sig!(@ty $param)));)*
++                    $(s.params.push(sig!(@param $param));)*
+                     s.returns.push(AbiParam::new(sig!(@ty $ret)));
+                     builder.import_signature(s)
+                 };
+@@ -206,11 +220,11 @@ impl CraneliftCompiler {
+             call_fn2_sig:      i32 fn(ptr, ptr, i32, i64, i64);
+             call_fn3_sig:      i32 fn(ptr, ptr, i32, i64, i64, i64);
+             call_indirect_sig: i32 fn(ptr, ptr, i32, i32, i32);
+-            memory_copy_sig:   i32 fn(ptr, ptr, i32, i32, i32, i32, i32);
+-            memory_fill_sig:   i32 fn(ptr, ptr, i32, i32, i32, i32);
++            memory_copy_sig:   i32 fn(ptr, ptr, u32, u32, i32, i32, i32);
++            memory_fill_sig:   i32 fn(ptr, ptr, u32, i32, i32, i32);
+             cage_base_sig:     i64 fn();
+-            mem_size_sig:      i64 fn(ptr, i32);
+-            mem_grow_sig:      i32 fn(ptr, i32, i32);
++            mem_size_sig:      i64 fn(ptr, u32);
++            mem_grow_sig:      i32 fn(ptr, u32, i32);
+             call_wr_sig:       i32 fn(ptr, ptr, i32);
+             set_trap_sig:      void fn(ptr, ptr, i32);
+         }
+-- 
+2.56.1
+

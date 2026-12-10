@@ -1,0 +1,27 @@
+From 644f635793bf53719ba2ef764e89ee125e2eb948 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:47:22 -0600
+Subject: [PATCH 7/8] Utilities: Disassemble ppc64le code in wasm --dump-native
+
+objdump cannot guess the architecture of a raw binary, so the dump
+printed "can't disassemble for architecture UNKNOWN" on ppc64le.
+---
+ Utilities/wasm.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/Utilities/wasm.cpp b/Utilities/wasm.cpp
+index 9ac1a064c8..604d9c77b6 100644
+--- a/Utilities/wasm.cpp
++++ b/Utilities/wasm.cpp
+@@ -1146,6 +1146,8 @@ ErrorOr<int> ladybird_main(Main::Arguments arguments)
+                 auto cmd = ByteString::formatted("/usr/bin/objdump -D -b binary -m i386:x86-64 {} | tail -n +8", tmp_path);
+ #    elif ARCH(AARCH64)
+                 auto cmd = ByteString::formatted("/usr/bin/objdump -D -b binary -m aarch64 {} | tail -n +8", tmp_path);
++#    elif ARCH(PPC64LE)
++                auto cmd = ByteString::formatted("/usr/bin/objdump -D -b binary -m powerpc:common64 -EL {} | tail -n +8", tmp_path);
+ #    else
+                 auto cmd = ByteString::formatted("/usr/bin/objdump -D -b binary {} | tail -n +8", tmp_path);
+ #    endif
+-- 
+2.56.1
+

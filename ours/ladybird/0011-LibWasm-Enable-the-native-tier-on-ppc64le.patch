@@ -1,0 +1,114 @@
+From edca852a5e4cc0996822480f089fdeb6e255ea64 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:47:22 -0600
+Subject: [PATCH 5/8] LibWasm: Enable the native tier on ppc64le
+
+Two things kept Cranelift-compiled code from running on ppc64le.
+
+Fault recovery had no way to read or redirect the faulting PC. Read
+it from the signal context's NIP. When redirecting to the recovery
+trampoline, also put the trampoline's address in r12: the ELFv2 ABI
+has a function entered through its address derive its TOC pointer
+from r12.
+
+Only functions the interpreter runs direct-threaded were considered
+for compilation, and the interpreter is never direct-threaded here
+because the ABI cannot guarantee the tail calls. The native tier does
+not depend on direct threading: it compiles from the dispatch list,
+which exists either way, and is entered and left by ordinary calls.
+Consider every function with a dispatch list on ppc64le.
+
+Also let Cranelift keep as many locals in registers as it does on
+AArch64, since there are about as many registers to hold them.
+---
+ .../LibWasm/AbstractMachine/BytecodeInterpreter.cpp    | 10 ++++++++++
+ Libraries/LibWasm/AbstractMachine/Validator.cpp        | 10 +++++++++-
+ Libraries/LibWasm/CMakeLists.txt                       |  2 +-
+ Libraries/LibWasm/Rust/src/compiler.rs                 |  2 +-
+ 4 files changed, 21 insertions(+), 3 deletions(-)
+
+diff --git a/Libraries/LibWasm/AbstractMachine/BytecodeInterpreter.cpp b/Libraries/LibWasm/AbstractMachine/BytecodeInterpreter.cpp
+index 77f9c49929..b508019661 100644
+--- a/Libraries/LibWasm/AbstractMachine/BytecodeInterpreter.cpp
++++ b/Libraries/LibWasm/AbstractMachine/BytecodeInterpreter.cpp
+@@ -40,6 +40,9 @@
+ #    else
+ #        include <ucontext.h>
+ #    endif
++#    if ARCH(PPC64LE)
++#        include <asm/ptrace.h>
++#    endif
+ #endif
+ 
+ using namespace AK::SIMD;
+@@ -187,6 +190,11 @@ static void compiled_fault_signal_handler(int signal, siginfo_t* info, void* con
+         uc->uc_mcontext.pc = reinterpret_cast<uintptr_t>(&wasm_compiled_fault_trampoline);
+ #            elif ARCH(X86_64)
+         uc->uc_mcontext.gregs[REG_RIP] = reinterpret_cast<greg_t>(&wasm_compiled_fault_trampoline);
++#            elif ARCH(PPC64LE)
++        // Under the ELFv2 ABI a function entered through its address finds its TOC pointer from r12, which has to
++        // hold that address. Setting only the PC would run the trampoline with whatever r12 the compiled code left.
++        uc->uc_mcontext.gp_regs[PT_NIP] = reinterpret_cast<uintptr_t>(&wasm_compiled_fault_trampoline);
++        uc->uc_mcontext.gp_regs[PT_R12] = reinterpret_cast<uintptr_t>(&wasm_compiled_fault_trampoline);
+ #            endif
+ #        endif
+     };
+@@ -215,6 +223,8 @@ static void compiled_fault_signal_handler(int signal, siginfo_t* info, void* con
+         auto pc = static_cast<FlatPtr>(uc->uc_mcontext.pc);
+ #            elif ARCH(X86_64)
+         auto pc = static_cast<FlatPtr>(uc->uc_mcontext.gregs[REG_RIP]);
++#            elif ARCH(PPC64LE)
++        auto pc = static_cast<FlatPtr>(uc->uc_mcontext.gp_regs[PT_NIP]);
+ #            else
+         auto pc = static_cast<FlatPtr>(0);
+ #            endif
+diff --git a/Libraries/LibWasm/AbstractMachine/Validator.cpp b/Libraries/LibWasm/AbstractMachine/Validator.cpp
+index 0264bdd70a..9a5d2d2509 100644
+--- a/Libraries/LibWasm/AbstractMachine/Validator.cpp
++++ b/Libraries/LibWasm/AbstractMachine/Validator.cpp
+@@ -5118,7 +5118,15 @@ ErrorOr<Validator::ExpressionTypeResult, ValidationError> Validator::validate(Ex
+     // Now that we're in happy land, try to compile the expression down to a list of labels to help dispatch.
+     expression.compiled_instructions = try_compile_instructions(expression, m_context.functions.span(), callee_bodies, current_function_index, m_context.locals.size(), m_context.imported_function_count);
+ 
+-    if (expression.compiled_instructions.direct && !is_constant_expression) {
++#if ARCH(PPC64LE)
++    // ELFv2 has no guaranteed tail calls, so the interpreter is never direct-threaded here. The native tier only
++    // needs the compiled dispatch list, and enters and leaves native code through ordinary calls.
++    bool const can_use_native_tier = !expression.compiled_instructions.dispatches.is_empty();
++#else
++    bool const can_use_native_tier = expression.compiled_instructions.direct;
++#endif
++
++    if (can_use_native_tier && !is_constant_expression) {
+         bool has_unsupported_types = false;
+         for (auto& type : m_context.locals) {
+             if (type.is_reference() || type.kind() == ValueType::V128) {
+diff --git a/Libraries/LibWasm/CMakeLists.txt b/Libraries/LibWasm/CMakeLists.txt
+index 786b699518..f209b7e875 100644
+--- a/Libraries/LibWasm/CMakeLists.txt
++++ b/Libraries/LibWasm/CMakeLists.txt
+@@ -20,7 +20,7 @@ if(WIN32 AND (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|aarch64|ARM64
+     set(WASM_COMPILED_FAULT_RECOVERY_SUPPORTED 1)
+ elseif(APPLE)
+     set(WASM_COMPILED_FAULT_RECOVERY_SUPPORTED 1)
+-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64)$"))
++elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|aarch64|ppc64le|powerpc64le)$"))
+     set(WASM_COMPILED_FAULT_RECOVERY_SUPPORTED 1)
+ endif()
+ 
+diff --git a/Libraries/LibWasm/Rust/src/compiler.rs b/Libraries/LibWasm/Rust/src/compiler.rs
+index c16ad115a3..b91a009e36 100644
+--- a/Libraries/LibWasm/Rust/src/compiler.rs
++++ b/Libraries/LibWasm/Rust/src/compiler.rs
+@@ -465,7 +465,7 @@ impl CraneliftCompiler {
+         // just leaving the locals in the frame and loading them on use.
+         // Set the cap according to the target's usable GPR count; the read/write macros fall back
+         // to the in-memory path for any index we don't promote.
+-        let max_promote_locals = if cfg!(target_arch = "aarch64") {
++        let max_promote_locals = if cfg!(any(target_arch = "aarch64", target_arch = "powerpc64")) {
+             24
+         } else if cfg!(target_arch = "x86_64") {
+             12
+-- 
+2.56.1
+

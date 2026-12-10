@@ -1,0 +1,141 @@
+From 5aee6b34ba868fff63de20ed46950b99309834ba Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:47:21 -0600
+Subject: [PATCH 1/8] Meta: Build Cranelift from a fork with a PowerPC backend
+
+Cranelift has no backend for PowerPC, so on ppc64le LibWasm's native
+tier could not be built at all: cranelift-codegen's build script stops
+with "no supported isa found for arch powerpc64".
+
+Take the Cranelift crates from a fork of the pinned 0.116.1 release
+that adds a powerpc64le backend. The fork is expected in a
+wasmtime-ppc64le directory beside the checkout. It leaves the other
+backends untouched, so the other architectures compile to the same
+code as before.
+---
+ Cargo.lock | 22 ----------------------
+ Cargo.toml | 17 +++++++++++++++++
+ 2 files changed, 17 insertions(+), 22 deletions(-)
+
+diff --git a/Cargo.lock b/Cargo.lock
+index 7c7806c7d5..4d4bb97333 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -257,8 +257,6 @@ dependencies = [
+ [[package]]
+ name = "cranelift-bforest"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "e15d04a0ce86cb36ead88ad68cf693ffd6cda47052b9e0ac114bc47fd9cd23c4"
+ dependencies = [
+  "cranelift-entity",
+ ]
+@@ -266,14 +264,10 @@ dependencies = [
+ [[package]]
+ name = "cranelift-bitset"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "7c6e3969a7ce267259ce244b7867c5d3bc9e65b0a87e81039588dfdeaede9f34"
+ 
+ [[package]]
+ name = "cranelift-codegen"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "2c22032c4cb42558371cf516bb47f26cdad1819d3475c133e93c49f50ebf304e"
+ dependencies = [
+  "bumpalo",
+  "cranelift-bforest",
+@@ -296,8 +290,6 @@ dependencies = [
+ [[package]]
+ name = "cranelift-codegen-meta"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "c904bc71c61b27fc57827f4a1379f29de64fe95653b620a3db77d59655eee0b8"
+ dependencies = [
+  "cranelift-codegen-shared",
+ ]
+@@ -305,14 +297,10 @@ dependencies = [
+ [[package]]
+ name = "cranelift-codegen-shared"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "40180f5497572f644ce88c255480981ae2ec1d7bb4d8e0c0136a13b87a2f2ceb"
+ 
+ [[package]]
+ name = "cranelift-control"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "26d132c6d0bd8a489563472afc171759da0707804a65ece7ceb15a8c6d7dd5ef"
+ dependencies = [
+  "arbitrary",
+ ]
+@@ -320,8 +308,6 @@ dependencies = [
+ [[package]]
+ name = "cranelift-entity"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4b2d0d9618275474fbf679dd018ac6e009acbd6ae6850f6a67be33fb3b00b323"
+ dependencies = [
+  "cranelift-bitset",
+ ]
+@@ -329,8 +315,6 @@ dependencies = [
+ [[package]]
+ name = "cranelift-frontend"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4fac41e16729107393174b0c9e3730fb072866100e1e64e80a1a963b2e484d57"
+ dependencies = [
+  "cranelift-codegen",
+  "log",
+@@ -341,14 +325,10 @@ dependencies = [
+ [[package]]
+ name = "cranelift-isle"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "1ca20d576e5070044d0a72a9effc2deacf4d6aa650403189d8ea50126483944d"
+ 
+ [[package]]
+ name = "cranelift-module"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "4d55612bebcf16ff7306c8a6f5bdb6d45662b8aa1ee058ecce8807ad87db719b"
+ dependencies = [
+  "anyhow",
+  "cranelift-codegen",
+@@ -358,8 +338,6 @@ dependencies = [
+ [[package]]
+ name = "cranelift-native"
+ version = "0.116.1"
+-source = "registry+https://github.com/rust-lang/crates.io-index"
+-checksum = "b8dee82f3f1f2c4cba9177f1cc5e350fe98764379bcd29340caa7b01f85076c7"
+ dependencies = [
+  "cranelift-codegen",
+  "libc",
+diff --git a/Cargo.toml b/Cargo.toml
+index d658cdfdaa..2efd7204ce 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -42,3 +42,20 @@ elidable_lifetime_names = "deny"
+ unnested_or_patterns = "deny"
+ borrow_as_ptr = "deny"
+ explicit_iter_loop = "deny"
++
++# Cranelift has no PowerPC backend upstream. These crates come from a fork of
++# the release pinned above that adds one for powerpc64le; for every other
++# architecture the fork generates the same code as the release. The fork is
++# expected in a wasmtime-ppc64le directory beside this checkout.
++[patch.crates-io]
++cranelift-bforest = { path = "../wasmtime-ppc64le/cranelift/bforest" }
++cranelift-bitset = { path = "../wasmtime-ppc64le/cranelift/bitset" }
++cranelift-codegen = { path = "../wasmtime-ppc64le/cranelift/codegen" }
++cranelift-codegen-meta = { path = "../wasmtime-ppc64le/cranelift/codegen/meta" }
++cranelift-codegen-shared = { path = "../wasmtime-ppc64le/cranelift/codegen/shared" }
++cranelift-control = { path = "../wasmtime-ppc64le/cranelift/control" }
++cranelift-entity = { path = "../wasmtime-ppc64le/cranelift/entity" }
++cranelift-frontend = { path = "../wasmtime-ppc64le/cranelift/frontend" }
++cranelift-isle = { path = "../wasmtime-ppc64le/cranelift/isle/isle" }
++cranelift-module = { path = "../wasmtime-ppc64le/cranelift/module" }
++cranelift-native = { path = "../wasmtime-ppc64le/cranelift/native" }
+-- 
+2.56.1
+

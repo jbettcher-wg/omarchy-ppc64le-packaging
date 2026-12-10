@@ -1,0 +1,54 @@
+From e162d93016b62d38d30ed86bc496cbb2a37e0142 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:08:10 -0600
+Subject: [PATCH 3/6] cranelift-native: Detect Power ISA 3.0 on powerpc64le
+
+Enable `has_isa_3_0` when the kernel reports the feature in `AT_HWCAP2`.
+The hardware capability bit is used rather than the platform string: it
+is what says which ISA level the kernel and processor agree to run, for
+example in a partition that runs a POWER9 in POWER8 compatibility mode.
+---
+ cranelift/native/Cargo.toml |  2 +-
+ cranelift/native/src/lib.rs | 13 +++++++++++++
+ 2 files changed, 14 insertions(+), 1 deletion(-)
+
+diff --git a/cranelift/native/Cargo.toml b/cranelift/native/Cargo.toml
+index b0a4c681d..f37457a8a 100644
+--- a/cranelift/native/Cargo.toml
++++ b/cranelift/native/Cargo.toml
+@@ -15,7 +15,7 @@ rust-version.workspace = true
+ cranelift-codegen = { workspace = true }
+ target-lexicon = { workspace = true }
+ 
+-[target.'cfg(any(target_arch = "s390x", target_arch = "riscv64"))'.dependencies]
++[target.'cfg(any(target_arch = "s390x", target_arch = "riscv64", target_arch = "powerpc64"))'.dependencies]
+ libc = { workspace = true }
+ 
+ [features]
+diff --git a/cranelift/native/src/lib.rs b/cranelift/native/src/lib.rs
+index f159a33d5..a2b8ffc6b 100644
+--- a/cranelift/native/src/lib.rs
++++ b/cranelift/native/src/lib.rs
+@@ -152,6 +152,19 @@ pub fn infer_native_flags(isa_builder: &mut dyn Configurable) -> Result<(), &'st
+         let _ = riscv::cpuinfo_detect(isa_builder);
+     }
+ 
++    // There is no stable is_powerpc64_feature_detected macro yet, so for now
++    // we use getauxval from the libc crate directly. The hardware capability
++    // bit is what says which ISA level the kernel and CPU agree to run; the
++    // platform name does not, for example in a compatibility-mode partition.
++    #[cfg(all(target_arch = "powerpc64", target_os = "linux"))]
++    {
++        let v = unsafe { libc::getauxval(libc::AT_HWCAP2) };
++        const PPC_FEATURE2_ARCH_3_00: libc::c_ulong = 0x0080_0000;
++        if (v & PPC_FEATURE2_ARCH_3_00) != 0 {
++            isa_builder.enable("has_isa_3_0").unwrap();
++        }
++    }
++
+     // On all other architectures (e.g. wasm32) we won't infer any native flags,
+     // but still need to use the `isa_builder` to avoid compiler warnings.
+     let _ = isa_builder;
+-- 
+2.56.1
+

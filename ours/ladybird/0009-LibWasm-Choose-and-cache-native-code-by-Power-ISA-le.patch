@@ -1,0 +1,82 @@
+From 79b9262cd55e28aa42247de1bf038f632f6fcb09 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Wed, 9 Dec 2026 22:47:21 -0600
+Subject: [PATCH 3/8] LibWasm: Choose and cache native code by Power ISA level
+
+POWER9 (Power ISA 3.0) has instructions the native tier wants to use,
+such as count-trailing-zeros and modulo, that a POWER8 (ISA 2.07) does
+not have. Cranelift picks the level from the processor it runs on.
+
+Fold that level into the layout hash that guards the on-disk code
+cache, so that code compiled on a POWER9 is not installed on a POWER8,
+where it would die with SIGILL.
+
+Also add LADYBIRD_CRANELIFT_FORCE_POWER8. When it is set, the compiler
+restricts itself to ISA 2.07 on any processor. Without it the POWER8
+code paths could only be tested on POWER8 hardware.
+---
+ Libraries/LibWasm/CraneliftBridge.cpp  | 12 ++++++++++++
+ Libraries/LibWasm/Rust/src/compiler.rs | 17 +++++++++++++----
+ 2 files changed, 25 insertions(+), 4 deletions(-)
+
+diff --git a/Libraries/LibWasm/CraneliftBridge.cpp b/Libraries/LibWasm/CraneliftBridge.cpp
+index 0e0caa12c1..c200d84503 100644
+--- a/Libraries/LibWasm/CraneliftBridge.cpp
++++ b/Libraries/LibWasm/CraneliftBridge.cpp
+@@ -238,6 +238,14 @@ static CraneliftCompileCallback& cranelift_compile_callback()
+ }
+ 
+ #if ARCH(PPC64LE)
++// Whether compiled code may use Power ISA 3.0 (POWER9) instructions. The compiler process makes the same decision,
++// from the same two inputs, when it configures Cranelift.
++static bool compiled_code_uses_power_isa_3_0()
++{
++    static bool const result = (getauxval(AT_HWCAP2) & PPC_FEATURE2_ARCH_3_00) != 0 && getenv("LADYBIRD_CRANELIFT_FORCE_POWER8") == nullptr;
++    return result;
++}
++
+ // The compiler's __builtin___clear_cache() does nothing for PowerPC, and the processor does not keep its instruction
+ // cache in step with stores, so newly written code has to be made visible explicitly: write each data cache block
+ // out, invalidate each instruction cache block, and discard what has already been fetched.
+@@ -283,6 +291,10 @@ static u64 compute_layout_hash(RuntimeLayout const& layout)
+     hash = fnv1a(hash, layout.value_stack_base_offset);
+     hash = fnv1a(hash, layout.value_stack_top_offset);
+     hash = fnv1a(hash, layout.call_record_base_offset);
++#if ARCH(PPC64LE)
++    // Code compiled for POWER9 must not be installed from the cache on a POWER8, where it would not run.
++    hash = fnv1a(hash, compiled_code_uses_power_isa_3_0() ? 1 : 0);
++#endif
+     return hash;
+ }
+ 
+diff --git a/Libraries/LibWasm/Rust/src/compiler.rs b/Libraries/LibWasm/Rust/src/compiler.rs
+index a642356f0f..d475ca3e10 100644
+--- a/Libraries/LibWasm/Rust/src/compiler.rs
++++ b/Libraries/LibWasm/Rust/src/compiler.rs
+@@ -116,10 +116,19 @@ impl CraneliftCompiler {
+         flag_builder.set("opt_level", "speed").unwrap();
+         flag_builder.set("is_pic", "false").unwrap();
+         let flags = settings::Flags::new(flag_builder);
+-        let isa = cranelift_native::builder()
+-            .map_err(|_| "unsupported host architecture")?
+-            .finish(flags)
+-            .map_err(|_| "failed to build ISA")?;
++        let isa_builder = cranelift_native::builder().map_err(|_| "unsupported host architecture")?;
++        // Lets the POWER8 code paths be exercised on a POWER9, where the detected features would never select
++        // them. The embedder keys its code cache on the same variable.
++        #[cfg(target_arch = "powerpc64")]
++        let isa_builder = {
++            let mut isa_builder = isa_builder;
++            if std::env::var_os("LADYBIRD_CRANELIFT_FORCE_POWER8").is_some() {
++                isa_builder.set("has_isa_3_0", "false").unwrap();
++            }
++            isa_builder
++        };
++        let isa = isa_builder.finish(flags).map_err(|_| "failed to build ISA")?;
++
+ 
+         // Function signature matches handler_ptr:
+         //   u64 fn(void* interpreter, void* configuration, void* insn, u32 short_ip, void* cc, void* addrs)
+-- 
+2.56.1
+

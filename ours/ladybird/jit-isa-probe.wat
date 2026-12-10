@@ -1,0 +1,10 @@
+(module
+  (memory 1)
+  (func (export "ctz32") (param i32) (result i32) (i32.ctz (local.get 0)))
+  (func (export "ctz64") (param i64) (result i64) (i64.ctz (local.get 0)))
+  (func (export "rems32") (param i32 i32) (result i32) (i32.rem_s (local.get 0) (local.get 1)))
+  (func (export "remu32") (param i32 i32) (result i32) (i32.rem_u (local.get 0) (local.get 1)))
+  (func (export "rems64") (param i64 i64) (result i64) (i64.rem_s (local.get 0) (local.get 1)))
+  (func (export "remu64") (param i64 i64) (result i64) (i64.rem_u (local.get 0) (local.get 1)))
+  (func (export "grow") (param i32) (result i32) (memory.grow (local.get 0)))
+)
