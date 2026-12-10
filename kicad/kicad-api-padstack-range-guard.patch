@@ -1,0 +1,29 @@
+Omarchy: master hardens handleCheckPadstackPresenceOnLayers() against
+out-of-range layer integers in the request.  FromProtoEnum maps an unknown
+proto value to UNDEFINED_LAYER (-1), and 10.0.8 feeds that straight into
+LSET::set(), which has no bit for it.  Master skips out-of-range IDs
+(api_handler_board.cpp, the pcbLayer < 0 || pcbLayer >= PCB_LAYER_ID_COUNT
+guard); 10.0.8's api_handler_pcb.cpp still sets blindly.  This is the one
+call site master guards that the GetVisibleLayers backport
+(kicad-api-getvisiblelayers-enum.patch) does not cover.  It cannot fire for
+normal kicad-mcp traffic (valid layer names only), so it rides along as a
+follow-up pkgrel bump.  The loop body is identical to master's.
+
+--- a/pcbnew/api/api_handler_pcb.cpp
++++ b/pcbnew/api/api_handler_pcb.cpp
+@@ -1419,7 +1419,14 @@
+     LSET layers;
+ 
+     for( const int layer : aCtx.Request.layers() )
+-        layers.set( FromProtoEnum<PCB_LAYER_ID, BoardLayer>( static_cast<BoardLayer>( layer ) ) );
++    {
++        PCB_LAYER_ID pcbLayer = FromProtoEnum<PCB_LAYER_ID, BoardLayer>( static_cast<BoardLayer>( layer ) );
++
++        if( pcbLayer < 0 || pcbLayer >= PCB_LAYER_ID_COUNT )
++            continue;
++
++        layers.set( pcbLayer );
++    }
+ 
+     for( const types::KIID& padRequest : aCtx.Request.items() )
+     {

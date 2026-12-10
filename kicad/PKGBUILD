@@ -8,13 +8,14 @@
 
 # ppc64le: Omarchy -- Arch's recipe built from the tag archive instead of a git
 # clone (KiCad's history is GBs; the archive is 258 MB), plus
-# kicad-recreatetoolbars-null-settings.patch and
-# kicad-api-getvisiblelayers-enum.patch.
+# kicad-recreatetoolbars-null-settings.patch,
+# kicad-api-getvisiblelayers-enum.patch and
+# kicad-api-padstack-range-guard.patch.
 
 pkgbase=kicad
 pkgname=('kicad' 'kicad-demos')
 pkgver=10.0.8
-pkgrel=1.4
+pkgrel=1.5
 pkgdesc='Electronic schematic and printed circuit board (PCB) design tools'
 arch=(x86_64 powerpc64le)
 url='http://kicad.org/'
@@ -66,11 +67,13 @@ source=(
   fix-version-string.patch
   kicad-recreatetoolbars-null-settings.patch
   kicad-api-getvisiblelayers-enum.patch
+  kicad-api-padstack-range-guard.patch
 )
 sha256sums=('0723fedd82522fcd33cb9d8ad53979a35f6e4d3ec627c4e2e2708dfcba360574'
             'e512fac78720eb31d5a89f9ce4447f33a0a733388e9a8f55db81ca38fb030e07'
             'af40eb7e27e395a010f6600b3947a89bf91df2e01b3acc36986b041bb66478f1'
-            'ac59602c94282929d7db00a0c37267916f55bc553b94db6bff46d8cd3b6e6a25')
+            'ac59602c94282929d7db00a0c37267916f55bc553b94db6bff46d8cd3b6e6a25'
+            'edc957f46d8dbb1621f88a4aa9bfcbdf2f1d65b07ca58c6967aa18b9289f5085')
 
 prepare() {
   cd "$pkgname-$pkgver"
@@ -80,6 +83,9 @@ prepare() {
   patch -p1 -i "$srcdir/kicad-recreatetoolbars-null-settings.patch"
   # IPC API asserted once per unnamed layer ID in GetVisibleLayers (kicad#25967).
   patch -p1 -i "$srcdir/kicad-api-getvisiblelayers-enum.patch"
+  # Master's padstack-presence range guard; without it FromProtoEnum's
+  # UNDEFINED_LAYER (-1) fallback reaches LSET::set() unchecked.
+  patch -p1 -i "$srcdir/kicad-api-padstack-range-guard.patch"
 }
 
 build() {
@@ -113,6 +119,8 @@ build() {
     || { echo "kicad: the RecreateToolbars null guard is missing" >&2; return 1; }
   grep -q 'LSET( frame()->GetBoard()->GetEnabledLayers()' "$pkgname-$pkgver/pcbnew/api/api_handler_pcb.cpp" \
     || { echo "kicad: the GetVisibleLayers enum guard is missing" >&2; return 1; }
+  grep -q 'pcbLayer >= PCB_LAYER_ID_COUNT' "$pkgname-$pkgver/pcbnew/api/api_handler_pcb.cpp" \
+    || { echo "kicad: the padstack-presence range guard is missing" >&2; return 1; }
 }
 
 package_kicad() {
