@@ -190,6 +190,18 @@ from it: `PPC_64K_PAGES`/`PAGE_SHIFT=16`, `ARCH_FORCE_MAX_ORDER` 12 → 8, the
 two whole files rather than a base plus a fragment because a kernel config is
 not safely composable by text.
 
+At 7.3.8-2, in all four configs (this recipe and its sibling), `ZRAM_BACKEND_LZO=y`.
+Omarchy 4.6 sets `compression-algorithm = lzo-rle` for zram0
+(`zram-generator.conf.d/90-omarchy.conf`, migration 1795509904), and the lzo
+backend is the one that provides both `lzo` and `lzo-rle`. Without it,
+zram-generator only warns that the algorithm is not recognised and zram0 stays
+on the kernel default, so the swap works but not as Omarchy tunes it.
+`ZRAM_DEF_COMP` stays `zstd`. `olddefconfig` against 7.3.8 with the patches
+applied added that line and the two choice entries it makes visible
+(`# CONFIG_ZRAM_DEF_COMP_LZORLE is not set`, `# CONFIG_ZRAM_DEF_COMP_LZO is not
+set`), nothing else: `LZO_COMPRESS` and `LZO_DECOMPRESS`, which it selects, were
+already `y`.
+
 ## Rust, Nova and Nouveau
 
 Asked for by a Talos II tester with an RTX 3070.
@@ -276,8 +288,9 @@ check this recipe after a version bump.
 
 ## The name
 
-7.3.8-2 renamed the packages, and nothing else: the configs, the patches and
-`kernelrelease` (`7.3.8`, `7.3.8-64k`) are what 7.3.8-1 had.
+7.3.8-2 renamed the packages. The patches and `kernelrelease` (`7.3.8`,
+`7.3.8-64k`) are what 7.3.8-1 had; the one config change in the same pkgrel
+is the zram lzo backend ("The configs").
 
 | before | from 7.3.8-2 |
 |---|---|
