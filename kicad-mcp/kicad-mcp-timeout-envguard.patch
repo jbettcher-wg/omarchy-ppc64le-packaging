@@ -1,0 +1,28 @@
+Omarchy: follow-up to kicad-mcp-getitems-timeout.patch.  int() on a malformed
+KICAD_MCP_TIMEOUT_MS raised ValueError on the first lazy connect, which the
+_operation wrapper turned into a generic BridgeError on every tool call.  Fall
+back to the 60000 ms default instead, so a typo in the override degrades to
+default behavior rather than breaking the server.  Applies after
+kicad-mcp-protobuf7.patch and kicad-mcp-getitems-timeout.patch.
+
+--- a/src/kicad_mcp/bridge.py
++++ b/src/kicad_mcp/bridge.py
+@@ -186,11 +186,17 @@
+             # fixed 2 s recv timeout failed board_info/list_footprints/
+             # list_tracks/list_vias on large boards.  Configurable via
+             # KICAD_MCP_TIMEOUT_MS.
++            try:
++                timeout_ms = int(os.getenv("KICAD_MCP_TIMEOUT_MS", "60000"))
++            except ValueError:
++                # A malformed override should not brick every tool call with a
++                # generic BridgeError on first connect; fall back to the default.
++                timeout_ms = 60000
+             self._client = KiCad(
+                 socket_path=self._socket_path,
+                 kicad_token=self._token,
+                 client_name=self._client_name,
+-                timeout_ms=int(os.getenv("KICAD_MCP_TIMEOUT_MS", "60000")),
++                timeout_ms=timeout_ms,
+             )
+         return self._client
+ 

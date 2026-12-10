@@ -5,7 +5,7 @@
 
 pkgname=kicad-mcp
 pkgver=0.3.1
-pkgrel=2
+pkgrel=3
 _commit=ad60d6dcf9c8a5ab11648e169a03249f3450aef5
 _id=org.hackinvent.kicad-mcp
 pkgdesc='KiCad IPC plugin and MCP server for the PCB editor'
@@ -30,10 +30,12 @@ makedepends=(
 )
 source=("$pkgname-$_commit.tar.gz::$url/archive/$_commit.tar.gz"
         kicad-mcp-protobuf7.patch
-        kicad-mcp-getitems-timeout.patch)
+        kicad-mcp-getitems-timeout.patch
+        kicad-mcp-timeout-envguard.patch)
 sha256sums=('dfca376f0c3206fe90e4c93009b4f939aab86bba7ff2d8bfc3a10ade85ef675c'
             'e6b3535a12f3328186b1687ce785e08885f2982502b1490ba88aa4930ae50878'
-            'a786fdd360503416d93675c385b743d8b7ef92d59b7a765b764d18922d20c2aa')
+            'a786fdd360503416d93675c385b743d8b7ef92d59b7a765b764d18922d20c2aa'
+            'd9e1e342fecb9ea1c10a8491399d77422420c6f531ad5d6d21100714c52e7e26')
 
 prepare() {
   cd $pkgname-$_commit
@@ -41,6 +43,8 @@ prepare() {
   patch -Np1 -i ../kicad-mcp-protobuf7.patch
   # The hardcoded 2 s IPC recv timeout failed every item read on large boards.
   patch -Np1 -i ../kicad-mcp-getitems-timeout.patch
+  # A malformed KICAD_MCP_TIMEOUT_MS should degrade to the default, not error.
+  patch -Np1 -i ../kicad-mcp-timeout-envguard.patch
 }
 
 build() {
