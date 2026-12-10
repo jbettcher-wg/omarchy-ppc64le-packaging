@@ -4,10 +4,16 @@
 # below, so diff before accepting a refresh.
 
 pkgname='crush'
-pkgver=0.101.0
-pkgrel=2
+pkgver=0.105.0
+pkgrel=1
 pkgdesc='A powerful terminal-based AI assistant for developers, providing intelligent coding assistance directly in your terminal.'
 url='https://charm.sh/crush'
+# Omarchy 4.6 installs Crush as crush-bin, Charm's prebuilt x86_64/aarch64
+# binary (omarchy-install-ai-cli crush, the menu's `omarchy-pkg-present
+# crush-bin`, migration 1795441383). This is the same program built from
+# source, so it answers to that name: pacman -Q and -S resolve a provided name.
+# Not renamed to crush-bin: -bin means a vendor binary, and this is not one.
+provides=('crush-bin')
 # Ported from the GoReleaser-generated AUR recipe, which only lists the two
 # architectures Charm publishes binaries for. Nothing here is x86- or
 # arm-specific: it is a Go build from source, and cgo's external link picks
@@ -20,13 +26,13 @@ url='https://charm.sh/crush'
 # under the default GOTOOLCHAIN=auto a pool go older than that silently
 # downloads Google's toolchain and builds with it, so 0.101.0-1 shipped
 # upstream go1.27.3 at power8 in both pools. Fail instead; the makedepends
-# floor below tracks go.mod.
+# floor below tracks go.mod (go 1.27.4 for 0.105.0).
 arch=('powerpc64le')
 license=('FSL-1.1-MIT')
 depends=('glibc' 'gcc-libs')
-makedepends=('go>=2:1.27.3' 'git')
+makedepends=('go>=2:1.27.4' 'git')
 source=("${pkgname}_${pkgver}.tar.gz::https://github.com/charmbracelet/crush/releases/download/v${pkgver}/crush-${pkgver}.tar.gz")
-sha256sums=('a73ecc12278179ae81a39df9efccf554923a30414c656720597f2e88c2bc156b')
+sha256sums=('d2650d1459e01d76fdbbc0e0cb680eac38616087ca0a87739bb3238d82755154')
 prepare() {
   export GOTOOLCHAIN=local
   go mod download
