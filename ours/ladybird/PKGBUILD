@@ -1,7 +1,7 @@
 # Maintainer: Jordan Bettcher
 #
 # Ladybird, built natively on POWER: upstream $_commit plus our ppc64le port
-# ($_port_commit) and the 13 commits of branch `ppc64le-jit` on top of it
+# ($_port_commit) and the 16 commits of branch `ppc64le-jit` on top of it
 # (up to $_jit_commit), each as a patch file, with WebAssembly compiled to
 # native code by a Cranelift fork that has a ppc64le backend.
 #
@@ -37,7 +37,11 @@
 #               icache flush, per-ISA code cache, ELFv2 argument extension,
 #               the tier enabled, a tier-up test, --dump-native on ppc64le,
 #               and the WasmCompiler sandbox letting the compiler run
-#                                                                  -> $_jit_tree
+#   0015-0017   statfs() allowed in the seccomp metadata group (the
+#               Compositor was killed by seccomp, statfs64 = 252 on ppc64,
+#               on the first WebGL context); AK::Function's call count with
+#               weaker memory orders (-12% cycles, -15% wall on the Discord
+#               workload), and its test                         -> $_jit_tree
 #   0101        ours: rust_crate.cmake replaced the JOB_POOLS property, so
 #               LAGOM_LINK_POOL_SIZE made ninja reject build.ninja ("unknown
 #               pool name 'link_pool'")
@@ -102,8 +106,8 @@ _port_commit=ad8e6b490b5f546cfaab42449fe6fe3f691bae50  # ladybird `ppc64le`
 _tree=d97a6c02d7f3484d62b61d7089416bef6ae7713a         # ad8e6b490b^{tree}
 _fix_tree=2184cc57a867ab065ee7f043c96a66880bbf0eb7     # c51f68c48a^{tree}
 _p8_tree=62989f78602e38c1012a4cf7832521ea3b9eff14      # 93140c1444^{tree}
-_jit_commit=a7c9e349a4cdc1c2d923dd87cd01142a93adf2f2   # ladybird `ppc64le-jit`
-_jit_tree=6097fbcdae9ca3c7277bea585137332aa950abfe     # a7c9e349a4^{tree}
+_jit_commit=b553b46454641fcc0ae7d0658d9dac58a9cd02ff   # ladybird `ppc64le-jit`
+_jit_tree=34675dc15ae1d2baed624a1d730722431f67edc5     # b553b46454^{tree}
 _wasmtime_ver=29.0.1
 _cranelift_tree=f8ac4e2abc545dfdbdb5672cd7d79b43e8b7ed54  # fork 12a2e3593:cranelift
 _icache_tree=e82035a048dd491ace0769c0a9285c8fcac73734     # fork 12a2e3593:crates/jit-icache-coherence
@@ -163,6 +167,9 @@ _ladybird_patches=(
   0012-Tests-LibWasm-Test-tier-up-into-code-compiled-while-.patch
   0013-Utilities-Disassemble-ppc64le-code-in-wasm-dump-nati.patch
   0014-WasmCompiler-Let-the-sandbox-run-the-compiler-on-ppc.patch
+  0015-LibSandbox-Allow-statfs-in-the-filesystem-metadata-s.patch
+  0016-Tests-AK-Test-AK-Function-s-deferred-clear-and-concu.patch
+  0017-AK-Use-weaker-memory-orders-for-AK-Function-s-call-c.patch
   0101-Meta-Add-the-cargo-job-pool-without-dropping-the-others.patch
   0102-LibWasm-Let-an-installation-name-where-cranelift-compiler-is.patch
   0103-RequestServer-Let-the-sandbox-read-trust-stores-reached-through-symlinks.patch
@@ -212,6 +219,9 @@ sha256sums=(
   'd06f86e952846f7d02c831ce6a59915dc7d92ab39f8273ebff2bd5b4c4f6dccf'
   'b9f3ddd79c44942e5a9af6935269af5eefc8c1fc98bd5dcb6b9e08b5d54b8b6b'
   'c4b53546f1797a2f60c3980f67125b462ff6af1578a9a65424cfe3e465f72710'
+  'd9c2e23994162ed55e5ad1ac15bf0447024d32585566076103d69d0d2f654ee6'
+  'ef5940b13e0989ea4150af88c4dc87d9b3b0c4fc920b0a218ff97d09f78357b4'
+  '3bbfef9742b0e47d598aa3978775bed972280e18228ccb0226f3dcf8d80c7d4c'
   '475ee8990d3f43ba0d5a13a8a7bffdf9a9bfac75ad58dbba3b2927511533e4a5'
   'adeff74450a473e22c076c8f5c372bd4ae104cb7387d02c4c46634cd18b537e1'
   '187227482e4acb3813efe1580546c8b546c994cd7fe5efaab2c40683f62f370a'
@@ -329,9 +339,9 @@ prepare() {
   _apply_and_check "$_tree" "${_ladybird_patches[@]:0:1}"
   _apply_and_check "$_fix_tree" "${_ladybird_patches[@]:1:2}"
   _apply_and_check "$_p8_tree" "${_ladybird_patches[@]:3:3}"
-  _apply_and_check "$_jit_tree" "${_ladybird_patches[@]:6:8}"
+  _apply_and_check "$_jit_tree" "${_ladybird_patches[@]:6:11}"
   # Ours, after every commit-checked stage; checked by content.
-  for p in "${_ladybird_patches[@]:14}"; do
+  for p in "${_ladybird_patches[@]:17}"; do
     git apply --whitespace=nowarn "$srcdir/$p" || _die "$p does not apply"
   done
   grep -qx 'set_property(GLOBAL APPEND PROPERTY JOB_POOLS cargo=1)' Meta/CMake/rust_crate.cmake ||
@@ -413,7 +423,7 @@ build() {
   # 0004 keeps -mcpu=native out when CFLAGS names a CPU, so the lane's CFLAGS
   # decide it. ENABLE_CI_BASELINE_CPU must stay OFF: 0004 gives it a ppc64le
   # arm that adds -mcpu=power8, which would reach the POWER9 lane too.
-  # BUILD_TESTING is on for the Wasm gates' test binaries; the build below
+  # BUILD_TESTING is on for the gates' test binaries (Wasm, TestFunction); the build below
   # names its targets, so the rest of the test suite is never built.
   cmake -S ladybird -B build -G Ninja -Wno-dev \
     -DCMAKE_TOOLCHAIN_FILE="$srcdir/vcpkg/scripts/buildsystems/vcpkg.cmake" \
@@ -445,7 +455,7 @@ build() {
 
 # What the package installs, plus what the gates run.
 _targets=(ladybird Compositor ImageDecoder RequestServer WebContent WebWorker WasmCompiler
-          js wasm test-wasm TestWasmExecution TestWasmMemory)
+          js wasm test-wasm TestWasmExecution TestWasmMemory TestFunction)
 
 # Whether this machine implements ISA 3.0 (AT_HWCAP2 bit 23, PPC_FEATURE2_ARCH_3_00).
 # glibc prints AT_HWCAP2 by name or as hex depending on version.
@@ -550,6 +560,11 @@ PY
     _die "control: test-must-be-compiled passed with /usr/bin/false as the compiler"
   fi
   echo "ladybird: must-be-compiled control fails as it should"
+
+  # AK::Function's call count uses weaker memory orders since 0017; its test
+  # (0016) covers deferred clear and concurrent calls.
+  timeout 300 "$b/bin/TestFunction" || _die "TestFunction failed"
+  echo "ladybird: TestFunction passed"
 
   # 6. The code the tier emits. Forced to the ISA 2.07 arm it must hold no
   #    ISA 3.0 word. Control, on hardware that has ISA 3.0: the native arm

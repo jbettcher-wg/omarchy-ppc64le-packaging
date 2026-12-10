@@ -1,0 +1,171 @@
+From 43fab564a18b144d3b16a6c916ed0bd05bb04dd3 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Thu, 10 Dec 2026 01:36:36 -0600
+Subject: [PATCH 10/11] Tests/AK: Test AK::Function's deferred clear and
+ concurrent calls
+
+AK::Function counts the calls that are in flight, so that it can defer
+a clear() made from inside a call, and the count is atomic so that
+several threads can call one Function at once. None of that was
+tested.
+
+Cover clearing from inside a call and from a nested call, calls from
+several threads at once, and a clear that one thread defers while
+another thread is still inside the call.
+---
+ Tests/AK/CMakeLists.txt   |   1 +
+ Tests/AK/TestFunction.cpp | 119 ++++++++++++++++++++++++++++++++++++++
+ 2 files changed, 120 insertions(+)
+
+diff --git a/Tests/AK/CMakeLists.txt b/Tests/AK/CMakeLists.txt
+index e186c51302..53d2bb9314 100644
+--- a/Tests/AK/CMakeLists.txt
++++ b/Tests/AK/CMakeLists.txt
+@@ -109,6 +109,7 @@ if (APPLE)
+     target_compile_options(TestFunctionObjCArc PRIVATE -fobjc-arc)
+ endif()
+ 
++target_link_libraries(TestFunction PRIVATE LibThreading)
+ target_link_libraries(TestSeqLock PRIVATE LibThreading)
+ target_link_libraries(TestString PRIVATE LibUnicode)
+ target_link_libraries(TestTearableAtomic PRIVATE LibThreading)
+diff --git a/Tests/AK/TestFunction.cpp b/Tests/AK/TestFunction.cpp
+index f465e65cf5..a559dac9f7 100644
+--- a/Tests/AK/TestFunction.cpp
++++ b/Tests/AK/TestFunction.cpp
+@@ -6,9 +6,11 @@
+ 
+ #include <LibTest/TestCase.h>
+ 
++#include <AK/Atomic.h>
+ #include <AK/Function.h>
+ #include <AK/NonnullRefPtr.h>
+ #include <AK/RefCounted.h>
++#include <LibThreading/Thread.h>
+ 
+ namespace {
+ 
+@@ -75,3 +77,120 @@ TEST_CASE(move_assignment_destroys_old_inline_wrapper)
+ 
+     EXPECT_EQ(instance_count, 0);
+ }
++
++TEST_CASE(clearing_a_function_from_inside_itself_is_deferred_until_it_returns)
++{
++    int instance_count = 0;
++    bool was_callable_after_clearing = false;
++    int instance_count_after_clearing = 0;
++
++    Function<void()> function;
++    function = [&, captured = CopyOnly(instance_count)]() {
++        function = nullptr;
++        // The callable, and so everything it captured, has to outlive the call that is running it.
++        was_callable_after_clearing = static_cast<bool>(function);
++        instance_count_after_clearing = instance_count;
++    };
++    EXPECT_EQ(instance_count, 1);
++
++    function();
++    EXPECT(was_callable_after_clearing);
++    EXPECT_EQ(instance_count_after_clearing, 1);
++    EXPECT(!function);
++    EXPECT_EQ(instance_count, 0);
++}
++
++TEST_CASE(clearing_a_function_from_a_nested_call_is_deferred_until_the_outermost_call_returns)
++{
++    int instance_count = 0;
++    int instance_count_after_inner_call = 0;
++
++    Function<void(int)> function;
++    function = [&, captured = CopyOnly(instance_count)](int depth) {
++        if (depth == 0) {
++            function(1);
++            instance_count_after_inner_call = instance_count;
++            return;
++        }
++        function = nullptr;
++    };
++
++    function(0);
++    EXPECT_EQ(instance_count_after_inner_call, 1);
++    EXPECT(!function);
++    EXPECT_EQ(instance_count, 0);
++}
++
++TEST_CASE(calls_from_several_threads_at_once_are_all_counted)
++{
++    static constexpr size_t thread_count = 4;
++    static constexpr size_t calls_per_thread = 200'000;
++
++    int instance_count = 0;
++    IGNORE_USE_IN_ESCAPING_LAMBDA Atomic<size_t> calls { 0 };
++    IGNORE_USE_IN_ESCAPING_LAMBDA Function<void()> function = [&calls, captured = CopyOnly(instance_count)]() {
++        calls.fetch_add(1, AK::MemoryOrder::memory_order_relaxed);
++    };
++
++    Vector<NonnullRefPtr<Threading::Thread>> threads;
++    for (size_t i = 0; i < thread_count; ++i) {
++        threads.append(Threading::Thread::construct("FunctionCaller"sv, [&function]() {
++            for (size_t call = 0; call < calls_per_thread; ++call)
++                function();
++            return 0;
++        }));
++    }
++    for (auto& thread : threads)
++        thread->start();
++    for (auto& thread : threads)
++        (void)thread->join();
++
++    EXPECT_EQ(calls.load(), thread_count * calls_per_thread);
++
++    // Moving from a function verifies that no call is in flight, so a count that lost a decrement would abort here,
++    // and one that lost an increment would have destroyed the callable under a running call.
++    Function<void()> destination = move(function);
++    EXPECT_EQ(instance_count, 1);
++    destination = nullptr;
++    EXPECT_EQ(instance_count, 0);
++}
++
++TEST_CASE(clear_deferred_on_one_thread_is_performed_by_the_last_call_to_return_on_another)
++{
++    enum class Role {
++        ClearAndReturn,
++        ReturnLast,
++    };
++
++    int instance_count = 0;
++    IGNORE_USE_IN_ESCAPING_LAMBDA Atomic<bool> other_thread_is_inside_call { false };
++    IGNORE_USE_IN_ESCAPING_LAMBDA Atomic<bool> clearing_call_has_returned { false };
++
++    IGNORE_USE_IN_ESCAPING_LAMBDA Function<void(Role)> function;
++    function = [&, captured = CopyOnly(instance_count)](Role role) {
++        if (role == Role::ClearAndReturn) {
++            function = nullptr;
++            return;
++        }
++        other_thread_is_inside_call.store(true);
++        while (!clearing_call_has_returned.load()) {
++        }
++    };
++
++    auto thread = Threading::Thread::construct("FunctionLastCaller"sv, [&function]() {
++        function(Role::ReturnLast);
++        return 0;
++    });
++    thread->start();
++    while (!other_thread_is_inside_call.load()) {
++    }
++
++    function(Role::ClearAndReturn);
++    // The other thread is still inside its call, so the callable must still exist.
++    EXPECT_EQ(instance_count, 1);
++
++    clearing_call_has_returned.store(true);
++    (void)thread->join();
++    EXPECT(!function);
++    EXPECT_EQ(instance_count, 0);
++}
+-- 
+2.56.1
+

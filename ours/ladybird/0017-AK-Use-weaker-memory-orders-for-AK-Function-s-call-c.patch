@@ -1,0 +1,108 @@
+From b553b46454641fcc0ae7d0658d9dac58a9cd02ff Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Thu, 10 Dec 2026 01:36:36 -0600
+Subject: [PATCH 11/11] AK: Use weaker memory orders for AK::Function's call
+ count
+
+Every call of an AK::Function increments an atomic count before the
+call and decrements it after, and constructing, moving and clearing
+one reads it. All of these used the default, sequentially consistent
+order. On x86 that costs nothing, but on POWER each access gets a full
+sync barrier in front and an isync behind, and on AArch64 it selects
+the acquire/release forms of the instructions.
+
+Sequential consistency differs from the weaker orders only when more
+than one atomic object is involved, and here there is one. What the
+count has to provide is this:
+
+- Calls from several threads at once must not lose a count. Any
+  atomic increment does that, so the increment is now relaxed.
+
+- The call that brings the count back to zero performs a clear() that
+  an overlapping call deferred, possibly on another thread. It reads
+  m_deferred_clear and may destroy the callable, and neither is
+  atomic, so what the other thread did has to be ordered before that.
+  An acquire-release decrement does so, as in
+  AtomicRefCountedBase::deref_base(). A relaxed one does not: on a
+  POWER9, a stress test of this case then loses the deferred clear
+  about once in 23,000 rounds.
+
+- clear() and the assertions read the count to learn whether the
+  calling thread is itself inside a call. A thread always observes its
+  own increments, so these loads are now relaxed. They never made it
+  safe to clear or move a Function while another thread calls it: the
+  callable and m_deferred_clear are plain members.
+
+The generated code is unchanged on x86-64. On AArch64 the increment
+and the loads lose their acquire/release forms. On a POWER9, calling a
+Function whose callable is a single addition goes from 260 to 153
+cycles, and loading the scripts and stylesheets of a large web
+application from local files takes 12% fewer cycles and 15% less
+time. Most of what is left of the cost on POWER is the two
+load-reserve/store-conditional pairs themselves.
+---
+ AK/Function.h | 24 +++++++++++++++++++-----
+ 1 file changed, 19 insertions(+), 5 deletions(-)
+
+diff --git a/AK/Function.h b/AK/Function.h
+index a4662867e4..f51f496e60 100644
+--- a/AK/Function.h
++++ b/AK/Function.h
+@@ -139,9 +139,14 @@ public:
+     {
+         auto* wrapper = callable_wrapper();
+         VERIFY(wrapper);
+-        ++m_call_nesting_level;
++        // Entering only has to count, so that calls made from several threads at once do not lose one.
++        m_call_nesting_level.fetch_add(1, AK::MemoryOrder::memory_order_relaxed);
+         ScopeGuard guard([this] {
+-            if (--m_call_nesting_level == 0 && m_deferred_clear)
++            // The call that brings the count back to zero performs a clear() that was deferred by any of the
++            // calls it overlapped with, possibly on another thread. Releasing here and acquiring in whichever
++            // decrement comes last orders what that thread did, its write of m_deferred_clear and its use of
++            // the callable, before the read below and the destruction that may follow it.
++            if (m_call_nesting_level.fetch_sub(1, AK::MemoryOrder::memory_order_acq_rel) == 1 && m_deferred_clear)
+                 const_cast<Function*>(this)->clear(false);
+         });
+         return wrapper->call(forward<In>(in)...);
+@@ -275,9 +280,18 @@ private:
+         }
+     }
+ 
++    // The count is read to find out whether the calling thread is inside a call to this function. A thread always
++    // observes its own increments, whatever the ordering. Changing or destroying a function while another thread
++    // calls it has never been safe (the callable and m_deferred_clear are not atomic), so there is no other
++    // thread's increment that this read would need to be ordered against.
++    u16 call_nesting_level() const
++    {
++        return m_call_nesting_level.load(AK::MemoryOrder::memory_order_relaxed);
++    }
++
+     void clear(bool may_defer = true)
+     {
+-        bool called_from_inside_function = m_call_nesting_level > 0;
++        bool called_from_inside_function = call_nesting_level() > 0;
+         // NOTE: This VERIFY could fail because a Function is destroyed from within itself.
+         VERIFY(may_defer || !called_from_inside_function);
+         if (called_from_inside_function && may_defer) {
+@@ -315,7 +329,7 @@ private:
+                 "check your capture list if it is a lambda expression, "
+                 "and make sure your callable object is not excessively aligned.");
+         }
+-        VERIFY(m_call_nesting_level == 0);
++        VERIFY(call_nesting_level() == 0);
+         using WrapperType = CallableWrapper<Callable>;
+         if (callable_kind == CallableKind::FunctionObject)
+             m_size = sizeof(Callable);
+@@ -348,7 +362,7 @@ private:
+ 
+     void move_from(Function&& other)
+     {
+-        VERIFY(m_call_nesting_level == 0 && other.m_call_nesting_level == 0);
++        VERIFY(call_nesting_level() == 0 && other.call_nesting_level() == 0);
+         auto* other_wrapper = other.callable_wrapper();
+         m_size = other.m_size;
+         switch (other.m_kind) {
+-- 
+2.56.1
+

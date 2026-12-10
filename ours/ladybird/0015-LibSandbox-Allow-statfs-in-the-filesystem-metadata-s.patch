@@ -1,0 +1,113 @@
+From 88c00394ed98ebb9f4f241fc9078ef8850adfc8d Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Thu, 10 Dec 2026 01:23:14 -0600
+Subject: [PATCH 09/11] LibSandbox: Allow statfs() in the filesystem metadata
+ seccomp group
+
+Mesa calls statvfs() on its shader cache directory when a GL context
+is created. In the Compositor that first happens for a page's WebGL
+context, after the sandbox is installed, and the filesystem metadata
+group only allowed fstatfs. The Compositor was killed for a disallowed
+system call each time it was restarted, and every page waiting for a
+WebGL context then failed an assertion on the reply it never got.
+
+Allow statfs next to fstatfs. Which system call that is depends on
+the architecture. On x86-64 and AArch64 glibc issues statfs, which
+the group did not allow either. On 64-bit PowerPC it issues statfs64,
+and fstatfs() is the fstatfs64 system call there, so the group did not
+cover that one on PowerPC at all. Allow all four where they exist.
+
+This was observed on ppc64le, where it made every WebGL test crash,
+starting with Text/input/canvas/webgl-create-canvas.html.
+---
+ Libraries/LibSandbox/Seccomp.cpp | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/Libraries/LibSandbox/Seccomp.cpp b/Libraries/LibSandbox/Seccomp.cpp
+index 2ad9919a28..6610367704 100644
+--- a/Libraries/LibSandbox/Seccomp.cpp
++++ b/Libraries/LibSandbox/Seccomp.cpp
+@@ -101,6 +101,7 @@ static constexpr unsigned read_only_open_flags = O_CLOEXEC;
+ #define IF_DEFINED_flock(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_fstat(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_fstatfs(if_defined, if_not_defined) if_defined
++#define IF_DEFINED_fstatfs64(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_fsync(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_ftruncate(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_futex(if_defined, if_not_defined) if_defined
+@@ -181,6 +182,8 @@ static constexpr unsigned read_only_open_flags = O_CLOEXEC;
+ #define IF_DEFINED_socket(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_socketpair(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_stat(if_defined, if_not_defined) if_defined
++#define IF_DEFINED_statfs(if_defined, if_not_defined) if_defined
++#define IF_DEFINED_statfs64(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_statx(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_symlink(if_defined, if_not_defined) if_defined
+ #define IF_DEFINED_sysinfo(if_defined, if_not_defined) if_defined
+@@ -294,6 +297,10 @@ static constexpr unsigned read_only_open_flags = O_CLOEXEC;
+ #    undef IF_DEFINED_fstatfs
+ #    define IF_DEFINED_fstatfs(if_defined, if_not_defined) if_not_defined
+ #endif
++#ifndef __NR_fstatfs64
++#    undef IF_DEFINED_fstatfs64
++#    define IF_DEFINED_fstatfs64(if_defined, if_not_defined) if_not_defined
++#endif
+ #ifndef __NR_fsync
+ #    undef IF_DEFINED_fsync
+ #    define IF_DEFINED_fsync(if_defined, if_not_defined) if_not_defined
+@@ -466,6 +473,14 @@ static constexpr unsigned read_only_open_flags = O_CLOEXEC;
+ #    undef IF_DEFINED_stat
+ #    define IF_DEFINED_stat(if_defined, if_not_defined) if_not_defined
+ #endif
++#ifndef __NR_statfs
++#    undef IF_DEFINED_statfs
++#    define IF_DEFINED_statfs(if_defined, if_not_defined) if_not_defined
++#endif
++#ifndef __NR_statfs64
++#    undef IF_DEFINED_statfs64
++#    define IF_DEFINED_statfs64(if_defined, if_not_defined) if_not_defined
++#endif
+ #ifndef __NR_statx
+ #    undef IF_DEFINED_statx
+ #    define IF_DEFINED_statx(if_defined, if_not_defined) if_not_defined
+@@ -606,6 +621,9 @@ static char const* syscall_name(long syscall_number)
+ #ifdef __NR_fstatfs
+         CASE_SYSCALL_NAME(fstatfs);
+ #endif
++#ifdef __NR_fstatfs64
++        CASE_SYSCALL_NAME(fstatfs64);
++#endif
+ #ifdef __NR_futex
+         CASE_SYSCALL_NAME(futex);
+ #endif
+@@ -696,6 +714,12 @@ static char const* syscall_name(long syscall_number)
+ #ifdef __NR_stat
+         CASE_SYSCALL_NAME(stat);
+ #endif
++#ifdef __NR_statfs
++        CASE_SYSCALL_NAME(statfs);
++#endif
++#ifdef __NR_statfs64
++        CASE_SYSCALL_NAME(statfs64);
++#endif
+ #ifdef __NR_statx
+         CASE_SYSCALL_NAME(statx);
+ #endif
+@@ -885,11 +909,14 @@ void SeccompPolicy::allow_filesystem_metadata_queries()
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, faccessat);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, faccessat2);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, fstatfs);
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, fstatfs64);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, getdents64);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, newfstatat);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, readlink);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, readlinkat);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, stat);
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, statfs);
++    SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, statfs64);
+     SECCOMP_APPEND_ALLOW_SYSCALL_IF_DEFINED(*this, statx);
+ }
+ 
+-- 
+2.56.1
+
