@@ -1,23 +1,17 @@
-vcpkg: name the target processor for ppc64le in the Linux toolchain
+Subject: [PATCH] scripts/toolchains/linux.cmake: Set CMAKE_SYSTEM_PROCESSOR for ppc64le
 
-vcpkg's scripts/toolchains/linux.cmake sets CMAKE_SYSTEM_NAME (so every port
-configures as a cross build) and then sets CMAKE_SYSTEM_PROCESSOR for x64, x86,
-arm, arm64 and riscv64 only. For VCPKG_TARGET_ARCHITECTURE=ppc64le it is left
-empty, and any port that reads it breaks. ANGLE is the first one Ladybird's
-manifest reaches: its cmake/WebKitCommon-minimal.cmake:77 does
-`string(TOLOWER ${CMAKE_SYSTEM_PROCESSOR} ...)` and stops with "string no
-output variable specified" (bq build of ladybird 0.20260905-1, 2026-12-09, and
-reproduced outside bq). libjpeg-turbo and others select SIMD code from the same
-variable.
+The Linux toolchain sets CMAKE_SYSTEM_NAME, which makes CMake treat every
+port build as a cross build and leave CMAKE_SYSTEM_PROCESSOR for the
+toolchain to fill in. It does so for x64, x86, arm, arm64 and riscv64 only,
+so with VCPKG_TARGET_ARCHITECTURE=ppc64le the variable is empty and any port
+that reads it fails or picks a wrong code path. angle stops in configure:
 
-This is the exact change that sat uncommitted in the vcpkg checkout of
-Jordan's ~/Development/ladybird/Build/vcpkg, which is why his dev build never
-hit it (its ANGLE CMakeCache has CMAKE_SYSTEM_PROCESSOR:STRING=ppc64le).
-Native ppc64le, so host == target and the cross-compiler branch below is not
-taken.
+    CMake Error at cmake/WebKitCommon-minimal.cmake:77 (string):
+      string no output variable specified
 
-Portability fix worth sending upstream to microsoft/vcpkg.
-
+Name the processor for ppc64le as for the others. Host and target are the
+same here, so the cross-compiler branch below is not taken.
+---
 diff --git a/scripts/toolchains/linux.cmake b/scripts/toolchains/linux.cmake
 index 114f3b960d..acd0154ffb 100644
 --- a/scripts/toolchains/linux.cmake

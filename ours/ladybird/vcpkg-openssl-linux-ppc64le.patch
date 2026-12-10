@@ -1,0 +1,104 @@
+Subject: [PATCH] [openssl] Build linux-ppc64le with its assembly on ppc64le Linux
+
+ports/openssl/unix/portfile.cmake maps every Linux architecture it does not
+name to linux-generic32. For ppc64le that is OpenSSL's portable C with no
+assembly at all: 32-bit bignum limbs, and AES from lookup tables, which is
+slow and is not constant-time. OpenSSL has a linux-ppc64le target with
+POWER8 vector-crypto AES/GHASH, SHA-2 and Montgomery code, plus POWER9
+paths it selects at run time from AT_HWCAP2 (OPENSSL_ppccap). Use it.
+
+The assembly build then trips over two scripts, ecp_nistp384-ppc64.pl and
+ecp_nistp521-ppc64.pl, which take their output file from the first argument
+that ends in ".word" rather than from the last one. vcpkg's source directory
+is "<name>-<hash>.clean", so -I../src/openssl-3.6.3-<hash>.clean matches
+first, the .s files are never written, and the build stops with
+
+    Error: can't open crypto/ec/ecp_nistp384-ppc64.s for reading
+
+unix/ppc64-perlasm-output-arg.patch makes them read the last argument, as
+every other perlasm script does.
+---
+diff --git a/ports/openssl/portfile.cmake b/ports/openssl/portfile.cmake
+index 536048e2ab..8bce6818a6 100644
+--- a/ports/openssl/portfile.cmake
++++ b/ports/openssl/portfile.cmake
+@@ -23,6 +23,7 @@ vcpkg_from_github(
+         unix/move-openssldir.patch
+         unix/no-empty-dirs.patch
+         unix/no-static-libs-for-shared.patch
++        unix/ppc64-perlasm-output-arg.patch
+ )
+ 
+ vcpkg_list(SET CONFIGURE_OPTIONS
+diff --git a/ports/openssl/unix/portfile.cmake b/ports/openssl/unix/portfile.cmake
+index 863deef48d..35ca88f8ec 100644
+--- a/ports/openssl/unix/portfile.cmake
++++ b/ports/openssl/unix/portfile.cmake
+@@ -57,6 +57,8 @@ elseif(VCPKG_TARGET_IS_LINUX)
+         set(OPENSSL_ARCH linux-x86_64)
+     elseif(VCPKG_TARGET_ARCHITECTURE MATCHES "x86")
+         set(OPENSSL_ARCH linux-x86)
++    elseif(VCPKG_TARGET_ARCHITECTURE STREQUAL "ppc64le")
++        set(OPENSSL_ARCH linux-ppc64le)
+     else()
+         set(OPENSSL_ARCH linux-generic32)
+     endif()
+diff --git a/ports/openssl/unix/ppc64-perlasm-output-arg.patch b/ports/openssl/unix/ppc64-perlasm-output-arg.patch
+new file mode 100644
+index 0000000000..10f840750e
+--- /dev/null
++++ b/ports/openssl/unix/ppc64-perlasm-output-arg.patch
+@@ -0,0 +1,53 @@
++Subject: [PATCH] ec: ppc64: take the perlasm output file from the last argument
++
++ecp_nistp384-ppc64.pl and ecp_nistp521-ppc64.pl look for their output file
++by shifting arguments until one matches /\w[\w\-]*\.\w+$/. The Makefile
++passes the flavour, then $(CFLAGS) and the include flags, then the output
++file last, so any earlier argument that happens to end in ".word" wins.
++Built in a directory whose path has a dot in it, -I../openssl-3.6.3.clean
++does: the generated code goes to the wrong place, crypto/ec/ecp_nistp384-
++ppc64.s is never written, and the build stops with
++
++    Error: can't open crypto/ec/ecp_nistp384-ppc64.s for reading
++
++Use the convention every other perlasm script follows: the output is the
++last argument if it has an extension.
++---
++diff --git a/crypto/ec/asm/ecp_nistp384-ppc64.pl b/crypto/ec/asm/ecp_nistp384-ppc64.pl
++--- a/crypto/ec/asm/ecp_nistp384-ppc64.pl
+++++ b/crypto/ec/asm/ecp_nistp384-ppc64.pl
++@@ -20,11 +20,10 @@
++ use warnings;
++ 
++ my $flavour = shift;
++-my $output = "";
++-while (($output=shift) && ($output!~/\w[\w\-]*\.\w+$/)) {}
++-if (!$output) {
++-        $output = "-";
++-}
+++# $output is the last argument if it looks like a file (it has an extension),
+++# as in the other perlasm scripts. Taking the first argument that looks like
+++# one can pick up a compiler flag instead, e.g. -I../openssl-3.6.3.clean.
+++my $output = @ARGV && $ARGV[$#ARGV] =~ m|\.\w+$| ? pop : "-";
++ 
++ my ($xlate, $dir);
++ $0 =~ m/(.*[\/\\])[^\/\\]+$/; $dir=$1;
++diff --git a/crypto/ec/asm/ecp_nistp521-ppc64.pl b/crypto/ec/asm/ecp_nistp521-ppc64.pl
++--- a/crypto/ec/asm/ecp_nistp521-ppc64.pl
+++++ b/crypto/ec/asm/ecp_nistp521-ppc64.pl
++@@ -18,11 +18,10 @@
++ use warnings;
++ 
++ my $flavour = shift;
++-my $output = "";
++-while (($output=shift) && ($output!~/\w[\w\-]*\.\w+$/)) {}
++-if (!$output) {
++-	$output = "-";
++-}
+++# $output is the last argument if it looks like a file (it has an extension),
+++# as in the other perlasm scripts. Taking the first argument that looks like
+++# one can pick up a compiler flag instead, e.g. -I../openssl-3.6.3.clean.
+++my $output = @ARGV && $ARGV[$#ARGV] =~ m|\.\w+$| ? pop : "-";
++ 
++ my ($xlate, $dir);
++ $0 =~ m/(.*[\/\\])[^\/\\]+$/; $dir=$1;

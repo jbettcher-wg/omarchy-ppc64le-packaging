@@ -1,0 +1,28 @@
+Subject: [PATCH] Meta: Add the cargo job pool without dropping the others
+
+rust_crate.cmake registers its "cargo" Ninja pool with
+
+    set_property(GLOBAL PROPERTY JOB_POOLS "${JOB_POOLS};cargo=1")
+
+${JOB_POOLS} there is an ordinary variable that nothing sets, so this
+replaces the global property rather than extending it. use_linker.cmake,
+which runs first, puts link_pool=<n> into that property when
+LAGOM_LINK_POOL_SIZE is set and points CMAKE_JOB_POOL_LINK at it. By the
+time the build file is written the pool is gone, and Ninja refuses it:
+
+    ninja: error: build.ninja:668: unknown pool name 'link_pool'
+
+Append to the property instead, so both pools exist.
+---
+diff --git a/Meta/CMake/rust_crate.cmake b/Meta/CMake/rust_crate.cmake
+--- a/Meta/CMake/rust_crate.cmake
++++ b/Meta/CMake/rust_crate.cmake
+@@ -6,7 +6,7 @@
+ # When corrosion supports dependency tracking, we can use corrosion_import_crate() instead of this function. See:
+ # https://github.com/corrosion-rs/corrosion/issues/206
+ # https://github.com/corrosion-rs/corrosion/issues/624
+-set_property(GLOBAL PROPERTY JOB_POOLS "${JOB_POOLS};cargo=1")
++set_property(GLOBAL APPEND PROPERTY JOB_POOLS cargo=1)
+ 
+ function(import_rust_crate)
+     cmake_parse_arguments(PARSE_ARGV 0 ARG "PANIC_UNWIND" "MANIFEST_PATH;CRATE_NAME;FFI_OUTPUT_DIR;FFI_HEADER" "FEATURES;FFI_HEADERS")

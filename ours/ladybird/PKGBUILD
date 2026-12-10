@@ -28,10 +28,28 @@
 #                    kernels (abort at BlockAllocator.cpp:134 without; build()
 #                    has a control-checked gate for it)
 #   0004-0006   the POWER8 series, see the hook below          -> $_p8_tree
+#   0010        ours: rust_crate.cmake replaced the JOB_POOLS property, so
+#               LAGOM_LINK_POOL_SIZE made ninja reject build.ninja ("unknown
+#               pool name 'link_pool'"); content-checked, no commit tree
 #   vcpkg-linux-toolchain-ppc64le.patch, to the vcpkg checkout: vcpkg sets no
 #               CMAKE_SYSTEM_PROCESSOR for ppc64le, which stops ANGLE's
 #               configure (the first bq build, 2026-12-09). Jordan's dev
 #               build had the same change uncommitted in its vcpkg checkout.
+#   vcpkg-openssl-linux-ppc64le.patch, to vcpkg's openssl port, used as an
+#               overlay: vcpkg builds OpenSSL as linux-generic32 on ppc64le,
+#               i.e. no assembly, 32-bit bignums and table-lookup AES, which
+#               is not constant-time. linux-ppc64le instead, plus a fix for
+#               two perlasm scripts that otherwise write no output here.
+#   All three local fixes are written to go upstream as they stand; nothing
+#   has been sent (Jordan, 2026-12-09: carry them for now).
+#
+# GANDALF: the static OpenSSL brings words above the lane's floor, as the
+# pool's own openssl does; tools/isa-allow.tsv needs a ladybird row. Per copy
+# of libcrypto (measured 2026-12-09): 21 above POWER9, all data in .text
+# (AES T-tables, aesp8 rcon, K512, vpaes consts) or OPENSSL_brd31_probe,
+# which ppccap.c compiles out on Linux; seven packaged executables link it.
+# Proof (static test under qemu -cpu power8/9/10, SIGILL controls):
+# /var/tmp/ladybird-pkg/ossl-proof.
 #
 # ISA FLOOR: POWER9 for now, so this goes to omarchy-power9 only. Measured
 # 2026-12-09: the interpreter flapc generates from $_tree holds 11 mcrxrx and
@@ -88,6 +106,7 @@ _commit=4912ae70361e41b218e0e520fe5ab82a9e6cf421       # upstream master, 2026-0
 _port_commit=ad8e6b490b5f546cfaab42449fe6fe3f691bae50  # ladybird `ppc64le`
 _tree=d97a6c02d7f3484d62b61d7089416bef6ae7713a         # $_port_commit^{tree}
 _fix_tree=2184cc57a867ab065ee7f043c96a66880bbf0eb7     # c51f68c48a^{tree}
+_vcpkg_openssl=b4a2360e8425d8d5e2a24436804b592bef26980b  # openssl 3.6.3#0 port tree
 _vcpkg_commit=7f3781e19cc7d4e4882a4caec01668c6f7b5c163 # vcpkg.json builtin-baseline
 _vcpkg_tool=2026-07-27                                  # vcpkg's vcpkg-tool-metadata.txt
 _hsts_chromium=158.0.8127.107                           # our chromium's tag
@@ -135,7 +154,9 @@ source=(
   0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch
   0002-Meta-Find-Rust-FFI-headers-in-Cargo-s-new-build-dire.patch
   0003-LibGC-Keep-heap-blocks-committed-when-a-page-is-larg.patch
+  0010-Meta-Add-the-cargo-job-pool-without-dropping-the-others.patch
   vcpkg-linux-toolchain-ppc64le.patch
+  vcpkg-openssl-linux-ppc64le.patch
   ladybird-isa-floor.sh
 )
 noextract=("vcpkg-tool-$_vcpkg_tool.zip")
@@ -147,7 +168,9 @@ sha256sums=(
   '329df1fb0b96c60e97fee57ab50d9858ba879b80e13e632d72891ba8bb8ed24a'
   '0724c69b996bdb86a738e10954985084a65905489a6ac9801b74e1cb0e68787b'
   '13195da3d439adb6594f73fec836f8b452eed4e604cbb27b693440f04be72e9b'
-  '507c94ce9177fa400b3f7a86bbdd70d625271d44bf57b19397e35e6f5846a195'
+  '475ee8990d3f43ba0d5a13a8a7bffdf9a9bfac75ad58dbba3b2927511533e4a5'
+  '3dd73c68ef18e343bbe97155b8cd9aca65bac8d4547dd548706291a0bdb84a16'
+  'd9bafadfcefbe84db5715f7346e98d529ec4e905be7a797de1f640aa4f01d3a8'
   '43a4cb31b5eef3db0124ecee90d5340f48a8b223e051bf12fc8de189b23b9277'
 )
 source+=("${_p8_series[@]}")
@@ -214,6 +237,21 @@ prepare() {
   grep -q 'set(CMAKE_SYSTEM_PROCESSOR ppc64le CACHE STRING "")' "$srcdir/vcpkg/scripts/toolchains/linux.cmake" ||
     _die "vcpkg toolchain patch did not take"
 
+  # OpenSSL with its POWER assembly. In manifest mode vcpkg reads a versioned
+  # port from git objects, not from the checkout, so a change to
+  # ports/openssl only counts through an overlay. The overlay is the
+  # checkout's port, asserted to be the exact tree vcpkg's version database
+  # gives openssl 3.6.3#0, plus the patch.
+  [[ $(git -C "$srcdir/vcpkg" rev-parse HEAD:ports/openssl) == "$_vcpkg_openssl" ]] ||
+    _die "vcpkg's openssl port is not tree $_vcpkg_openssl"
+  grep -q "\"git-tree\": \"$_vcpkg_openssl\"" "$srcdir/vcpkg/versions/o-/openssl.json" ||
+    _die "openssl port tree $_vcpkg_openssl is not in vcpkg's version database"
+  git -C "$srcdir/vcpkg" apply "$srcdir/vcpkg-openssl-linux-ppc64le.patch"
+  grep -q 'set(OPENSSL_ARCH linux-ppc64le)' "$srcdir/vcpkg/ports/openssl/unix/portfile.cmake" ||
+    _die "vcpkg openssl patch did not take"
+  mkdir -p "$srcdir/vcpkg-overlay"
+  cp -aT "$srcdir/vcpkg/ports/openssl" "$srcdir/vcpkg-overlay/openssl"
+
   # Each stage is exact: the tree after it must be the matching commit's own.
   cd ladybird
   _apply_and_check "$_tree" 0001-ppc64le-build-run-and-render-Ladybird-on-POWER9.patch
@@ -223,6 +261,10 @@ prepare() {
   if [[ $_baseline == 1 ]]; then
     _apply_and_check "$_p8_tree" "${_p8_series[@]}"
   fi
+  # Ours, after every commit-checked stage; checked by content.
+  git apply --whitespace=nowarn "$srcdir/0010-Meta-Add-the-cargo-job-pool-without-dropping-the-others.patch"
+  grep -qx 'set_property(GLOBAL APPEND PROPERTY JOB_POOLS cargo=1)' Meta/CMake/rust_crate.cmake ||
+    _die "JOB_POOLS patch did not take"
 
   # Everything below is build configuration, made after the tree gate on
   # purpose so it is never mistaken for part of the port.
@@ -300,6 +342,7 @@ build() {
     -DCMAKE_TOOLCHAIN_FILE="$srcdir/vcpkg/scripts/buildsystems/vcpkg.cmake" \
     -DVCPKG_OVERLAY_TRIPLETS="$srcdir/ladybird/Meta/CMake/vcpkg/distribution-triplets" \
     -DVCPKG_INSTALL_OPTIONS=--no-print-usage \
+    -DVCPKG_OVERLAY_PORTS="$srcdir/vcpkg-overlay" \
     -DPKG_CONFIG_EXECUTABLE=/usr/bin/pkg-config \
     -DCMAKE_BUILD_TYPE=Release \
     -DBUILD_SHARED_LIBS=OFF \
@@ -313,12 +356,9 @@ build() {
     -DENABLE_LTO_FOR_RELEASE=OFF \
     -DENABLE_LAGOM_CCACHE=OFF \
     -DENABLE_INSTALL_HEADERS=OFF \
-    -DBUILD_TESTING=OFF
-  # Not LAGOM_LINK_POOL_SIZE: at this commit it breaks the build outright.
-  # use_linker.cmake puts link_pool into the JOB_POOLS property and
-  # rust_crate.cmake then overwrites the property with "${JOB_POOLS};cargo=1"
-  # (an unset variable), so ninja stops with "unknown pool name 'link_pool'"
-  # (measured 2026-12-09). Upstream bug, worth reporting.
+    -DBUILD_TESTING=OFF \
+    -DLAGOM_LINK_POOL_SIZE=16
+  # The link pool needs 0010; without it ninja rejects build.ninja.
   cmake --build build
 
   _gates "$floor" "$cibase"
@@ -345,6 +385,10 @@ _gates() {
   fi
   grep -qx 'VCPKG_TARGET_TRIPLET:STRING=ppc64le-linux' "$b/CMakeCache.txt" ||
     _die "vcpkg triplet is not the static ppc64le-linux"
+  # OpenSSL came from the overlay, with assembly: linux-generic32 has no
+  # aesp8-ppc object at all.
+  ar t "$b/vcpkg_installed/ppc64le-linux/lib/libcrypto.a" | grep -q 'aesp8-ppc' ||
+    _die "the vendored libcrypto has no POWER assembly (linux-generic32 build?)"
 
   # 2. Every C and C++ compile carries the lane's -mcpu and nothing else
   #    picks a CPU. Assembly is exempt here (CMake gives it ASMFLAGS, not
