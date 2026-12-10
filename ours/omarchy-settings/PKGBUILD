@@ -144,8 +144,8 @@ source=("https://pkgs.omarchy.org/stable/${_upstream_arch}/${_srcpkg}"
 noextract=("${_srcpkg}")
 sha256sums=('f9626d25a57adfa1934e0dc5a296a29458be1ff62eee066f33ff27015344bc36'
             'SKIP'
-            'e0ae4c524fc79f7d6e1041ccd441e16e3949f89a593afd021a3eb4199df85a75'
-            'cbcc6612717a397801e9e1d748764c0b6e9c6adc0af0ce92dc91043ba6e94673')
+            '6186285e9e17448d2a332d9c01c5edfdb2ff41f1d6e9da18d2f3f334566afcf6'
+            '0e3509988770c58bcc5e95cd5d746191cbf68e0d05beecefebd559dab09e6392')
 
 _unpack() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "$1" \
@@ -251,8 +251,11 @@ package() {
     { echo "omarchy-settings: omarchy-tools.toml declares tools, so 1795441383 would wait forever" >&2; return 1; }
   # One manager per agent: mise's copies of what POWER ships as packages are
   # hidden, and Cursor's declaration needs the alias (no registry entry).
-  grep -qF '"pi", "basecamp", "hey-cli", "copilot", "grok", "qwen"' "${pkgdir}/etc/mise/conf.d/platform-ppc64le.toml" ||
-    { echo "omarchy-settings: platform-ppc64le.toml does not hide mise's copies of POWER's agent packages" >&2; return 1; }
+  grep -qF '"pi", "basecamp", "hey-cli", "copilot", "grok", "qwen",' "${pkgdir}/etc/mise/conf.d/platform-ppc64le.toml" &&
+    grep -qF '"uv", "playwright",' "${pkgdir}/etc/mise/conf.d/platform-ppc64le.toml" ||
+    { echo "omarchy-settings: platform-ppc64le.toml does not hide mise's copies of POWER's packages" >&2; return 1; }
+  ! grep -qE '^(uv|playwright) = ' "$_tools" ||
+    { echo "omarchy-settings: omarchy-tools-ppc64le.toml declares uv or playwright, whose shims shadow the packages" >&2; return 1; }
   grep -q "^cursor-agent = 'http:cursor-agent" "${pkgdir}/etc/mise/conf.d/platform-ppc64le.toml" ||
     { echo "omarchy-settings: the cursor-agent alias is gone, so its declaration has no backend" >&2; return 1; }
   local _p

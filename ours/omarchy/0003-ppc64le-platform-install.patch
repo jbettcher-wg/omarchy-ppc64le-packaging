@@ -1,13 +1,13 @@
 Subject: [PATCH] ppc64le platform: package lists, install helpers and migrations
 
-The ppc64le and ppc64le-power9 package lists (Chromium, POWERarm,
-fastppcx86 and sleeve, native tools), the packages POWER does not install
-and why, the image-target and pacman helpers, the install step that builds
-the mise shims of POWER's agent CLIs, and POWER's migrations; 4.6's
-agent-package migrations keep mise's copies on POWER, and its Chrome offer
-skips POWER.
+The ppc64le and ppc64le-power9 package lists (Chromium, POWERarm, fastppcx86
+and sleeve, native tools), the packages POWER does not install and why, the
+image-target and pacman helpers, the install step that builds the mise shims
+of POWER's agent CLIs, and POWER's migrations; 4.6's agent-package
+migrations keep mise's copies on POWER, its Chrome offer skips POWER, and
+its GPU memory migrations skip a machine with no managed boot loader.
 
-Generated from branch ppc64le-platform-4.6 at 58a24573c (v4.6.0 1b37ae97a9c2 plus the
+Generated from branch ppc64le-platform-4.6 at 78b685fa7 (v4.6.0 1b37ae97a9c2 plus the
 commits below that touch these paths), with:
 
     git diff v4.6.0..ppc64le-platform-4.6 -- install/ migrations/
@@ -28,6 +28,7 @@ commits below that touch these paths), with:
   f4fd07cd4 ppc64le: keep agent CLIs on mise under 4.6's packages
   a2f94b1af ppc64le: Chromium stays POWER's default browser
   46bacbe7c ppc64le: one manager per agent CLI, mise for those built nowhere for POWER
+  78b685fa7 GPU memory migrations: skip a machine with no managed boot loader
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr/share/omarchy", which lands them on the installed layout.
@@ -269,6 +270,23 @@ index 000000000..189b5ded0
 +# install did before 4.6, so Pi and the rest run from the first login.
 +omarchy-hw-ppc64le || exit 0
 +MISE_OFFLINE=true mise reshim --system
+diff --git a/migrations/1794855305.sh b/migrations/1794855305.sh
+index afd38db4b..31ce6364e 100644
+--- a/migrations/1794855305.sh
++++ b/migrations/1794855305.sh
+@@ -10,6 +10,12 @@ if [[ -e $done_marker ]]; then
+   exit 0
+ fi
+ 
++# The setting is a kernel parameter in a boot loader drop-in, so it needs a boot
++# loader Omarchy manages. Without one (POWER boots through petitboot) the
++# drop-in never reaches the kernel and the reboot it asks for changes nothing.
++backends=$(omarchy-boot-backend --managed 2>/dev/null || true)
++[[ -n $backends && $backends != "none" ]] || exit 0
++
+ sudo env PATH="$PATH" omarchy-apply-gpu-memory || exit 1
+ 
+ # No AMD GPU, or 16 GB or less where the kernel's default is as high.
 diff --git a/migrations/1794867648.sh b/migrations/1794867648.sh
 new file mode 100644
 index 000000000..cb220920a
@@ -326,6 +344,23 @@ index 9b002b7ca..29c147565 100644
    mise uninstall --all pi
    mise reshim
  fi
+diff --git a/migrations/1795354093.sh b/migrations/1795354093.sh
+index fe866ec09..377490e8b 100644
+--- a/migrations/1795354093.sh
++++ b/migrations/1795354093.sh
+@@ -10,6 +10,12 @@ if [[ -e $done_marker ]]; then
+   exit 0
+ fi
+ 
++# The setting is a kernel parameter in a boot loader drop-in, so it needs a boot
++# loader Omarchy manages. Without one (POWER boots through petitboot) the
++# drop-in never reaches the kernel and the reboot it asks for changes nothing.
++backends=$(omarchy-boot-backend --managed 2>/dev/null || true)
++[[ -n $backends && $backends != "none" ]] || exit 0
++
+ # Written before the parameters change and removed only after the rebuild:
+ # once they hold the new cap, they no longer show that a rebuild is owed, so a
+ # retry after a failed rebuild goes by this instead.
 diff --git a/migrations/1795441383.sh b/migrations/1795441383.sh
 index 1998294ff..c78ea2765 100644
 --- a/migrations/1795441383.sh

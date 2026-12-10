@@ -164,9 +164,9 @@ noextract=("${_srcpkg}")
 sha256sums=('1ff1aff29d8b2ea33c1267c6998f3192f44cddb3a04924469c4964942bae5091'
             'a29f7859a4e737cd691fbcb5da09d0c474ec094008f72e39925b64c54bf74aed'
             '46a884384a9fc4e4cf787e91a4db0c7b5fe691312b5c9ae04690915bc0d7743b'
-            '525f8ab127ff7ce640a845240f0f45b66740a2b9f02c7893c1bb8277bf8ea64d'
-            '1c5ebf7e2b991f7dc63cae6b73e331aac41ce20c6eddead3805f1584ddfff6f1'
-            '374729e20a883b4a9fa2c0698c3f62f81a68b28d080f1308e1a0b31c0554db0d')
+            '966ac1bffe40e3347c9b2777429de455309de10a7d2fdcd6a5ae50694f036ef0'
+            'bae66a93edd3cfc2d5e047b9e3128a2f96b53807795cc6bc7cb48bf14a490a1b'
+            'c8403c6e3fd96369a4acf7e01d443826f8013a07de83601b16fc30d0c7db03a8')
 
 _unpack() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "$1" \
@@ -330,6 +330,12 @@ package() {
     { echo "omarchy: pi-coding-agent is listed unavailable, but POWER builds it" >&2; return 1; }
   grep -qxF 'run_logged "$OMARCHY_INSTALL/user/mise-ppc64le.sh"' "${pkgdir}/usr/share/omarchy/install/user/all.sh" ||
     { echo "omarchy: install/user/all.sh does not build POWER's mise shims" >&2; return 1; }
+  # POWER boots through petitboot, so no boot loader Omarchy manages: the GPU
+  # memory migrations must not write a Limine drop-in and ask for a reboot.
+  for _m in 1794855305 1795354093; do
+    grep -qF '[[ -n $backends && $backends != "none" ]] || exit 0' "${pkgdir}/usr/share/omarchy/migrations/${_m}.sh" ||
+      { echo "omarchy: migration ${_m} would write a Limine drop-in on POWER" >&2; return 1; }
+  done
   # A wait in a POWER migration must be 75: 4.6's omarchy-migrate stops the
   # update on any other failure.
   local _m

@@ -8,7 +8,7 @@ the settings 4.6 dropped; platform-ppc64le.toml hides mise's copies of what
 POWER ships as packages, names the aqua overlay, keeps the aliases
 (cursor-agent's included) and sets POWERARM_HOSTSHELL.
 
-Generated from branch ppc64le-platform-4.6 at 58a24573c (v4.6.0 1b37ae97a9c2 plus the
+Generated from branch ppc64le-platform-4.6 at 78b685fa7 (v4.6.0 1b37ae97a9c2 plus the
 commits below that touch these paths), with:
 
     git diff v4.6.0..ppc64le-platform-4.6 -- etc/
@@ -18,13 +18,14 @@ commits below that touch these paths), with:
   06bb2a383 ppc64le: native agent shells, native bun, and host re-exec from a POWERarm guest
   f4fd07cd4 ppc64le: keep agent CLIs on mise under 4.6's packages
   46bacbe7c ppc64le: one manager per agent CLI, mise for those built nowhere for POWER
+  a0ed4d4b7 ppc64le: uv and playwright are packages on POWER, as upstream
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir", which lands them on the installed layout.
 
 diff --git a/etc/mise/conf.d/omarchy-tools-ppc64le.toml b/etc/mise/conf.d/omarchy-tools-ppc64le.toml
 new file mode 100644
-index 000000000..5cf4fcdae
+index 000000000..8851195cf
 --- /dev/null
 +++ b/etc/mise/conf.d/omarchy-tools-ppc64le.toml
 @@ -0,0 +1,50 @@
@@ -36,9 +37,11 @@ index 000000000..5cf4fcdae
 +# aqua overlay and platforms_linux_powerpc64_* keys pick them), npm ones run
 +# natively on Node, and auto_update keeps them current as 4.5 did. These are
 +# 4.5's declarations, kept here, minus what POWER now ships as a package
-+# (pi, crush, gh, basecamp, hey-cli, copilot, grok, mcode, qwen; disabled in
-+# platform-ppc64le.toml) and what 4.6 retires to the user's own config (node,
-+# ghui, command-code, kiro-cli; migration 1795441383 moves a copy in use).
++# (pi, crush, gh, basecamp, hey-cli, copilot, grok, mcode, qwen, uv and
++# playwright, whose packages are uv and playwright-cli, as upstream; disabled
++# in platform-ppc64le.toml) and what 4.6 retires to the user's own config
++# (node, ghui, command-code, kiro-cli; migration 1795441383 moves a copy in
++# use).
 +#
 +# Not named omarchy-tools.toml: migrations 1795441383 and 1795318856 wait
 +# until that file declares nothing, and omarchy-mise-default-tools lists only
@@ -71,8 +74,6 @@ index 000000000..5cf4fcdae
 +oh-my-pi = { version = "latest", lazy = true, auto_update = "4h", minimum_release_age = "0s", platforms_linux_powerpc64_asset_pattern = "omp-linux-arm64" }
 +opencode = { version = "latest", lazy = true, auto_update = "4h", minimum_release_age = "0s" }
 +ori = { version = "latest", lazy = true, minimum_release_age = "0s" }
-+playwright = { version = "latest", lazy = true, minimum_release_age = "0s" }
-+uv = { version = "latest", lazy = true, minimum_release_age = "0s" }
 +# Omarchy declared these under npm: keys, launchers for x64/arm64-only
 +# binaries; POWER declares their arm64 releases instead (platform-ppc64le.toml
 +# disables the npm keys).
@@ -80,10 +81,10 @@ index 000000000..5cf4fcdae
 +"http:freebuff" = { version = "latest", lazy = true, auto_update = "4h", lazy_bins = ["freebuff"], minimum_release_age = "0s", url = "https://www.codebuff.com/api/releases/download/{{ version }}/freebuff-linux-arm64.tar.gz", version_list_url = "https://registry.npmjs.org/freebuff/latest", version_json_path = ".version" }
 diff --git a/etc/mise/conf.d/platform-ppc64le.toml b/etc/mise/conf.d/platform-ppc64le.toml
 new file mode 100644
-index 000000000..39c1a95fc
+index 000000000..6fa8cd9a8
 --- /dev/null
 +++ b/etc/mise/conf.d/platform-ppc64le.toml
-@@ -0,0 +1,54 @@
+@@ -0,0 +1,55 @@
 +# Omarchy on POWER (ppc64le and ppc64le-power9). Ship this file only on POWER:
 +# its tool aliases change backends, which would be wrong on x86 or arm.
 +#
@@ -96,20 +97,21 @@ index 000000000..39c1a95fc
 +# The distribution packages these for POWER. Keep mise's copies, and their
 +# shims, out of PATH so the /usr/bin builds win (`mise reshim --system` after a
 +# change, or old shims stay). A copy mise already installed stays on disk; it
-+# is only hidden. gh, crush, bun, pi, basecamp, hey-cli, mcode and qwen are
-+# built natively here; copilot and grok are POWERarm packages. mise could not
++# is only hidden. gh, crush, bun, pi, basecamp, hey-cli, mcode, qwen and uv
++# are built natively here, playwright is the playwright-cli package, as
++# upstream; copilot and grok are POWERarm packages. mise could not
 +# install copilot, grok or qwen on .24 (empty or partial install directories).
 +# A tool installed but declared nowhere would keep a shim that fails ahead of
 +# /usr/bin, which is why the 4.6 packages' former mise keys are listed too.
 +# npm:@kilocode/cli and npm:freebuff are npm launchers for x64/arm64-only
 +# binaries, replaced by the arm64 entries in omarchy-tools-ppc64le.toml.
 +disable_tools = ["gh", "crush", "bun", "pi", "basecamp", "hey-cli", "copilot", "grok", "qwen",
-+                 "npm:@minimax-ai/code", "npm:@kilocode/cli", "npm:freebuff"]
++                 "uv", "playwright", "npm:@minimax-ai/code", "npm:@kilocode/cli", "npm:freebuff"]
 +
 +# aqua recipes for claude, codex, copilot, antigravity-cli, ori, pi, hunk and
 +# opencode with powerpc64 mapped to their linux/arm64 asset; POWERarm runs those
 +# through binfmt_misc. uv's recipe there fetches astral's native ppc64le build,
-+# which the stock recipe never names. Only the packages listed there are
++# which the stock recipe never names (unused while uv is disabled above). Only the packages listed there are
 +# overridden; every other aqua tool keeps mise's bundled recipe. (node needs no
 +# entry: the distribution's mise maps POWER to nodejs.org's linux-ppc64le.)
 +aqua.registries = ["file:///usr/share/omarchy/default/mise/aqua-powerpc64.yaml"]
