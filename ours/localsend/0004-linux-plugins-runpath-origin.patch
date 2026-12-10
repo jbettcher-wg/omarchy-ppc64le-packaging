@@ -5,7 +5,7 @@ Class:   UPSTREAMABLE FIX (to Flutter's Linux app template,
          packages/flutter_tools/templates/app/linux.tmpl/CMakeLists.txt.tmpl,
          which LocalSend's app/linux/CMakeLists.txt is generated from; every
          Flutter Linux app with plugins has it).
-Applies: localsend v1.18.2 (patch -p1 from the repository root), after 0003.
+Applies: localsend v1.19.0 (patch -p1 from the repository root), after 0003.
 Fixes:   the bundle's plugin libraries are copied with install(FILES), so
          they keep CMake's build RUNPATH: the absolute
          <build tree>/app/linux/flutter/ephemeral directory. Measured on the
@@ -33,6 +33,6 @@ Fixes:   the bundle's plugin libraries are copied with install(FILES), so
 +    INSTALL_RPATH "$ORIGIN")
 +endforeach(plugin)
 +
- 
- # === Installation ===
- # By default, "installing" just makes a relocatable bundle in the build
+ # tray_manager 0.5.x calls deprecated Ayatana APIs, causing Linux builds
+ # to fail because deprecation warnings are treated as errors.
+ # TODO: Remove after upgrading to tray_manager >= 0.7.0 (requires Flutter >= 3.47),

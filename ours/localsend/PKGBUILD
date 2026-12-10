@@ -1,6 +1,6 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 #
-# LocalSend 1.18.2 for ppc64le (POWER8+, little-endian, ELFv2, glibc): the
+# LocalSend 1.19.0 for ppc64le (POWER8+, little-endian, ELFv2, glibc): the
 # open-source AirDrop alternative, a Flutter UI over a Rust core, built from
 # source with this distribution's flutter, flutter-engine and dart.
 #
@@ -8,6 +8,23 @@
 # `localsend` 1.18.2-2 source recipe (same tarball, same sha256; same
 # /usr/lib/localsend + /usr/bin/localsend layout) and nixpkgs'
 # pkgs/by-name/lo/localsend (the cargokit bypass).
+#
+# The version is Omarchy's stable channel (pkgs.omarchy.org/stable localsend
+# 1.19.0-1; omacom/omarchy-pkgs pkgbuilds/localsend at 830b5c98). That recipe
+# is AUR-derived and builds with fvm, which downloads Google's x86_64/arm64
+# Flutter SDK, and it also ships localsend-cli and server; this one builds
+# with the system flutter and ships the app only. pkgrel 1.1 sorts above
+# their 1.
+#
+# 1.19.0, checked 2026-12-09: .fvmrc pins Flutter 3.41.9 and pubspec.lock's
+# sdks need Dart >=3.11.0 and Flutter >=3.41.0, which our flutter is.
+# 0002, 0003 and 0005 apply unchanged at fuzz 0; 0004 was regenerated
+# because upstream added a block after the include() its hunk anchors on
+# (same change). open_file replaces open_dir, and system_date_time_format is
+# a new Linux plugin; both link GTK only. Cargo.lock moved rustls and
+# rustls-webpki by patch releases; ring stays 0.17.14. The new
+# software-rendering fallback in my_application.cc sets
+# FLUTTER_LINUX_RENDERER, which our flutter-engine reads.
 #
 # Seven things about this build are worth knowing before changing it.
 #
@@ -77,6 +94,9 @@
 # Kept from the AUR recipe: CXXFLAGS -Wno-error=deprecated-declarations
 # (tray_manager 0.5.3 calls app_indicator_new(), deprecated in
 # libayatana-appindicator 0.6.0, and plugins build with -Wall -Werror).
+# From 1.19.0 upstream's app/linux/CMakeLists.txt sets the same flag on
+# tray_manager_plugin itself, so this one is redundant; drop it once a
+# 1.19.0 build has shown the plugin compiles without it.
 # Not carried over: the AUR also ships the workspace's localsend-cli and
 # server binaries; this package is the app.
 #
@@ -84,8 +104,8 @@
 # rust is rebuilt (the bundle carries the engine library and code they made).
 
 pkgname=localsend
-pkgver=1.18.2
-pkgrel=2
+pkgver=1.19.0
+pkgrel=1.1
 pkgdesc='An open source cross-platform alternative to AirDrop'
 arch=('powerpc64le')
 url='https://localsend.org'
@@ -120,7 +140,8 @@ _soname_pkg() {
 # ELF needs (the map's packages), then what is loaded or run without a
 # NEEDED entry: rustls-platform-verifier reads the system CA store;
 # path_provider_linux runs xdg-user-dir (default Downloads folder);
-# url_launcher and open_dir run xdg-open and dbus-send; the .desktop icon.
+# url_launcher and open_file run xdg-open, and opening a folder runs
+# dbus-send (FileManager1.ShowItems); the .desktop icon.
 depends=(
   at-spi2-core cairo fontconfig gdk-pixbuf2 glib2 glibc gtk3 harfbuzz
   libayatana-appindicator libdbusmenu-glib libepoxy libgcc libstdc++ pango zlib
@@ -155,10 +176,10 @@ source=("$pkgname-$pkgver.tar.gz::https://github.com/localsend/localsend/archive
         0004-linux-plugins-runpath-origin.patch
         0005-server-start-retry.patch
         isa30-attribute.py)
-sha256sums=('4425dfcf2e016d6540ea44941deb4ba6568201cc47d7f08753606e6e4b2769cd'
+sha256sums=('2906534b592685b98692d934805dbedd8158d62eec9931874250a010bfffa79b'
             'b88ec8db6f98252b36a661b5821d9992947e4d555730607cd302ee439841e6a5'
             '5efc6922b10eedd9b071fbfdcd31c4686d1ba8fb61dee61d88033cbfadbc2364'
-            '4275eb49b82b4eb10c05d1c482987b3f1e3a31dffbb6c12bce319f67415b7fab'
+            '51c7e2e3c972a313acca45ae09b4d02430db2a38c5bff417476f5de266513ba6'
             '3b957461577bad2f34849b054776fba1407a42b813783722c22eda51abdd1d5a'
             'f38059bccfcca8c4d0a1a747b518015702ef5b16ecf835b029ecf7f2b1fd4d4e')
 
