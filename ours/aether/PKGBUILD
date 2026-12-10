@@ -3,8 +3,8 @@
 # Omarchy's theming tool, built from source.
 #
 # Version and metadata follow Omarchy's own recipe, omacom/omarchy-pkgs
-# pkgbuilds/aether at a1ad25bbae61 (4.32.0-2, the stable channel's build; its
-# -2 is a cache-mismatch rebuild with no recipe change).  Like the AUR recipe
+# pkgbuilds/aether at dd048268 (4.33.0-1, the stable channel's build).
+# pkgrel 1.1 sorts above their 1.  Like the AUR recipe
 # (aur/aether) it started from, that recipe is a prebuilt-binary repackage: it
 # downloads aether-linux-amd64 or aether-linux-arm64 from the GitHub release
 # and installs it, with the source tarball present only to supply the .desktop
@@ -63,6 +63,9 @@
 # Re-checked at 4.32.0: go.mod moved to Wails v2.16.0, whose tag assembly in
 # pkg/commands/build/base.go is unchanged from v2.11.0, and upstream's release
 # workflow still builds with `-tags webkit2_41 -ldflags -X aether/cli.Version`.
+# Re-checked at 4.33.0: package.json, package-lock.json, go.mod, the Makefile
+# and the release workflow are byte-identical to 4.32.0; only app code
+# changed, and the lockfile still resolves lightningcss 1.32.0 and 1.33.0.
 #
 # The binary assertions (version injected, desktop backend linked) run in
 # package(), not check(): bq runs makepkg --nocheck, so check() never runs on
@@ -77,8 +80,8 @@
 # not.
 
 pkgname=aether
-pkgver=4.32.0
-pkgrel=1
+pkgver=4.33.0
+pkgrel=1.1
 pkgdesc='Desktop theming application - extract colors from wallpapers and apply cohesive themes'
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url='https://github.com/omacom/aether'
@@ -94,7 +97,7 @@ _lightningcss_vers=(1.32.0 1.33.0)
 source=("aether-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
         "lightningcss-${_lightningcss_vers[0]}.tar.gz::https://github.com/parcel-bundler/lightningcss/archive/refs/tags/v${_lightningcss_vers[0]}.tar.gz"
         "lightningcss-${_lightningcss_vers[1]}.tar.gz::https://github.com/parcel-bundler/lightningcss/archive/refs/tags/v${_lightningcss_vers[1]}.tar.gz")
-sha256sums=('3234e5138a46699f8f47330ba582244d5063c8356ffaae1458323e4dda02be82'
+sha256sums=('0063835c6c7b8d5325d2e002c1bbf4bf5c3d5a4a3df93538423f0617c62bb9cf'
             'ca67b9ba532d439f5f91d23debfc2543d6decac130ee88bc4c66202fc7173ad9'
             '3197aa5188b66d0d1e5026cbc8b65c4c0c53fdc949f9ed497fe75df2d13f722a')
 
@@ -221,9 +224,9 @@ package() {
   install -Dm644 assets/aether-icon-512.png \
     "${pkgdir}/usr/share/icons/hicolor/512x512/apps/aether.png"
   install -Dm644 README.md "${pkgdir}/usr/share/doc/aether/README.md"
-  # No licence file to install: upstream declares MIT in package metadata but
-  # ships no LICENSE in the repository, and the AUR recipe installs none
-  # either.  Recorded here rather than silently skipped.
+  # 4.33.0 is the first release with a LICENSE file (MIT).  Omarchy's recipe
+  # does not install it; MIT asks for the notice to travel with copies.
+  install -Dm644 LICENSE "${pkgdir}/usr/share/licenses/aether/LICENSE"
 
   # Fail the build if any shipped ELF records a build-tree path
   # (tools/elf-pathguard.sh -- house policy, applied to every recipe here).
