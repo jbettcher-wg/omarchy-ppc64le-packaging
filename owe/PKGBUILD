@@ -1,24 +1,24 @@
-# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
-# Upstream maintainer: owe contributors
-#
-# OWE, Omarchy's wallpaper engine (mp4, gif, stills). Omarchy 4.5's migration
-# 1789764927 installs owe and owe-lockfeed with omarchy-pkg-add and then uses
-# /usr/share/owe/10-owe-sync and the owed.service user unit this package
-# ships. Taken from upstream's own recipe (github.com/omacom/omarchy-pkgs,
-# pkgbuilds/owe at 68465f1f648d, which has the same PKGBUILD as fd9f543f), with
-# its pacman hook and restart helper; the version is Omarchy's stable channel
-# (pkgs.omarchy.org/stable owe 0.2.14-1). omarchy-pkgs HEAD is at 0.2.15.
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/owe at 158e292e,
+# the version in Omarchy's stable channel (0.2.20-2), with its pacman hook and
+# restart helper. OWE is Omarchy's wallpaper engine (mp4, gif, stills).
 #
 # ppc64le: powerpc64le added to arch=(), nothing else. Plain C11 over
-# wayland/EGL/mpv/ffmpeg; the vendored yyjson only picks its unaligned-access
-# and endianness paths from predefined macros and has generic fallbacks. The
-# intel-media-driver optdepend is Intel's x86-only VAAPI driver and does not
-# exist on POWER; it is left as upstream wrote it, since an optdepend that
-# cannot be installed costs nothing.
+# wayland/EGL/mpv/ffmpeg with no architecture checks of its own; the vendored
+# yyjson picks its unaligned-access and endianness paths from predefined
+# macros and has generic fallbacks. The intel-media-driver optdepend is
+# Intel's x86-only VA-API driver and does not exist on POWER; as an optdepend
+# it costs nothing. pkgrel 2.1 sorts above their 2.
+#
+# The old recipe's package() assertions (owed.service ExecStart and
+# 10-owe-sync) are dropped: they were not ppc64le changes. Both still hold for
+# 0.2.20 (the unit's ExecStart becomes `exec /usr/bin/owed --prepare-intro`).
+#
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# Upstream maintainer: owe contributors
 
 pkgname=owe
-pkgver=0.2.14
-pkgrel=1
+pkgver=0.2.20
+pkgrel=2.1
 pkgdesc="High-performance wallpaper engine for Omarchy (mp4, gif, stills)"
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url="https://github.com/omacom/owe"
@@ -31,9 +31,7 @@ optdepends=('intel-media-driver: VAAPI hardware decode on Intel GPUs'
 source=("$pkgname-$pkgver.tar.gz::https://github.com/omacom/owe/archive/refs/tags/v$pkgver.tar.gz"
         '90-owe-restart.hook'
         'package-restart')
-sha256sums=('8b939fee65ae16e22b287f80da64c4a40c212c060848b21cb65dd6d81d75fe1f'
-            'aee4a08132f0528575d3b7364defc070b8af1648cc48559238ba089c09504b62'
-            'ef1fc780425343623c4a4ddd36cc58cd89ba8a71c528641f4b421db834a349cd')
+sha256sums=('25ea34e1f7655d091fdb903eb1f850119979f0c2bbeca3938af2ad888373d683' 'aee4a08132f0528575d3b7364defc070b8af1648cc48559238ba089c09504b62' 'ef1fc780425343623c4a4ddd36cc58cd89ba8a71c528641f4b421db834a349cd')
 
 build() {
   meson setup build "$srcdir/owe-$pkgver" -Dbuildtype=release -Dprefix=/usr
@@ -64,9 +62,4 @@ package() {
   install -Dm755 "$srcdir/owe-$pkgver/hooks/owe-idle" "$pkgdir/usr/bin/owe-idle"
   install -Dm644 "$srcdir/owe-$pkgver/hooks/theme-set.d/10-owe-sync" "$pkgdir/usr/share/owe/10-owe-sync"
   install -Dm644 "$srcdir/owe-$pkgver/config/config.toml" "$pkgdir/usr/share/doc/$pkgname/config.toml.example"
-
-  # The migration runs these two paths; fail the build rather than ship a
-  # package it cannot use.
-  grep -q '^ExecStart=.*/usr/bin/owed ' "$pkgdir/usr/lib/systemd/user/owed.service"
-  test -s "$pkgdir/usr/share/owe/10-owe-sync"
 }

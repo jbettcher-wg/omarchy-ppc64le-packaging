@@ -1,8 +1,18 @@
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/gliff at
+# fc149a6b, the version in Omarchy's stable channel (0.5.0-1).
+#
+# ppc64le: powerpc64le added to arch=(), nothing else. Rust; gliff-sw's AVX2
+# colour conversion is behind cfg(target_arch = "x86_64") with a scalar path,
+# and openh264-sys2 is still 0.9.8, the version 0.4.3 already built here (its
+# x86 kernels need nasm, which makedepends_x86_64 keeps to x86_64). The
+# intel-media-driver optdepend does not exist on POWER and costs nothing as an
+# optdepend. pkgrel 1.1 sorts above their 1.
+#
 # Maintainer: Kevin McConnell <kevin@37signals.com>
 
 pkgname=gliff
-pkgver=0.4.3
-pkgrel=1
+pkgver=0.5.0
+pkgrel=1.1
 pkgdesc='Hyprland remote desktop over SSH (GPU H.264, 4:4:4)'
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url='https://github.com/omacom/gliff'
@@ -34,7 +44,7 @@ optdepends=('vulkan-radeon: Vulkan compute on AMD'
             'libva-utils: vainfo for debugging'
             'vulkan-validation-layers: driver call validation for development')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('e63bfd8cccf5847e82ea3527d35662328fa336a42b11d2dbe1f98d94af6776c1')
+sha256sums=('63523b121625d00022444d519d957c28eed4b6cccde023e714308d0eab388c44')
 
 prepare() {
   cd "$pkgname-$pkgver"
