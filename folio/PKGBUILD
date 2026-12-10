@@ -7,6 +7,14 @@
 # libarchive and glib2, no architecture-specific code; its plugins are shell
 # scripts. pkgrel 1.1 sorts above their 1.
 #
+# 0001 (ours): folio 0.8.4's tests use QDragEnterEvent/QDragMoveEvent
+# QPointF constructors that are new in Qt 6.12; our Qt is 6.11.2 (Arch has
+# 6.12.1), and the tests are part of `all`. The app itself builds on 6.11.
+# With the patch, 92 of 93 test functions pass there (offscreen,
+# 2026-12-10). fileTileZoomDragHotspotAndDropAction does not: on 6.11 the
+# drag picture taken after a zoom while hovered keeps its old size, which is
+# cosmetic. Drop the patch when our Qt reaches 6.12, and recheck that test.
+#
 # Upstream builds with CMake through bin/build (configure as Release, then
 # cmake --build -j$(nproc)). CMake reads makepkg's CFLAGS/CXXFLAGS/LDFLAGS
 # from the environment, so the hardening flags and the baseline pool's
@@ -52,8 +60,15 @@ optdepends=(
 )
 makedepends=('cmake' 'gcc' 'make')
 checkdepends=('jq' 'poppler')
-source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('1753f5823047d28c237787dbb669bfacd5c88385e634266535d1e345c72ce045')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        0001-tests-build-drag-events-against-Qt-6.11.patch)
+sha256sums=('1753f5823047d28c237787dbb669bfacd5c88385e634266535d1e345c72ce045'
+            '73c1aa212345f766580a0d377d7be70dc31da1f62fe90539b1317b0ed59b3716')
+
+prepare() {
+  cd "$srcdir/$pkgname-$pkgver"
+  patch -Np1 -i ../0001-tests-build-drag-events-against-Qt-6.11.patch
+}
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"
