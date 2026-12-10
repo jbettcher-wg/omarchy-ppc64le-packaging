@@ -1,34 +1,53 @@
 # Maintainer: Jordan Bettcher <thebettcher@gmail.com>
 #
-# Recipes for vendor desktop apps that publish arm64 builds but none for
-# ppc64le, and powerarm-app, which builds them on each machine. The vendors'
-# terms do not let anyone else share the apps, so this package holds only the
-# recipes, never the apps. powerarm-desktop-libs holds the libraries they need.
+# Recipes for vendor apps that publish arm64 builds but none for ppc64le, and
+# powerarm-app, which builds them on each machine. The vendors' terms do not
+# let anyone else share the apps, so this package holds only the recipes, never
+# the apps. powerarm-desktop-libs holds the libraries the desktop apps need.
+#
+# Two kinds: the desktop apps (VS Code, Chrome, Cursor, ChatGPT), and from
+# 20261209 the closed agent CLIs Omarchy 4.6 packages (Claude Code, Copilot,
+# Cursor Agent, Antigravity, Muse, Devin, Amp). The CLIs need only POWERarm
+# and its guest root. On POWER, mise stays the manager for agent CLIs, so of
+# these only Copilot is the default way in (mise cannot install it here); the
+# others are for anyone who asks for the package by name.
 #
 # The versions, links and checksums follow Omarchy's own recipes
-# (github.com/omacom/omarchy-pkgs, MIT), kept unchanged in omarchy/. To update,
-# run sync-omarchy.py. It stops if anything but a version, checksum or
-# Cursor's commit has changed there, or if an app needs something new. Then
-# build and publish this package.
+# (github.com/omacom/omarchy-pkgs, MIT), kept unchanged in omarchy/. To update
+# a desktop app, run sync-omarchy.py. It stops if anything but a version,
+# checksum or Cursor's commit has changed there, or if an app needs something
+# new. Then build and publish this package. sync-omarchy.py does not know the
+# CLIs yet (no .deb, other checksum kinds, versions with letters): bump those
+# by hand from the copy in omarchy/ until it does.
 
 pkgname=powerarm-apps
-pkgver=20261205
+pkgver=20261209
 pkgrel=1
-pkgdesc='Recipes and build tool for vendor desktop apps under POWERarm'
+pkgdesc='Recipes and build tool for vendor apps and agent CLIs under POWERarm'
 arch=('powerpc64le')
 url='https://github.com/jbettcher-wg/POWERarm'
 license=('MIT')
 # Not powerarm-desktop-libs: every Omarchy install gets this package, and the
 # libraries are large. Each app depends on them, so they come with the first app.
 depends=('bash' 'curl' 'fakeroot' 'file' 'libarchive' 'pacman' 'sudo')
-_apps=(visual-studio-code-bin google-chrome cursor-bin openai-codex-desktop)
+_apps=(visual-studio-code-bin google-chrome cursor-bin openai-codex-desktop
+       claude-code github-copilot-cli cursor-cli antigravity-cli muse-code devin-cli amp-cli)
 source=('powerarm-app'
         'visual-studio-code-bin.PKGBUILD' 'visual-studio-code-bin.sh'
         'google-chrome.PKGBUILD' 'google-chrome-stable.sh' 'eula_text.html'
         'cursor-bin.PKGBUILD'
-        'openai-codex-desktop.PKGBUILD' 'chatgpt-launcher.sh')
+        'openai-codex-desktop.PKGBUILD' 'chatgpt-launcher.sh'
+        'claude-code.PKGBUILD' 'claude-code-LICENSE.md'
+        'github-copilot-cli.PKGBUILD'
+        'cursor-cli.PKGBUILD' 'Cursor-TOS'
+        'antigravity-cli.PKGBUILD' 'antigravity-cli-TERMS'
+        'muse-code.PKGBUILD' 'Meta-Model-API-Terms'
+        'devin-cli.PKGBUILD' 'Cognition-Platform-Terms'
+        'amp-cli.PKGBUILD' 'amp-cli-TERMS')
 # All local, and committed with this recipe
-sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP')
+sha256sums=('SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+            'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP' 'SKIP'
+            'SKIP' 'SKIP' 'SKIP' 'SKIP')
 
 build() {
   # Every file a recipe lists must be here and match its checksum, or the app
