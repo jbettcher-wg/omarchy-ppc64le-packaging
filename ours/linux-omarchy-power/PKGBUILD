@@ -9,6 +9,14 @@
 # hand-maintained working tree in ~/Development and kept the config nowhere
 # at all.  Everything the kernel is made of is now a tracked file in this
 # directory.
+#
+# Renamed at 7.3.8-2 from linux-omarchy / linux-omarchy-64k (README.md, "The
+# name").  Upstream Omarchy's own x86 kernel is called linux-omarchy, and its
+# migrations ask `omarchy-pkg-present linux-omarchy` before installing modules
+# that exist only for that kernel.  So these packages replace and conflict with
+# the old names but never provide them: pacman -Q resolves provides, and a
+# provide would make those checks match again.  retire-old-name finishes the
+# move on a machine that had the old package (its comments say what it does).
 
 # ppc64le: which MMU page size to build (see README.md):
 #   4k   the desktop kernel -- what .24 boots, what the ISO ships
@@ -24,7 +32,9 @@ _kernver=7.3.8
 
 case "$_pagesize" in
   4k)
-    pkgbase=linux-omarchy
+    pkgbase=linux-omarchy-power
+    # The name every package of this pkgbase had before 7.3.8-2.
+    _oldbase=linux-omarchy
     _config=config.4k
     pkgver=$_kernver
     # api-headers only ships from the 4K build: it provides/conflicts
@@ -32,7 +42,8 @@ case "$_pagesize" in
     _extra=(headers api-headers)
     ;;
   64k)
-    pkgbase=linux-omarchy-64k
+    pkgbase=linux-omarchy-power-64k
+    _oldbase=linux-omarchy-64k
     _config=config.64k
     # CONFIG_LOCALVERSION="-64k" makes kernelrelease 7.3.8-64k; pacman has
     # no '-' in pkgver, hence the underscore.  prepare() asserts the two
@@ -51,7 +62,8 @@ for _p in "${_extra[@]}"; do pkgname+=("$pkgbase-$_p"); done
 # the 4K package had already reached 7.2.2-21 under the old flow and
 # repo-publish.sh refuses a same-version rebuild with different contents.
 # Bump it for every change to this directory -- README.md, "Versioning".
-pkgrel=1
+# 2: the rename, nothing else; the old names' last build was 7.3.8-1.
+pkgrel=2
 pkgdesc='Upstream Linux'
 url='https://www.kernel.org/'
 arch=(powerpc64le)
@@ -106,7 +118,7 @@ source=("https://cdn.kernel.org/pub/linux/kernel/v${_kernver%%.*}.x/linux-$_kern
         0007-powerpc-mm-do-not-grow-max_pfn-for-ZONE_DEVICE.patch
         0008-powerpc-rust-support.patch
         0009-drm-amdkfd-map-gpu-numa-node-to-cpu-proximity-domain.patch
-        # 0010 matters here because linux-omarchy-64k is a 64K kernel: a GPU
+        # 0010 matters here because linux-omarchy-power-64k is a 64K kernel: a GPU
         # VM mapping starting at a 4K boundary inside a 64K page gets PTEs
         # pointing at the wrong data, and the contiguity scan can run past
         # the requested range into the neighbouring mapping.  Nothing to do
@@ -126,7 +138,10 @@ source=("https://cdn.kernel.org/pub/linux/kernel/v${_kernver%%.*}.x/linux-$_kern
         # Both configs are listed whatever _pagesize is, so the sums below
         # are one fixed list and the two builds share a source cache.
         config.4k
-        config.64k)
+        config.64k
+        # The upgrade from the old package names; prepare() runs its tests.
+        retire-old-name
+        test-retire-old-name.sh)
 sha256sums=('92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec'
             '966e5fe6696603044769a3b7781e084aacb262faf7b32c57016504e865989f08'
             '598c846855ed395f496266a022cc8c3ae95143562f152344269932a5e1945356'
@@ -138,7 +153,9 @@ sha256sums=('92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec'
             '7a8f8d3de7e95af5bf8761a0a361b25883190c03e7694f561f01fc9d5de0bdf8'
             '4ebbd5dc31946298b69c1790bf8d31be12a10c9a3778e2fcc5c3a08d98d0f27b'
             '1a12ba024459e7fa1f69a1adf3699a11b14cb8b2c0efbbbf30392d923d4b3502'
-            '60ca2d8e624910fa535fe7600dbf68d4634d636aead874bee959ae0ac1ba0abd')
+            '60ca2d8e624910fa535fe7600dbf68d4634d636aead874bee959ae0ac1ba0abd'
+            '9e56bfc3ccfa62b4170e4ee86655adcb40a84fa0e9cd74455cc0dbb26aaedacb'
+            'c7b0cf6395cee69e023189fb9b3a4ce0462519c78a58f30495d43ce339c729e1')
 
 # Reproducible-ish build stamps.  The old flow inherited whatever the shell
 # had; name them so two builds of the same pkgrel differ only by timestamp.
@@ -147,6 +164,10 @@ export KBUILD_BUILD_USER=$pkgbase
 export KBUILD_BUILD_TIMESTAMP="$(date -Ru${SOURCE_DATE_EPOCH:+d @$SOURCE_DATE_EPOCH})"
 
 prepare() {
+  # bq builds with --nocheck, so the upgrade script's tests run here, where a
+  # failure stops the build before the long part.
+  bash "$srcdir/test-retire-old-name.sh" "$srcdir/retire-old-name"
+
   cd "linux-$_kernver"
 
   local src
@@ -234,6 +255,10 @@ build() {
 
 _package() {
   pkgdesc="The $pkgdesc kernel and modules"
+  # The rename (header comment): take over the old package on -Syu, and never
+  # provide its name.
+  replaces=("$_oldbase")
+  conflicts=("$_oldbase")
 
   cd "linux-$_kernver"
   local kernver="$(<version)"
@@ -244,9 +269,35 @@ _package() {
   install -Dm644 "$(make -s image_name)" "$modulesdir/vmlinuz"
 
   # mkinitcpio's pacman hook reads this file to decide what to call the
-  # kernel: it is what produces /boot/vmlinuz-linux-omarchy and the matching
-  # initramfs, which is what p9-petitboot-entry writes boot entries for.
+  # kernel: it is what produces /boot/vmlinuz-linux-omarchy-power and the
+  # matching initramfs, which is what omarchy-petitboot-entry writes boot
+  # entries for.
   echo "$pkgbase" > "$modulesdir/pkgbase"
+
+  # Finishing the rename on a machine that had $_oldbase. Numbered after
+  # mkinitcpio's 90 (the new /boot files exist) and the petitboot generators'
+  # 95 (grub.cfg names them), because it removes the old ones only when
+  # nothing in /boot names them any more.
+  echo "Installing the $_oldbase upgrade hook..."
+  install -Dm755 "$srcdir/retire-old-name" \
+    "$pkgdir/usr/share/libalpm/scripts/$pkgbase-retire-old-name"
+  install -Dm644 /dev/stdin "$pkgdir/usr/share/libalpm/hooks/96-$pkgbase-retire-old-name.hook" <<EOF
+[Trigger]
+Type = Package
+Operation = Remove
+Target = $_oldbase
+
+[Trigger]
+Type = Path
+Operation = Install
+Operation = Upgrade
+Target = usr/lib/modules/*/vmlinuz
+
+[Action]
+Description = Retiring the boot files of $_oldbase, now $pkgbase...
+When = PostTransaction
+Exec = /usr/share/libalpm/scripts/$pkgbase-retire-old-name $_oldbase $pkgbase
+EOF
 
   echo "Installing modules..."
   make INSTALL_MOD_PATH="$pkgdir/usr" INSTALL_MOD_STRIP=1 \
@@ -269,7 +320,7 @@ _package() {
   # modconf hook copies modprobe.d into the initramfs, so it holds there too.
   echo "Installing modprobe.d nouveau blacklist..."
   install -Dm644 /dev/stdin "$pkgdir/usr/lib/modprobe.d/$pkgbase-nvidia.conf" <<'EOF'
-# Installed by the linux-omarchy kernel package.
+# Installed by the linux-omarchy-power kernel packages.
 #
 # nova-core (Rust, GSP) and nouveau both claim NVIDIA GPUs; only one can bind.
 # nova-core is the default on this kernel. It boots the GPU's GSP firmware but
@@ -291,6 +342,8 @@ _package-headers() {
   # pacman still prefers a real package named linux-headers where a repo has
   # one; bq's stage-deps takes our pool's provider first.
   provides=("linux-headers=$_kernver")
+  replaces=("$_oldbase-headers")
+  conflicts=("$_oldbase-headers")
 
   cd "linux-$_kernver"
   local builddir="$pkgdir/usr/lib/modules/$(<version)/build"
@@ -321,7 +374,8 @@ _package-headers() {
 _package-api-headers() {
   pkgdesc="Kernel headers sanitized for use in userspace"
   provides=(linux-api-headers="$pkgver")
-  conflicts=(linux-api-headers)
+  replaces=("$_oldbase-api-headers")
+  conflicts=(linux-api-headers "$_oldbase-api-headers")
 
   cd "linux-$_kernver"
   make headers_install INSTALL_HDR_PATH="$pkgdir/usr"

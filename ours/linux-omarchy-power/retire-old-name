@@ -1,0 +1,154 @@
+#!/bin/bash
+#
+# retire-old-name OLD NEW: finish moving a machine from kernel package OLD to
+# NEW (linux-omarchy -> linux-omarchy-power, linux-omarchy-64k ->
+# linux-omarchy-power-64k). A pacman hook runs it after every kernel
+# transaction; it does nothing once the old name's traces are gone.
+#
+# pacman swaps the packages (replaces=), and mkinitcpio's hook writes
+# /boot/vmlinuz-NEW and /boot/initramfs-NEW.img. Three things are left over:
+#
+#  1. The boot entry defaults still name OLD: DEFAULT_KERNEL in
+#     /etc/default/omarchy-petitboot-entry (omarchy-ppc64le-boot) and
+#     OMP_DEFAULT_KERNEL in /etc/default/petitboot-entry (written by
+#     omp-install). That kernel is first in grub.cfg, and so it is what
+#     petitboot and GRUB boot. A name that matches nothing leaves the order to
+#     the glob, and 7.3.8-64k sorts before 7.3.8: the default would move to the
+#     64K kernel without anyone choosing it. Both are rewritten to NEW and the
+#     entries written again.
+#
+#  2. OLD's /boot files and mkinitcpio preset stay. mkinitcpio removes them
+#     only when usr/lib/modules/<release>/vmlinuz disappears; a rename at the
+#     same release keeps that path, which pacman then counts as an upgrade.
+#     The preset is the harmful part: once OLD's release is gone, every
+#     `mkinitcpio -P` fails on it. They are removed, but only when NEW's own
+#     image and initramfs are in /boot and no text file in /boot names OLD's
+#     (a hand-written grub.cfg entry, a BLS entry): a boot entry is never left
+#     pointing at a deleted file.
+#
+#  3. An /etc/modprobe.d copy of OLD-nvidia.conf, the documented way to turn
+#     off the package's nouveau blacklist, overrides only a file of the same
+#     name. It is renamed after NEW's file, and NEW's initramfs rebuilt.
+#
+# OMARCHY_KERNEL_RENAME_ROOT prefixes every path, for tests only; with it set
+# nothing is rebuilt, and /boot need not be a mount point.
+
+set -uo pipefail
+
+old=${1:?usage: retire-old-name OLD NEW}
+new=${2:?usage: retire-old-name OLD NEW}
+root=${OMARCHY_KERNEL_RENAME_ROOT:-}
+boot=$root/boot
+modules=$root/usr/lib/modules
+presets=$root/etc/mkinitcpio.d
+template=$root/usr/share/mkinitcpio/hook.preset
+
+note() { printf '  %s\n' "$*"; }
+warn() { printf '==> WARNING: %s\n' "$*" >&2; }
+
+# Whether a module tree on this machine belongs to this pkgbase.
+installed() {
+  local f
+  for f in "$modules"/*/pkgbase; do
+    [[ -r $f && $(<"$f") == "$1" ]] && return 0
+  done
+  return 1
+}
+
+# Only on a machine that runs NEW and no longer has OLD (conflicts= keeps the
+# two apart, so both means something was installed by hand: leave it).
+installed "$new" || exit 0
+installed "$old" && exit 0
+
+# --- 1. the defaults ----------------------------------------------------------
+regenerate=0
+retarget() { # file variable
+  local file=$root$1 var=$2
+  [[ -f $file ]] || return 0
+  grep -Eq "^[[:space:]]*$var=([\"']?)$old\\1[[:space:]]*(#.*)?\$" "$file" || return 0
+  sed -i -E "s/^([[:space:]]*$var=)([\"']?)$old\\2([[:space:]]*(#.*)?)\$/\\1\"$new\"\\3/" "$file"
+  note "$1: $var now names $new"
+  regenerate=1
+}
+retarget /etc/default/omarchy-petitboot-entry DEFAULT_KERNEL
+retarget /etc/default/petitboot-entry OMP_DEFAULT_KERNEL
+
+if ((regenerate)); then
+  # The generator's own hook (95) already ran, with the old default.
+  generator=""
+  for g in /usr/bin/omarchy-petitboot-entry /usr/local/bin/omp-petitboot-entry; do
+    if [[ -x $root$g ]]; then
+      generator=$g
+      break
+    fi
+  done
+  if [[ -n $generator ]]; then
+    if ! OMARCHY_PETITBOOT_ROOT=$root "$root$generator"; then
+      warn "$generator failed; run it again once the cause is fixed, so $new is the default boot entry"
+    fi
+  fi
+fi
+
+# --- 3. the modprobe.d override -----------------------------------------------
+rebuild=0
+if [[ -f $root/etc/modprobe.d/$old-nvidia.conf && ! -e $root/etc/modprobe.d/$new-nvidia.conf &&
+      ! -e $root/usr/lib/modprobe.d/$old-nvidia.conf ]]; then
+  mv -- "$root/etc/modprobe.d/$old-nvidia.conf" "$root/etc/modprobe.d/$new-nvidia.conf"
+  note "/etc/modprobe.d/$old-nvidia.conf is now $new-nvidia.conf, so it still overrides the kernel's"
+  rebuild=1
+fi
+if ((rebuild)) && [[ -z $root ]] && command -v mkinitcpio >/dev/null; then
+  # modconf copies modprobe.d into the initramfs that mkinitcpio's hook made.
+  mkinitcpio -p "$new" || warn "mkinitcpio -p $new failed after moving the modprobe.d override"
+fi
+
+# --- 2. OLD's boot files ------------------------------------------------------
+stale=()
+for f in "vmlinuz-$old" "initramfs-$old.img" "initramfs-$old-fallback.img"; do
+  [[ -e $boot/$f ]] && stale+=("$f")
+done
+preset=$presets/$old.preset
+((${#stale[@]})) || [[ -e $preset ]] || exit 0
+
+# With /boot in fstab but not mounted, these would be the root filesystem's
+# leftovers, not what petitboot reads. Try again at the next kernel update.
+if [[ -z $root ]] && findmnt --fstab -n /boot >/dev/null 2>&1 && ! mountpoint -q /boot; then
+  warn "/boot is not mounted; $old's boot files stay until a kernel update finds it mounted"
+  exit 0
+fi
+
+for f in "vmlinuz-$new" "initramfs-$new.img"; do
+  if [[ ! -s $boot/$f ]]; then
+    warn "/boot/$f is missing, so $old's boot files stay; reinstall $new"
+    exit 0
+  fi
+done
+
+# A name followed by '-' or '.' is another file (vmlinuz-OLD-64k, NEW itself).
+# The images are not boot entries, whatever strings they carry.
+pattern="(^|[^[:alnum:]._-])(vmlinuz-$old|initramfs-$old(-fallback)?\\.img)([^[:alnum:]._-]|\$)"
+mapfile -t refs < <(grep -rIlE --exclude='vmlinuz-*' --exclude='initramfs-*' -- "$pattern" "$boot" 2>/dev/null)
+if ((${#refs[@]})); then
+  warn "$old was renamed $new, but these still boot $old's files: ${refs[*]#"$root"}"
+  warn "  Point them at /vmlinuz-$new and /initramfs-$new.img; $old's files stay until nothing names them."
+  exit 0
+fi
+
+# The preset first: without its kernel image it would break `mkinitcpio -P`.
+# An edited one is kept as .pacsave, as mkinitcpio does when a kernel goes.
+if [[ -e $preset ]]; then
+  if [[ -r $template ]] && cmp -s "$preset" <(sed "s|%PKGBASE%|$old|g" "$template"); then
+    rm -f -- "$preset"
+    note "removed /etc/mkinitcpio.d/$old.preset"
+  else
+    saved=$preset.pacsave
+    [[ -e $saved ]] && saved=$preset.pacsave.$(date +%s)
+    mv -f -- "$preset" "$saved"
+    note "moved your edited /etc/mkinitcpio.d/$old.preset to ${saved##*/}; carry what you need to $new.preset"
+  fi
+fi
+for f in "${stale[@]}"; do
+  rm -f -- "${boot:?}/$f" && note "removed /boot/$f"
+done
+sync -f "$boot/" 2>/dev/null || sync
+exit 0

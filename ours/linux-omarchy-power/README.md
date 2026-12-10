@@ -1,11 +1,14 @@
-# `linux-omarchy`
+# `linux-omarchy-power`
 
-The baseline ppc64le kernel, as a recipe.
+The baseline ppc64le kernel, as a recipe. Called `linux-omarchy` until
+7.3.8-1; see "The name" below.
 
 **This is the baseline kernel: `CONFIG_POWER8_CPU`, so `-mcpu=power8`
 (ISA 2.07).** It runs on POWER8 and every later ppc64le machine, which is why
-it carries no generation in its name. `ours/linux-power9` is the same recipe
-with `CONFIG_POWER9_CPU`, built for machines known to be POWER9.
+it carries no generation in its name: the default, most compatible kernel
+follows Omarchy's naming, and a CPU-optimised one is named for its CPU.
+`ours/linux-power9` is the same recipe with `CONFIG_POWER9_CPU`, built for
+machines known to be POWER9; a POWER10 one would be `linux-power10`.
 
 The two configs differ from that sibling in the CPU symbols,
 `CONFIG_POWER9_CPU`/`CONFIG_POWER8_CPU` and `CONFIG_TARGET_CPU`, and in the
@@ -20,8 +23,8 @@ The CPU floor cannot be set from `makepkg.conf`: `arch/powerpc/Makefile` takes
 
 | `_pagesize` | pkgbase | pkgver | splits |
 |---|---|---|---|
-| `4k` (default) | `linux-omarchy` | `7.3.8` | `-headers`, `-api-headers` |
-| `64k` | `linux-omarchy-64k` | `7.3.8_64k` | `-headers` |
+| `4k` (default) | `linux-omarchy-power` | `7.3.8` | `-headers`, `-api-headers` |
+| `64k` | `linux-omarchy-power-64k` | `7.3.8_64k` | `-headers` |
 
 Everything it is made of is a tracked file in this directory: mainline
 `linux-7.3.8.tar.xz` from kernel.org (by sha256), nine patches, and the two
@@ -246,9 +249,11 @@ and the `?` makes one file correct for both.
 ### `pkgbase` is load-bearing
 
 The package writes `/usr/lib/modules/<release>/pkgbase`, and mkinitcpio's pacman
-hook keys on that file to produce `/boot/vmlinuz-linux-omarchy` and
-`/boot/initramfs-linux-omarchy.img` — which is what `p9-petitboot-entry` writes
-boot entries for. Renaming the package renames the boot files.
+hook keys on that file to produce `/boot/vmlinuz-linux-omarchy-power` and
+`/boot/initramfs-linux-omarchy-power.img` — which is what
+`omarchy-petitboot-entry` (and `omp-petitboot-entry` on omp-install machines)
+writes boot entries for. Renaming the package renames the boot files; "The
+name" says how the 7.3.8-2 rename is carried through.
 
 ## Building both
 
@@ -261,13 +266,63 @@ _pagesize=64k makepkg
 
 `_pagesize` is read from the environment with `4k` as the default so neither
 build needs the file edited. Note that `bq` keys its `local` recipe source on
-the **directory** name, so `bq build linux-omarchy` gets the 4K kernel and the
-64K one has to be run by hand (or from a future `packages/linux-omarchy-64k/`
-that symlinks these files).
+the **directory** name, so `bq build linux-omarchy-power` gets the 4K kernel and
+the 64K one has to be run by hand (or from a future
+`packages/linux-omarchy-power-64k/` that symlinks these files).
 
 `makepkg --nobuild` runs everything through `prepare()` — download, checksums,
 patches, config, `olddefconfig` — without compiling, which is the cheap way to
 check this recipe after a version bump.
+
+## The name
+
+7.3.8-2 renamed the packages, and nothing else: the configs, the patches and
+`kernelrelease` (`7.3.8`, `7.3.8-64k`) are what 7.3.8-1 had.
+
+| before | from 7.3.8-2 |
+|---|---|
+| `linux-omarchy`, `-headers`, `-api-headers` | `linux-omarchy-power`, `-headers`, `-api-headers` |
+| `linux-omarchy-64k`, `-headers` | `linux-omarchy-power-64k`, `-headers` |
+
+**Why.** Upstream Omarchy's x86 kernel is `linux-omarchy`, and its 4.6
+migrations (1796300946, 1796287624, 1795818722 and the NVIDIA/IPU7 ones) ask
+`omarchy-pkg-present linux-omarchy` before installing module packages that
+exist only for that kernel. On a POWER machine running ours, 1796300946 waits
+for `linux-omarchy-xpadneo` (exit 75), and `omarchy-migrate` stops there, so no
+later migration ran. Under its own name the checks no longer match.
+
+**replaces=, conflicts=, never provides=.** Each package replaces and conflicts
+with its old name, so `pacman -Syu` (and `omarchy update`, which runs it with
+`--noconfirm`, before `omarchy-migrate`) swaps it in. None provides the old
+name: `pacman -Q` resolves provides, so a provide would make upstream's checks
+match again. `-headers` still provides `linux-headers`.
+
+**What the swap leaves, and `retire-old-name`.** Each kernel package installs
+`/usr/share/libalpm/hooks/96-<pkgbase>-retire-old-name.hook`, which runs
+`/usr/share/libalpm/scripts/<pkgbase>-retire-old-name <old> <new>` after every
+kernel transaction. Read from libalpm's `hook.c` and mkinitcpio's hook script
+(not yet watched on a machine; the glob order was measured), in that transaction:
+
+- mkinitcpio's install hook (90) sees `usr/lib/modules/7.3.8/vmlinuz` as an
+  *upgrade* (the same path leaves with the old package and arrives with the
+  new), reads the new `pkgbase`, and writes `/boot/vmlinuz-linux-omarchy-power`,
+  its initramfs and preset;
+- its remove hook (60) does **not** run, for the same reason, so
+  `/boot/vmlinuz-linux-omarchy`, `/boot/initramfs-linux-omarchy*.img` and
+  `/etc/mkinitcpio.d/linux-omarchy.preset` stay. A machine still on 7.3.5 is a
+  different path, so there the remove hook does clean up;
+- the petitboot generators (95) write entries from the `pkgbase` files, so the
+  entries name the new files at once, but their default (`DEFAULT_KERNEL`,
+  `OMP_DEFAULT_KERNEL`) still names `linux-omarchy`, matches nothing, and the
+  order falls to the glob: `7.3.8-64k` sorts before `7.3.8`, so a machine with
+  both kernels would boot the 64K one by default.
+
+The script renames the default in `/etc/default/omarchy-petitboot-entry` and
+`/etc/default/petitboot-entry`, runs the generator again, renames an
+`/etc/modprobe.d/<old>-nvidia.conf` override, and then removes the old `/boot`
+files and preset, but only when the new image and initramfs exist and no text
+file in `/boot` names the old ones; otherwise it says which file still does and
+leaves everything. `test-retire-old-name.sh` runs in `prepare()`.
 
 ## Versioning
 
