@@ -1,0 +1,62 @@
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/omacalc at
+# 17911ea1, the version in Omarchy's stable channel (0.4.2-1). Omarchy 4.6.0
+# lists it in its base packages.
+#
+# ppc64le: powerpc64le added to arch=(), nothing else. Qt 6 C++/QML, no
+# architecture-specific code. pkgrel 1.1 sorts above their 1.
+#
+# Upstream builds with CMake through bin/build (configure as Release, then
+# cmake --build -j$(nproc)). CMake reads makepkg's CFLAGS/CXXFLAGS/LDFLAGS
+# from the environment, so the hardening flags and the baseline pool's
+# -mcpu=power8 reach the compiler unchanged; the CMakeLists sets no flags of
+# its own. In a bq -j run nproc is the slot's taskset CPU count, so
+# -j$(nproc) stays inside the slot.
+#
+# It replaces our earlier recipe, which wrote upstream's qmake build out by
+# hand to pass makepkg's flags to qmake: upstream has moved to CMake, and
+# the tarball no longer has a .pro file. Omarchy now publishes this recipe,
+# so it is an import: it moves from ours/ to the top level. bq finds it by
+# directory name either way, and no other directory is named omacalc.
+#
+# Maintainer: David Heinemeier Hansson <david@hey.com>
+
+pkgname=omacalc
+pkgver=0.4.2
+pkgrel=1.1
+pkgdesc='Dead-simple calculator built with Qt Quick'
+arch=('x86_64' 'aarch64' 'powerpc64le')
+url='https://github.com/omacom-io/omacalc'
+license=('MIT' 'OFL-1.1')
+install='omacalc.install'
+options=('!debug')
+depends=(
+  'hicolor-icon-theme'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-wayland'
+  'xdg-desktop-portal'
+)
+makedepends=(
+  'cmake'
+  'gcc'
+  'make'
+  'qt6-base'
+  'qt6-declarative'
+)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('0d95efcefd22b44c74f502587dc81f21f6dc0e9f46d84117ca8a060f828eb380')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  ./bin/build
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  install -Dm755 build/omacalc "$pkgdir/usr/bin/omacalc"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 fonts/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/OFL.txt"
+  install -Dm644 pkgbuild/omacalc.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/omacalc.svg"
+  install -Dm644 pkgbuild/omacalc.desktop "$pkgdir/usr/share/applications/omacalc.desktop"
+}

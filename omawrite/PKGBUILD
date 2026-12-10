@@ -1,0 +1,66 @@
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/omawrite at
+# d167545b, the version in Omarchy's stable channel (0.7.9-1). Omarchy 4.6.0
+# lists it in its base packages.
+#
+# ppc64le: powerpc64le added to arch=(), nothing else. Qt 6 C++/QML, no
+# architecture-specific code. pkgrel 1.1 sorts above their 1.
+#
+# Upstream builds with CMake through bin/build (configure as Release, then
+# cmake --build -j$(nproc)). CMake reads makepkg's CFLAGS/CXXFLAGS/LDFLAGS
+# from the environment, so the hardening flags and the baseline pool's
+# -mcpu=power8 reach the compiler unchanged; the CMakeLists sets no flags of
+# its own. In a bq -j run nproc is the slot's taskset CPU count, so
+# -j$(nproc) stays inside the slot.
+#
+# It replaces our earlier recipe, which wrote upstream's qmake build out by
+# hand to pass makepkg's flags to qmake: upstream has moved to CMake, and
+# the tarball no longer has a .pro file. Omarchy now publishes this recipe,
+# so it is an import: it moves from ours/ to the top level. bq finds it by
+# directory name either way, and no other directory is named omawrite.
+#
+# Maintainer: David Heinemeier Hansson <david@hey.com>
+
+pkgname=omawrite
+pkgver=0.7.9
+pkgrel=1.1
+pkgdesc='Dead-simple Markdown writing app built with Qt Quick'
+arch=('x86_64' 'aarch64' 'powerpc64le')
+url='https://github.com/omacom/omawrite'
+license=('MIT' 'OFL-1.1')
+install='omawrite.install'
+options=('!debug')
+depends=(
+  'hicolor-icon-theme'
+  'qt6-base'
+  'qt6-declarative'
+  'qt6-wayland'
+  'xdg-desktop-portal'
+)
+makedepends=(
+  'cmake'
+  'gcc'
+  'make'
+  'qt6-base'
+  'qt6-declarative'
+)
+checkdepends=(
+  'noto-fonts'
+  'noto-fonts-cjk'
+)
+source=("$pkgname-$pkgver.tar.gz::https://github.com/omacom/omawrite/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('8982f6dde55472aa29168d0b0d66e34229e9ec54ab2ef2e8160a4d70de35ebd7')
+
+build() {
+  cd "$srcdir/$pkgname-$pkgver"
+  ./bin/build
+}
+
+package() {
+  cd "$srcdir/$pkgname-$pkgver"
+
+  install -Dm755 build/omawrite "$pkgdir/usr/bin/omawrite"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+  install -Dm644 fonts/OFL.txt "$pkgdir/usr/share/licenses/$pkgname/OFL.txt"
+  install -Dm644 pkgbuild/omawrite.svg "$pkgdir/usr/share/icons/hicolor/scalable/apps/omawrite.svg"
+  install -Dm644 pkgbuild/omawrite.desktop "$pkgdir/usr/share/applications/omawrite.desktop"
+}

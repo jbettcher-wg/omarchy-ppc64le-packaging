@@ -1,27 +1,21 @@
-# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
-# Upstream maintainer: Tobi Lütke <tobi@lutke.com>
+# Omarchy's recipe: github.com/omacom/omarchy-pkgs pkgbuilds/omasnap at
+# f4109745, the version in Omarchy's stable channel (1.27.0-1). Omarchy
+# 4.6.0 lists it in its base packages.
 #
-# Omarchy's native Wayland screenshot and annotation overlay. Omarchy 4.5's
-# migration 1788129995 ("Replace Satty and Tensaku with Omasnap") installs it
-# with omarchy-pkg-add, so without it every later migration is blocked. Taken
-# from upstream's own recipe (github.com/omacom/omarchy-pkgs, pkgbuilds/omasnap
-# at 5ac7d6891ee6); the version is Omarchy's stable channel
-# (pkgs.omarchy.org/stable omasnap 1.25.0-1). omarchy-pkgs HEAD is already at
-# 1.26.x, so this is the revision stable was built from, not HEAD.
+# ppc64le: powerpc64le added to arch=(), nothing else. Qt 6 / C++23 plus
+# wayland-scanner output, no architecture-specific code; tesseract runs as a
+# program for OCR. pkgrel 1.1 sorts above their 1.
 #
-# ppc64le: powerpc64le added to arch=(). Plain Qt 6 / C++23 plus
-# wayland-scanner output; no assembly, intrinsics or arch checks in the source.
-# tesseract is run as a program for OCR, not linked. Two packaging changes:
-#  - libdeflate added to depends. CMakeLists.txt links it through
-#    pkg_check_modules(Libdeflate REQUIRED), but upstream's 1.25.0 recipe left
-#    it out (their later revision 1ff3fe26 lists it).
-#  - "cmake --build build" without upstream's bare --parallel. A bare
-#    --parallel makes cmake ignore CMAKE_BUILD_PARALLEL_LEVEL, which is how bq
-#    caps ninja's jobs; with it ninja takes nproc+1 of the build box.
+# Our 1.25.0 recipe made two packaging changes that are gone now. libdeflate
+# is in upstream's depends. The bare `cmake --build --parallel` is kept: it
+# makes cmake ignore CMAKE_BUILD_PARALLEL_LEVEL, so ninja sizes itself from
+# sched_getaffinity(), which bq's taskset pin bounds in a -j run.
+#
+# Maintainer: Tobi Lütke <tobi@lutke.com>
 
 pkgname=omasnap
-pkgver=1.25.0
-pkgrel=1
+pkgver=1.27.0
+pkgrel=1.1
 pkgdesc="Native Wayland screenshot and annotation overlay for Hyprland"
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url="https://github.com/omacom/omasnap"
@@ -35,6 +29,7 @@ depends=(
   'tesseract-data-eng'
   'wayland'
   'wl-clipboard'
+  'xdg-utils'
 )
 makedepends=(
   'cmake'
@@ -42,16 +37,17 @@ makedepends=(
   'pkgconf'
   'wayland-protocols'
 )
+checkdepends=('clang')
 options=('!debug')
 
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('b5213f00427491a8afc9a6c234ca2cd7a11632c990ac811f403f3799fa2955bd')
+sha256sums=('9e5000be952a8204328c470f20c1309d501eb995ea04c9d1f9508ee978d58540')
 
 build() {
   cmake -S "$pkgname-$pkgver" -B build -G Ninja \
     -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_INSTALL_PREFIX=/usr
-  cmake --build build
+  cmake --build build --parallel
 }
 
 check() {
@@ -65,11 +61,11 @@ check() {
   runtime_dir=$(mktemp -d /dev/shm/omasnap-runtime.XXXXXX)
   if QT_QPA_PLATFORM=offscreen QT_FORCE_STDERR_LOGGING=1 \
     XDG_RUNTIME_DIR="$runtime_dir" \
-    ./build/omasnap-smoke --output-dir "$srcdir/omasnap-smoke-output"; then
+    ctest --test-dir build --output-on-failure --no-tests=error; then
     status=0
   else
     status=$?
-    echo "omasnap-smoke exited with status $status" >&2
+    echo "the smoke suite exited with status $status" >&2
   fi
   rm -r -- "$runtime_dir"
   return "$status"
