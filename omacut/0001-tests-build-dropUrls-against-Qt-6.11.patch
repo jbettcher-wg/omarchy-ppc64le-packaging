@@ -1,0 +1,27 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: [PATCH] tests: build dropUrls() against Qt 6.11
+
+QDragEnterEvent gained a QPointF constructor in Qt 6.12; Qt 6.11 only has
+the QPoint one, so the test target does not compile there:
+
+  error: no matching function for call to 'QDragEnterEvent::QDragEnterEvent(
+    const QPointF&, Qt::DropAction, QMimeData*, Qt::MouseButton,
+    Qt::KeyboardModifier)'
+
+Pass point.toPoint(). The drop point is built from integer window sizes,
+so nothing is lost, and the call compiles on both. QDropEvent already
+takes a QPointF on both and is unchanged.
+
+With this the suite builds on Qt 6.11.2 and passes 96/96 offscreen.
+---
+--- a/tests/omacut_tests.cpp
++++ b/tests/omacut_tests.cpp
+@@ -3425,7 +3425,7 @@
+     QMimeData mime;
+     mime.setUrls(urls);
+     const QPointF point(window->width() / 2, window->height() / 3);
+-    QDragEnterEvent enter(point, Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
++    QDragEnterEvent enter(point.toPoint(), Qt::CopyAction, &mime, Qt::LeftButton, Qt::NoModifier);
+     QCoreApplication::sendEvent(window, &enter);
+     if (!enter.isAccepted()) {
+         QDragLeaveEvent leave;
