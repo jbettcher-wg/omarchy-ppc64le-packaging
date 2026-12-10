@@ -39,13 +39,15 @@
 #   @tailwindcss/oxide 4.2.4   Has a wasm32-wasi fallback, but npm refuses to
 #                              install the package that carries it because its
 #                              "cpu": ["wasm32"] does not match the host.  So
-#                              it is installed with --cpu=wasm32, and oxide's
-#                              own loader then finds it after the native
-#                              lookup fails.  Slower than native; it runs once
-#                              per build and does not ship.
+#                              build() unpacks its published tarball (it
+#                              bundles its dependencies), and oxide's own
+#                              loader then finds it after the native lookup
+#                              fails.  Slower than native; it runs once per
+#                              build and does not ship.
 #
 # rolldown, vite 8's bundler, is the third native addon and needs nothing: it
-# publishes @rolldown/binding-linux-ppc64-gnu.
+# publishes @rolldown/binding-linux-ppc64-gnu.  build() asserts it is still
+# installed after the oxide step (npm 12's --cpu=wasm32 used to prune it).
 #
 # The name the addon has to be given is `linux-ppc64`, not `linux-ppc64le`:
 # Node reports process.arch as "ppc64" on this machine (there is no "ppc64le"
