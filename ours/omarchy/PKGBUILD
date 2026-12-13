@@ -2,8 +2,8 @@
 #
 # Omarchy 4's base package, repackaged for ppc64le.
 #
-# There is no port here.  The content is architecture-independent: as of 4.6.0
-# all 2,493 shipped files (and 682 symlinks) are shell, Lua, QML, TOML, desktop
+# There is no port here.  The content is architecture-independent: as of 4.6.1
+# all 2,518 shipped files (and 684 symlinks) are shell, Lua, QML, TOML, desktop
 # entries and images, with zero machine code.  Upstream labelled 4.0.2 arch=any and
 # relabelled 4.0.3 arch=x86_64 without changing that -- see the note at source=.
 # Unlike omarchy-nvim, which declared any while vendoring two x86-64 ELF
@@ -24,8 +24,8 @@
 # 4.5.0 is the first release with a platform model (omarchy-hw-platform,
 # per-platform package lists and pacman templates).  Our ppc64le and
 # ppc64le-power9 platforms are carried as patches generated from the
-# ppc64le-platform-4.6 branch of upstream/omarchy-ppc64le-platform (the
-# ppc64le-platform branch rebased onto v4.6.0, plus the 4.6 adaptations), kept
+# ppc64le-platform-4.6.1 branch of upstream/omarchy-ppc64le-platform (the
+# ppc64le-platform-4.6 branch rebased onto v4.6.1, plus the 4.6.1 adaptations), kept
 # in upstream's git paths so the same files are what we would send upstream.
 #
 # Retired at 4.5.0: the Antigravity backport (0001-agent-antigravity.patch and
@@ -59,9 +59,9 @@
 # arch=(any) was correct as it stood.  No architecture change was needed.
 
 pkgname=omarchy
-pkgver=4.6.0
+pkgver=4.6.1
 # pkgrel above upstream's marks this as locally modified: upstream's own build
-# is 4.6.0-1 (_upstream_rel below). Never restart at 1: migrations compare
+# is 4.6.1-1 (_upstream_rel below). Never restart at 1: migrations compare
 # against upstream's pkgrel.
 pkgrel=1.1
 pkgdesc='Beautiful, modern, and opinionated Arch Linux by DHH (ppc64le: omarchy-boot and update-guard removed)'
@@ -138,17 +138,17 @@ install=omarchy.install
 
 # Upstream's published artifact, from the stable channel. Upstream labels it
 # arch=x86_64 (4.0.2 shipped as -any), but the content did not change class:
-# re-verified for 4.6.0-1 -- sha256 matches
-# https://pkgs.omarchy.org/stable/x86_64/omarchy.db, 2,493 files, zero ELF or
+# re-verified for 4.6.1-1 -- sha256 matches
+# https://pkgs.omarchy.org/stable/x86_64/omarchy.db, 2,518 files, zero ELF or
 # object files. The patches below apply to it at fuzz 0, and every file they
-# touch then equals the ppc64le-platform-4.6 branch byte for byte; every
-# sed/awk anchor in package() was re-checked against the 4.6.0-1 tree.
+# touch then equals the ppc64le-platform-4.6.1 branch byte for byte; every
+# sed/awk anchor in package() was re-checked against the 4.6.1-1 tree.
 #
 # The relabel is in their build pipeline, not the source. _assert_upstream()
 # keeps enforcing zero machine code, so this stays arch=(any); if upstream ever ships a real
 # binary here, the build fails instead of trusting the label.
-# The v4.6.0 tag, which omarchy-pkgs' recipe pins for this build.
-_commit=1b37ae97a9c2f52ed8ad156182f6b6505175d10e
+# The v4.6.1 tag, which omarchy-pkgs' recipe pins for this build.
+_commit=9cf54d3968224fa84cb3e8e8c326b62a0f6f4a6c
 _upstream_arch=x86_64
 _upstream_rel=1
 _srcpkg="${pkgname}-${pkgver}-${_upstream_rel}-${_upstream_arch}.pkg.tar.zst"
@@ -161,12 +161,12 @@ source=("https://pkgs.omarchy.org/stable/${_upstream_arch}/${_srcpkg}"
 noextract=("${_srcpkg}")
 # The first from %SHA256SUM% in the upstream omarchy.db, not computed from a
 # local copy.
-sha256sums=('1ff1aff29d8b2ea33c1267c6998f3192f44cddb3a04924469c4964942bae5091'
+sha256sums=('0294d1b43e32a8c21c95ebffa4f2f0bf5590495639206a5df25fa17f8ea2ae77'
             'a29f7859a4e737cd691fbcb5da09d0c474ec094008f72e39925b64c54bf74aed'
             '46a884384a9fc4e4cf787e91a4db0c7b5fe691312b5c9ae04690915bc0d7743b'
-            'f005590f0442842399f6b84cffb3a588bef0d0f92b36516979cf0fede13b79f1'
-            '8e20b6dc862b6e2f239d1dedac65b7af9041d8fb47942beb1833c16279d5dab6'
-            '19e6ae2cc382f8ed91f727bac4a73e02b1666e3ed4bc29105259581ca8ac9b59')
+            '69b903295cb29ab5f258fb5abefbc5a92eca51d7db4c5f7a70f50f9d85e94038'
+            '7d64c8233b3ec06c55dfb5a8458ca7c76a80e50e5599e66de47ce6e437a81428'
+            'f7d97f27fa46b1bee875792a13862ab2eb34b4e5bdd1d64167ce8941896e07be')
 
 _unpack() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "$1" \
@@ -251,7 +251,7 @@ package() {
 
   # ppc64le: the ppc64le and ppc64le-power9 platforms.
   #
-  # Generated from the ppc64le-platform-4.6 branch; each patch's header names
+  # Generated from the ppc64le-platform-4.6.1 branch; each patch's header names
   # the commits and the command. bin/ lands under usr/, install/ and migrations/
   # under usr/share/omarchy/, as upstream's own package() lays them out. Without this,
   # omarchy-hw-platform calls a POWER machine x86, omarchy-pkg-defaults hands

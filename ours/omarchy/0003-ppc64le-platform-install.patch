@@ -526,3 +526,19 @@ index 000000000..ba9565938
 +if omarchy-mise-default-tools declares claude; then
 +  mise reshim --system
 +fi
+diff --git a/migrations/1796559010.sh b/migrations/1796559010.sh
+index 30cb27216..4385295bc 100644
+--- a/migrations/1796559010.sh
++++ b/migrations/1796559010.sh
+@@ -1,5 +1,11 @@
+ echo "Take the GPU memory raise back from machines with a discrete AMD GPU"
+ 
++# The setting is a kernel parameter in a boot loader drop-in, so it needs a boot
++# loader Omarchy manages. Without one (POWER boots through petitboot) the
++# drop-in never reaches the kernel and the reboot it asks for changes nothing.
++backends=$(omarchy-boot-backend --managed 2>/dev/null || true)
++[[ -n $backends && $backends != "none" ]] || exit 0
++
+ # See omarchy-apply-gpu-memory, which raised the cap for any AMD GPU and now
+ # raises it only when every AMD GPU is an APU. The cap is a kernel option, so
+ # taking it back rebuilds the boot image and applies from the next boot.

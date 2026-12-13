@@ -136,7 +136,7 @@ index 000000000..96d39f421
 +  printf '%s\n' "${packages[@]}"
 +fi
 diff --git a/bin/omarchy-hw-platform b/bin/omarchy-hw-platform
-index ab8bd5a0a..084db154b 100755
+index e5c10eb45..5dd731f1d 100755
 --- a/bin/omarchy-hw-platform
 +++ b/bin/omarchy-hw-platform
 @@ -1,12 +1,22 @@
@@ -780,7 +780,7 @@ index a1e2107c2..b6a9b8552 100755
  
  # Load xpadneo for Bluetooth controllers while keeping xpad available for USB controllers
 diff --git a/bin/omarchy-migrate b/bin/omarchy-migrate
-index 9e36030a6..358cde3b3 100755
+index 1e3b3b8a3..b57f59417 100755
 --- a/bin/omarchy-migrate
 +++ b/bin/omarchy-migrate
 @@ -65,6 +65,23 @@ if [[ $mode == "pending" ]]; then
@@ -1311,7 +1311,7 @@ index bfef5930d..9dc7da923 100755
  # Keep the default locations in case XDG settings changed after Steam was installed.
  steam_dirs=("$HOME/.steam" "$HOME/.local/share/Steam" "$HOME/.config/steam" "$HOME/.cache/steam")
 diff --git a/bin/omarchy-update b/bin/omarchy-update
-index 37f4d08e0..0928e005d 100755
+index a93d175d6..185c3bc3b 100755
 --- a/bin/omarchy-update
 +++ b/bin/omarchy-update
 @@ -8,6 +8,19 @@
@@ -1333,8 +1333,8 @@ index 37f4d08e0..0928e005d 100755
 +
  update_stay_awake_stopped=0
  sudo_keepalive_pid=""
- 
-@@ -139,6 +152,11 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
+ sudo_keepalive_dir=""
+@@ -255,6 +268,11 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
    mise_updated=1
    omarchy-update-mise || mise_updated=0
  
@@ -1345,8 +1345,8 @@ index 37f4d08e0..0928e005d 100755
 +
    # AUR packages build against the upgraded system, so they go after it, and
    # share the update's one authorization like every step before them. One
-   # broken AUR package must not skip boot verification or the reboot prompt.
-@@ -171,6 +189,10 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
+   # failure to authorize or update them must not skip boot verification.
+@@ -297,6 +315,10 @@ if [[ ${1:-} == "-y" ]] || omarchy-update-confirm; then
      echo -e "\e[33m\n$(omarchy-i18n update.aurFailed "'omarchy update aur pkgs'")\e[0m" >&2
    fi
  
