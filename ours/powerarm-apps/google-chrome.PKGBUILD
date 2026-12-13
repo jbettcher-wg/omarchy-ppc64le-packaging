@@ -6,9 +6,9 @@
 
 pkgname=google-chrome
 epoch=1   # keeps yay from replacing this with the AUR package of the same name
-pkgver=158.0.8127.107
+pkgver=159.0.8154.58
 pkgrel=1
-_sum=08908a85086692839514d94fa2dac0e0967da00c7738614df4189c5debd020ebd640e2cf7e93ab6740374c8d2695abbdb4e03313949a08f9fcead87cec9b9ec0
+_sum=68259976a3433d47ad5938c995f586bb139c8b7f638b3cc026416aa07118d2b9b8ecb3b56c1e3b3e4267b983c26dba33f0f6a883920500b7bfb0c3884acbafce
 pkgdesc='Google Chrome, stable channel (official arm64 build, run by POWERarm)'
 arch=('powerpc64le')
 url='https://www.google.com/chrome'
