@@ -3,7 +3,7 @@
 
 _name=pydantic-settings
 pkgname=python-pydantic-settings
-pkgver=2.16.3
+pkgver=2.16.4
 pkgrel=1
 pkgdesc="Settings management using pydantic"
 arch=(any)
@@ -31,8 +31,8 @@ optdepends=(
   'python-pyyaml: for YAML support'
 )
 source=($_name-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz)
-sha512sums=('a04e0b45a8559994a6e148e961aa13e45117c31ba8905ed4928b98b628b26f69b6dc7105a98691480d0fee081154e2f9c4c0c2c511c9f880f4315674baa598eb')
-b2sums=('c9080236c8acb7fa573a81f8764fccfe392fd0b28fa7fdb9d663c5aeec6d71fec6d99689d4af188a64792a03fc36624c7bd6918c10b09e159aa97eba40e3c4a6')
+sha512sums=('63aa6d99c5cc68f9201e7294587b22dfc4b4b8b04de67ef0fb2b50749fa3e0841b9c63c5f43e51be988e28d93ce648cd22a39846084b228446ab4ecf8a01f030')
+b2sums=('d8bd41ebf0d7f45f567ec4e9ec2c03eb917c81cae9724a3be5512ae9d7e2e140fe652375c7f5c1973c2f187be537943d460963504a8a67d954497392c48b6aac')
 
 build() {
   cd $_name-$pkgver

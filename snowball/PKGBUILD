@@ -5,7 +5,7 @@ pkgname=(
   snowball
   libstemmer
 )
-pkgver=3.2.0
+pkgver=3.2.1
 pkgrel=1
 pkgdesc="String processing language for creating stemming algorithms"
 url="https://snowballstem.org/"
@@ -17,8 +17,8 @@ source=(
   "git+https://github.com/snowballstem/snowball#tag=v$pkgver"
   0001-Make-libstemmer-a-shared-library.patch
 )
-b2sums=('8437d30db79957e9ca9b6a2340ee3f83865ee00813ffd1c5bbebbb3950d9fe547f192c831481c310f43fd3166f43e5e17af8bafeef76310abc34cfe788838a94'
-        'e40f4913cc48ff1e1c671bfe36044a88c02d3be3a6a1adb5004ee6f6afd7a526570d297eff944768f9d92a818055a7a5df3fc6a6dc2267078ec1bcedcddb5766')
+b2sums=('c7b2eb0544b0248329d32b56f860f0dc8b8665fb8458148feeb8a6c416abf10638fa52bf1bcd1ade570b592905d32834afc05a92c651dc8ef5652edcac2bada0'
+        '3eecdb449c76cd8b256c1ac75b157ce985185a63e6709f6208fff4080f6b799cb60ea18a868a82bfdc94858d7c16d07b53f08e7b447f70a11f4d69bb85855d20')
 
 prepare() {
   cd snowball

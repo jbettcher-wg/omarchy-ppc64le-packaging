@@ -7,7 +7,7 @@
 
 _pyname=pylint
 pkgname=python-$_pyname
-pkgver=4.0.7
+pkgver=4.2.0
 pkgrel=1
 pkgdesc='Analyzes Python code looking for bugs and signs of poor quality'
 arch=(any)
@@ -30,11 +30,11 @@ makedepends=(python-{build,installer,wheel}
 checkdepends=(mpdecimal
               python-gitpython
               python-py
-              python-pytest{,-timeout,-benchmark})
+              python-pytest{,-timeout,-benchmark,-remaster,-codspeed})
 optdepends=('graphviz: Enable output formats other than dot or vcg')
 _archive="$_pyname-$pkgver"
 source=("$_url/archive/v$pkgver/$_archive.tar.gz")
-sha256sums=('873c24916da67ed1150f93f288fb68e770002bf13be79e86eb9e83bae0008af7')
+sha256sums=('210345daea2753f68f97100e2c119fb2af8696d2ebe6a54221e99420d15bf6af')
 
 prepare() {
 	cd "$_archive"
@@ -63,7 +63,7 @@ check() {
 		tests/test_self.py::TestRunTC::test_do_not_import_files_from_local_directory
 		tests/testutils/test_testutils_utils.py::test__test_environ_pythonpath_no_arg
 	)
-	pytest -vv --color=yes ${deselected[@]/#/--deselect }
+	pytest -vv -W ignore::DeprecationWarning --color=yes ${deselected[@]/#/--deselect }
 }
 
 package() {

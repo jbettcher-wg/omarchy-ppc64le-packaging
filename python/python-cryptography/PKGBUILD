@@ -2,8 +2,8 @@
 # Maintainer: Carl Smedstad <carsme@archlinux.org>
 
 pkgname=python-cryptography
-pkgver=50.0.2
-pkgrel=2.1
+pkgver=51.0.1
+pkgrel=1
 pkgdesc="A package designed to expose cryptographic recipes and primitives to Python developers"
 arch=('x86_64' powerpc64le)
 url="https://github.com/pyca/cryptography"
@@ -35,14 +35,10 @@ checkdepends=(
 source=(
   "git+https://github.com/pyca/cryptography.git#tag=$pkgver"
 )
-b2sums=('5a133dc005375940d4c78730bc4fd7b482deb577abb2538158b45305c4c118cb5684f965223758d22144febe0db2a313a3ad7053df894aeed41b2695c6514b59')
+b2sums=('0e1aa4400800cf684add4c466ea48a9722d7d9b8772ed6a38b912cf97a1654d50d0871325de41d7607b9bc4be3e7beee6c47a634f5402bb4a5d160dce7b10317')
 
 prepare() {
   cd cryptography
-  # Preserve InvalidTag for GCM authentication failures with OpenSSL 4.1.
-  # https://github.com/pyca/cryptography/pull/15596
-  git cherry-pick -n e83bbe58e373536636baaa7c33a64a6e8f04c953
-
   # Drop all benchmark tests, this means we don't have to checkdepends on
   # pytest-benchmark nor are benchmark tests interesting for a distribution.
   rm -rf tests/bench

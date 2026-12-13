@@ -3,7 +3,7 @@
 # Contributor: Tobias Roettger <toroettg@gmail.com>
 
 pkgname=python-platformdirs
-pkgver=4.14.9
+pkgver=4.14.10
 pkgrel=1
 pkgdesc='A library to determine platform-specific system directories'
 arch=(any)
@@ -26,8 +26,8 @@ checkdepends=(
   python-coverage
 )
 source=("$pkgname::git+$url#tag=$pkgver")
-sha512sums=('b24c1ce0806e04d531abfb49af004b504545b48874484174c67658017979e8010268ced2e53b3c2dca1da90286ce3bfca6bea167058c8e893a0d28c49d09ed48')
-b2sums=('8dd04521ec0fb4d518541077e01fc931dfc89867acf39828eb4892e032a77588d55687e36f235e35dc41be7715ee4392e6b6c6dc4f5498cf72b6ecad91bd532e')
+sha512sums=('65fe37467840c47a7d71f67bbc40abb49b4a074adc55ebb04d79ab754788581953b6282f34736291bffdd97f59e82aa3789358a5c6c4c3fc551ddd03ce6460a4')
+b2sums=('c26872b18f6206571a525395325466eea0b2c961e04c2bc848fcea42205a5eb63c15d31e89e88f0115f0d0bb1f66a363b614cd011e05bb493a995a4e15f2e083')
 
 build() {
   cd "$pkgname"

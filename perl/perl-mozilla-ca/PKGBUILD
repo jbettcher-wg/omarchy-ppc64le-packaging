@@ -2,7 +2,7 @@
 # Contributor: Justin Davis (juster) <jrcd83@gmail.com>
 
 pkgname=perl-mozilla-ca
-pkgver=20261105
+pkgver=20261204
 pkgrel=1
 pkgdesc="Mozilla's CA cert bundle in PEM format (using system CA store)"
 arch=('any')
@@ -11,8 +11,8 @@ options=('!emptydirs')
 depends=('perl' 'ca-certificates')
 url='https://metacpan.org/release/Mozilla-CA'
 source=("https://search.cpan.org/CPAN/authors/id/L/LW/LWP/Mozilla-CA-$pkgver.tar.gz")
-sha512sums=('63f6e744b0b7736bd0c055eba48eb6da3885351194a7503ca8e7abbb81f5577dcd739a58d9cf9285f771a72dae83f6c40547d3b6c68ffb88c89f0dde41b94e30')
-b2sums=('8dd821b208d7193e0883b6e07100262451a822971eab8cb8079f89e143019eeee1e765898b0c8a9411440ecf2cc806786c7d4bed985b792b03249f22eed79d02')
+sha512sums=('c9d2195b0d409a05febd77d2763b6a9479f6a631adbc03a6a01afd0862d8b84ed9f59cd132b33bc480ddf81f5dec9efd4ca46ed5a4ae7cf898564a52d24eae3e')
+b2sums=('d4618e441031d5be51c022a013b112454a445b9add28f93ccbd2d6ac8d4421c36057247e40e943d4c25241ca01a25f7f02afd0a62c60ea4c0c43b54709e64cce')
 
 prepare() {
   cd Mozilla-CA-$pkgver

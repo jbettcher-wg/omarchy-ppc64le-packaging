@@ -3,7 +3,7 @@
 # Maintainer: Daniel M. Capella <polyzen@archlinux.org>
 
 pkgname=node-gyp
-pkgver=13.1.0
+pkgver=13.2.0
 pkgrel=1
 pkgdesc='Node.js native addon build tool'
 arch=('any')
@@ -17,7 +17,7 @@ optdepends=('gcc: to build C++ modules'
             'python: to build C++ modules')
 options=('!emptydirs')
 source=("git+$url.git#tag=v$pkgver")
-b2sums=('5180a4f11a7d4792753ee14248297c5af408b4da67a6738f65cb0504359c8302279f7fa60caf5e4ee19e640be3e444851d51c83424a37b5a0353a9f4c0afe127')
+b2sums=('bc4ac677d866f2879ff6d1787e7b7b47d9931d3c10ddf02dfc87e8805d5cacf6deac3df62fad6ae51af7351dbc339caebc5b8a12d05395765dd1ff1dc946ff81')
 
 prepare() {
   cd $pkgname

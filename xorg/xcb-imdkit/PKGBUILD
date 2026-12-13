@@ -2,16 +2,16 @@
 # Contributor: csslayer <wengxt AT gmail com>
 
 pkgname=xcb-imdkit
-pkgver=1.0.10
+pkgver=1.0.11
 pkgrel=1
 pkgdesc="Input method development support for xcb"
 arch=('x86_64' powerpc64le)
 url="https://github.com/fcitx/xcb-imdkit"
-license=('GPL')
+license=('HPND' 'HPND-sell-variant' 'LGPL-2.1-only' 'X11')
 depends=('xcb-util' 'xcb-util-keysyms')
 makedepends=('git' 'extra-cmake-modules' 'ninja' 'uthash' 'xorgproto')
 source=("git+https://github.com/fcitx/xcb-imdkit.git#tag=$pkgver?signed")
-sha512sums=('9fd3163e4b758c3bdb4ed97c667aa9f67e6539f4d7504d26bb0b17a2e3ff806431ca99eeae73ab1ca160dafb915d3dd3c97eeed7b569a44ba1cb88101835f1c9')
+sha512sums=('be945fc65b91e06d0f947e71eaa982ef32636eb6c175f8107d8078ae6b5e909902e0c8a8d61cffc79bb16dfe8b570e16670c72167e5fde413d22887c9c5350b7')
 validpgpkeys=('2CC8A0609AD2A479C65B6D5C8E8B898CBF2412F9') # Weng Xuetian <wengxt@gmail.com>
 
 build() {
@@ -28,4 +28,8 @@ check() {
 package() {
   cd $pkgname
   DESTDIR="$pkgdir" ninja install
+
+  install -Dm644 src/xlibi18n/lcUniConv/COPYRIGHT "$pkgdir/usr/share/licenses/$pkgname/lcUniConv"
+  sed -n '1,/^$/p' src/xlibi18n/lcCT.c > "$pkgdir/usr/share/licenses/$pkgname/lcCT"
+  sed -n '1,/^\*\*.*\/$/p' src/xlibi18n/lcUTF8.c > "$pkgdir/usr/share/licenses/$pkgname/lcUTF8"
 }

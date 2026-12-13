@@ -6,7 +6,7 @@ pkgname=(
   maturin
   python-maturin
 )
-pkgver=1.15.0
+pkgver=1.16.0
 pkgrel=1
 pkgdesc="Build and publish crates with pyo3, rust-cpython and cffi bindings"
 url="https://github.com/PyO3/maturin"
@@ -34,11 +34,14 @@ checkdepends=(
 # https://github.com/briansmith/ring/issues/1444
 options=(!lto)
 source=("git+$url.git#tag=v$pkgver")
-sha512sums=('099d5607a29ec623316b532c6f3a3429bd6f10886a57ed3ca48b66c66954b8c1f9b1e4e526ae461eb1899ae86bcb3cb2b3cb2d59d81b14be1f8cf13baf998a9d')
-b2sums=('c2dad2bdb088c7b54d6640a1e700602dbc22795c612f8083264621c3c4d4326357ba3380b293f949ee988cc5d8dfcc3409f050bae9c464c44ed44618934674f0')
+sha512sums=('9be8106b247d20d8dcfec92550fbf5f20220dd35fba80f88b2ad813c54c8421ef059e2665dbf67224713f919d43373b8daded5c4085fefb62a54e05e09a8e139')
+b2sums=('c2362f0bb0655fa2aa4673c39ab869a1b23098db143f75450c791b0e8b89219224b8f278398d1c62cac02725d3109dd8377717d1fbc54f0d6c7891e7b0a27000')
 
 prepare() {
   cd $pkgbase
+  # Fix test failure in pep517::pep517_{default,editable}_profile
+  # https://github.com/PyO3/maturin/pull/3364
+  git cherry-pick -n 6af4a49a1ee83f6dd5e7459892b0e8aadfd21437
   cargo fetch --locked --target host-tuple
 }
 
@@ -58,7 +61,7 @@ check() {
   )
   # Using --all-features here causes test failures due to:
   #   Cause: unsupported Zip archive: Unsupported compression level
-  cargo test --frozen -- "${cargo_skip_args[@]}"
+  RUST_BACKTRACE=1 cargo test --frozen -- "${cargo_skip_args[@]}"
 }
 
 package_maturin() {

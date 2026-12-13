@@ -3,7 +3,7 @@
 
 pkgbase="sqlite"
 pkgname=('sqlite' 'sqlite-tcl' 'sqlite-analyzer' 'lemon' 'sqlite-doc')
-pkgver=3.54.1
+pkgver=3.55.0
 _srcver=$(echo "$pkgver" | awk -F. '{ printf "%d%02d%02d00", $1, $2, $3 }')
 _docver=${_srcver}
 #_docver=3440000
@@ -19,8 +19,8 @@ source=(https://www.sqlite.org/2026/sqlite-src-${_srcver}.zip
         sqlite-lemon-system-template.patch
         license.txt)
 # upstream now switched to sha3sums - currently not supported by makepkg
-sha256sums=('387e7f6cad4797b17848c07d453dc6606917bb356a6cfe5a3abafd38c240c71b'
-            'e9f634ac28a4c7b48f5c389e4b08c039654ec1487512092b330ccfcfdc0816e0'
+sha256sums=('253298b330bb5c78035db3334610b7aad3f03f92f6079a667ab22d58e3c91a8f'
+            'f45c334b2aa3757769420d6a0144cdcacb84a3d30afcfb11b11ff44c6a87b858'
             'ce0083835e458236c83d4f74ad398816e29859cd2f940c7aad9080835b50dcec'
             '4e57d9ac979f1c9872e69799c2597eeef4c6ce7224f3ede0bf9dc8d217b1e65d')
 
@@ -64,7 +64,7 @@ build() {
   sed -i -e 's/$(LDFLAGS.libsqlite3)/ -Wl,-O1,--as-needed \0/g' main.mk
   make
   # build additional tools - broken build: changeset rbu
-  make dbdump dbhash dbtotxt index_usage showdb showjournal showshm \
+  make dbhash dbtotxt index_usage showdb showjournal showshm \
        showstat4 showwal sqldiff sqlite3_analyzer \
        sqlite3_expert sqlite3_rsync sqltclsh
 }
@@ -79,7 +79,7 @@ package_sqlite() {
   cd sqlite-src-$_srcver
   make DESTDIR="${pkgdir}" install
 
-  install -m755 dbdump dbhash dbtotxt index_usage  showdb showjournal showshm \
+  install -m755 dbhash dbtotxt index_usage  showdb showjournal showshm \
          showstat4 showwal sqldiff sqlite3_expert sqlite3_rsync "${pkgdir}"/usr/bin/
 
   # install manpage

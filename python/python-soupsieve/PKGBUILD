@@ -2,7 +2,7 @@
 # Contributor: Felix Yan <felixonmars@archlinux.org>
 
 pkgname=python-soupsieve
-pkgver=4.1.3
+pkgver=4.1.5
 pkgrel=1
 pkgdesc='A CSS4 selector implementation for Beautiful Soup'
 arch=(any)
@@ -21,8 +21,8 @@ checkdepends=(
   python-lxml
 )
 source=("$pkgname::git+$url#tag=$pkgver")
-sha512sums=('af7a50768d67d31588a7b96769a9932493ee2e29d240c5ae556edb278132b623c8b76950d7567660074480968644d6b60bca1b0b074dcf4728f2e640a003ef13')
-b2sums=('2bf70eca976d28c74a67e6fac6ce47f3eeb293a654ffd0d1ce940ea6d7fd205cad206cdeec091568602075fd220ede5747992dc28f97a203dfb7d0dfa78ac806')
+sha512sums=('0425d67163e4cb19b398524685f76c737bb4fa6d0cab5739a9c7ca5be4da6b6ea5756b8bc1219cc4b8f7f66069ecce05acad6af75de89dcf6f00d6215f5fe7e8')
+b2sums=('5519520e10a129ccb03e8aa837e47c7b290b1c98e6d36a680e9648277205557fa154d55d4dd9f37f96f22881680f8ccb60bdd9863229552e3974f00a186bd1ae')
 
 build() {
   cd "$pkgname"
@@ -33,10 +33,13 @@ build() {
 check() {
   cd "$pkgname"
 
-  # https://gitlab.gnome.org/GNOME/libxml2/-/issues/312
-  pytest \
-    --deselect tests/test_extra/test_soup_contains.py::TestSoupContains::test_contains_cdata_html \
+  local pytest_options=(
+    -vv
+    # https://gitlab.gnome.org/GNOME/libxml2/-/issues/312
+    --deselect tests/test_extra/test_soup_contains.py::TestSoupContains::test_contains_cdata_html
     --deselect tests/test_extra/test_soup_contains_own.py::TestSoupContainsOwn::test_contains_own_cdata_html
+  )
+  pytest "${pytest_options[@]}"
 }
 
 package() {
@@ -44,9 +47,6 @@ package() {
 
   python -m installer --destdir="$pkgdir" dist/*.whl
 
-  # symlink license file
-  local site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
-  install -d "$pkgdir/usr/share/licenses/$pkgname"
-  ln -s "$site_packages/${pkgname#python-}-$pkgver.dist-info/licenses/LICENSE.md" \
-    "$pkgdir/usr/share/licenses/$pkgname/LICENSE.md"
+  # license
+  install -vDm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE.md
 }

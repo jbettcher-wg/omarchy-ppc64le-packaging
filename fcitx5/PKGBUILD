@@ -2,7 +2,7 @@
 # Contributor: csslayer <wengxt AT gmail com>
 
 pkgname=fcitx5
-pkgver=5.1.24
+pkgver=5.1.25
 _dictver=20121020
 pkgrel=1
 pkgdesc="Next generation of fcitx, cross-platform input method framework"
@@ -17,7 +17,7 @@ makedepends=('git' 'extra-cmake-modules' 'ninja' 'nlohmann-json' 'plasma-wayland
 source=("git+https://github.com/fcitx/fcitx5.git#tag=$pkgver?signed"
         "https://download.fcitx-im.org/data/en_dict-$_dictver.tar.gz")
 noextract=("en_dict-$_dictver.tar.gz")
-sha512sums=('d6e434d31b1c4224ea40e2db179fad6351b2b9fe22e790e6266c7eb2ad04d2bfb5e4fda3d6f0c96be33c46f85bdac426d72183160c6410421fa15c7874b414e4'
+sha512sums=('fc206e9890f87bc3a9809d92b2ffacdd205a2cf4406d4704f6425e1134cbfdfd8878e2dee8eba4c1f175c54c4efd7e8d2645e067a380d6fc0ae1fd2e2e8784c6'
             '8418bd02492bfd786c0fab93be4400ef027ec8e9fac02220cc1f653f5eb67f54573a6a84a15baba19bb34ab892745c87df16499d6304ea75009131e2ab3b97f2')
 validpgpkeys=('2CC8A0609AD2A479C65B6D5C8E8B898CBF2412F9') # Weng Xuetian <wengxt@gmail.com>
 

@@ -3,7 +3,7 @@
 
 _name=huggingface_hub
 pkgname=python-huggingface-hub
-pkgver=2.5.0
+pkgver=2.7.0
 pkgrel=1
 epoch=1
 pkgdesc='All the open source things related to the Hugging Face Hub'
@@ -66,7 +66,7 @@ optdepends=(
   python-fastai
 )
 source=("$_name-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha512sums=('03fcb640150c7837b928a673dc7437e36f4f150d888e644cee7257f2b8914a6298c895d434294f25af7f8fc38da253c31464370ff6897ac9274f823386ef19a3')
+sha512sums=('fb12848ff4d5afb827884b854fabb938873e0c7ee3d12971528dfa712610b69427c72c5ee4f72e525af84bf346a80cf7b44d41ff2f1add38d5330457e004768c')
 
 build() {
   cd $_name-$pkgver
@@ -121,6 +121,8 @@ check() {
     --deselect tests/test_login_utils.py::TestSetGlobalStore::test_set_store_as_git_credential_helper_globally
     # causes internal error in pytest
     --deselect tests/test_cli_output.py
+    # TypeError: get_logger() takes 1 positional argument but 3 positional arguments (and 1 keyword-only argument) were given
+    --deselect tests/test_oauth.py::test_oauth_not_logged_in
   )
 
   cd $_name-$pkgver

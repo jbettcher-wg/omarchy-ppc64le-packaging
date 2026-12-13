@@ -4,7 +4,7 @@
 # Contributor: Mathijs Kadijk <maccain13@gmail.com>
 
 pkgname=python-dnspython
-pkgver=2.9.1
+pkgver=2.9.2
 pkgrel=1
 epoch=1
 pkgdesc="A DNS toolkit for Python"
@@ -34,7 +34,7 @@ optdepends=(
   'python-sniffio: async support'
 )
 source=("https://github.com/rthalley/dnspython/archive/v$pkgver/dnspython-$pkgver.tar.gz")
-sha256sums=('422bc311e25c0d99ebb976cbc3d52f34fc72a49b48d81d08f4b44c6af8e0bbad')
+sha256sums=('6b187bdd3e4838ea0920a7c6580040f707004cdb94a500c76bfaa471bd91b78f')
 
 build() {
   cd ${pkgname#python-}-$pkgver

@@ -4,7 +4,7 @@
 _name=pydantic-core
 pkgname=python-pydantic-core
 # WARNING: this package is pinned down to the patch-level version in python-pydantic and should only be updated in lock-step with it
-pkgver=2.50.2
+pkgver=2.50.5
 pkgrel=1
 epoch=3
 pkgdesc="Core validation logic for pydantic written in rust "
@@ -40,8 +40,8 @@ source=(
     "pydantic::git+https://github.com/pydantic/pydantic.git#tag=core-v${pkgver}"
 )
 
-sha512sums=('20e6c31a4f11fbbe4f39e5814acc0d1c79c71f846e8cedbab52f8cdf55a407a0d279738c2a04e19b04dc8041d4fc90f73184513ec04dcc9c562b9644a3f243df')
-b2sums=('70551b316c1f2e27ba978af287c873f99c04a1817536c29a3b790dc2952c004b801d18e71f3800becb4ded8948ea0637f64a4be65d90a9d5d556a999d991eace')
+sha512sums=('01f01f4aafcafc23cc2f2ffb369eb6b75c98f258f62752f38f92707d63c25ea57bedd974d7b3d973903143e3b3dd8c0d7e2df88aad7ac2412cc3ac8bc6f0b64d')
+b2sums=('7100e8f34f6e80cbc5a25cee5989629a7d10769d6924c005985f6f90d4cf6943727a5635d1a8357487dfa2d0175f38cc7fdbba2ed7a51c762176be50c2a48660')
 
 build() {
   cd "pydantic/$_name"

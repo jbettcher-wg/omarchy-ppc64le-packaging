@@ -6,7 +6,7 @@ pkgname=(
   libdex
   libdex-docs
 )
-pkgver=1.2.0
+pkgver=1.2.1
 pkgrel=1
 pkgdesc="A library supporting 'Deferred Execution'"
 url="https://gitlab.gnome.org/GNOME/libdex"
@@ -37,7 +37,7 @@ checkdepends=(
   xorg-server-xvfb
 )
 source=("git+$url.git#tag=${pkgver/[a-z]/.&}")
-b2sums=('63e4597f5e17ae84b6727447ba3caccecb1aee9799cc68ecbcdf3b2b602d3aadf866152f8ac4d3b474a9d649c0bb53aab5d4b51086275bc937c62a4a9c3ad4e0')
+b2sums=('17885d51d02a1ad78084d7f4c7814064a8aa990004dc91287038557de328656171ea24616c29fb02f5dd2e696adaee0d4692a66d536a3466de422d0070bdaf2f')
 
 prepare() {
   cd libdex

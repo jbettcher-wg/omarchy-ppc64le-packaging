@@ -4,14 +4,14 @@
 # Contributor: katt <magunasu.b97@gmail.com>
 #
 # Arch's source build (archlinux/packaging/packages/yt-dlp, tag
-# 2026.12.06-1), at the version Omarchy's stable channel ships
-# (2026.12.06-1); pkgrel 1.1 sorts above both. Omarchy's own recipe
+# 2026.12.12-1), at the version Omarchy's stable channel ships
+# (2026.12.12-1); pkgrel 1.1 sorts above both. Omarchy's own recipe
 # (omacom/omarchy-pkgs pkgbuilds/yt-dlp) is a different shape: it installs
 # upstream's prebuilt zipapp, which bundles yt-dlp-ejs, with
 # depends=(python nodejs) and an /etc/yt-dlp.conf of `--js-runtimes node`.
 # This recipe keeps building the wheel from the release sdist.
 #
-# 2026.12.06 pins yt-dlp-ejs==0.9.0 and checks the solver scripts against
+# 2026.12.12 (as 2026.12.06) pins yt-dlp-ejs==0.9.0 and checks the solver scripts against
 # that release's hashes, so yt-dlp-ejs 0.9.0 must be in the pool first.
 #
 # One deliberate difference from Arch: the challenge solver runs under bun.
@@ -21,7 +21,7 @@
 # deno by default.  The file is a backup, so local edits survive upgrades.
 
 pkgname=yt-dlp
-pkgver=2026.12.06
+pkgver=2026.12.12
 pkgrel=1.1
 pkgdesc='A youtube-dl fork with additional features and fixes'
 arch=(any)
@@ -52,7 +52,7 @@ optdepends=('ffmpeg: for video post-processing'
             'python-secretstorage: For -cookies-from-browser to access the GNOME keyring while decrypting cookies of Chromium-based browsers')
 source=($pkgname-$pkgver.tar.gz::https://github.com/yt-dlp/yt-dlp/releases/download/$pkgver/yt-dlp.tar.gz
         yt-dlp.conf)
-sha256sums=('cab73de8438ec1e56bd7bc50d7924e56cce46a75927cd58c5ea9ca8ad0676e4f'
+sha256sums=('8376e3b29d340851a8e17fe1d061dc78c9e9ff137f0e3bc21581105039acec25'
             '24ede20a3709f3aeeab16711f767838657a79ecd571598ab3b84b5d6565268cc')
 backup=(etc/yt-dlp.conf)
 

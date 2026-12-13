@@ -7,7 +7,7 @@ pkgname=(
   python-gobject
   python-gobject-docs
 )
-pkgver=3.58.1
+pkgver=3.58.2
 pkgrel=1
 pkgdesc="Python bindings for GLib/GObject/GIO/GTK"
 url="https://pygobject.gnome.org/"
@@ -39,11 +39,11 @@ checkdepends=(
 optdepends=('python-cairo: Cairo bindings')
 source=(
   "git+https://gitlab.gnome.org/GNOME/pygobject.git?signed#tag=$pkgver"
-  "git+https://gitlab.gnome.org/GNOME/gobject-introspection-tests.git#commit=53e6bc978d5011f22d0a27cca49a94b19816ca7d"
+  "git+https://gitlab.gnome.org/GNOME/gobject-introspection-tests.git#commit=702a3040905140c66216f98bdc9cdd62f82c2c6b"
   "git+https://github.com/python/pythoncapi-compat#commit=22811c3f0e69908894d2bd724f572b32667f2141"
 )
-b2sums=('cc70d9ed246773858ac1d856c02c8d3c1be35c789979d1e7283acab280ed274695d7d66265c25b2b298ddcca831741751dc0a7566e2cfbcc7297abe6c1c12046'
-        '331ab5a17f2f113ea8f95e5c202e0cfca0d37e9d4029a81f352506a8444f45de539d12711dbee8ef3d4f355d9cef9bf281515c558008fd880d7644d1d9fc0356'
+b2sums=('f71cdd6dc5e820024e826233f81ef594cb57afdf6210e21737742f2c2c36121c2908ed49fb198962070a27ecb6fdc1107f179f78c571e1b88dda7a0dea08fff5'
+        '2099f0ad7fb11cb88ec9aa2aed84d1dbf68119d1e5a0902063ce47148855348c2b382fb7e0eb5b9598c51fc3d1f7dbbef6ad96379631cd09d24e42de3d26d0db'
         '6ff1699812c68bbfe129906da84cec73102d9f1a83975a13a8325341808a71fc73b75e0a8cb532b68dbb7f174bca6d0fb83d48f834e72e74b28fb71a51a8491b')
 validpgpkeys=(
   0EBF782C5D53F7E5FB02A66746BD761F7A49B0EC # Christoph Reiter <reiter.christoph@gmail.com>

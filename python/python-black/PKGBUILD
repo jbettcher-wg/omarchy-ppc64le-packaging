@@ -3,7 +3,7 @@
 # Contributor: James Zhu <jameszhu@berkeley.edu>
 
 pkgname=python-black
-pkgver=26.10.1
+pkgver=26.12.0
 pkgrel=1
 pkgdesc='Uncompromising Python code formatter'
 arch=(any)
@@ -40,8 +40,8 @@ optdepends=(
   'python-colorama: for colored diffs'
 )
 source=("$pkgname::git+$url#tag=$pkgver")
-sha512sums=('46cbeb33168d5292a9bedbf9adcbf3e02a15857f00007480c5c4789b378eaf128291221829f6a4b82c80b180b7035ef02210e9ad4b39b4ded710b715959ed125')
-b2sums=('451841e95b5b984996793ad503b2b8fa6d7250bac5859c1bdff79a648a26623cfe9bf756027c764f6d4ce99a4b5c4d88ed09ef3596c29a1c6618dd2f3fff5ee8')
+sha512sums=('65bd9b9fc0284157a28e37d8c16715ef606d333e1bf73146876c25a3686ccbf0c33f87b30e93717316baab2b29119e5a862643aba800116585a09202971b0668')
+b2sums=('576cdde5e2d53800950b2bece07c2260f2d3fd30cf4f7048c4e5622cb30d89de27c7e3efbda20e6232eff77d0e2243bacf8e9d86006c98445749705537ebdd73')
 
 build() {
   cd "$pkgname"

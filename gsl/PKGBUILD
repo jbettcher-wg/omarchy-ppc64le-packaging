@@ -5,23 +5,26 @@
 # Contributor: Tom Newsom <Jeepster@gmx.co.uk>
 
 pkgname=gsl
-pkgver=2.8
+pkgver=2.9
 pkgrel=1.1
 pkgdesc='The GNU Scientific Library (GSL) is a modern numerical library for C and C++ programmers'
 url='https://www.gnu.org/software/gsl/gsl.html'
 source=(https://ftp.gnu.org/gnu/gsl/$pkgname-$pkgver.tar.gz{,.sig})
 license=(GPL-3.0-only)
-arch=(x86_64 powerpc64le powerpc64 powerpc riscv64)
+arch=(x86_64 powerpc64le)
 depends=(cblas
          glibc
          sh)
-sha256sums=('6a99eeed15632c6354895b1dd542ed5a855c0f15d9ad1326c6fe2b2c9e423190'
+provides=('libgsl.so')
+sha256sums=('9af74cd9f2dde82f36eb9bab12b6c56e408f2f635f56e0b117cb29ba6dd1b31e'
             'SKIP')
-validpgpkeys=(DD61B7FC02790F978360F399245FB74BAE05B3E9) # Patrick Alken <alken@colorado.edu>
+validpgpkeys=(DD61B7FC02790F978360F399245FB74BAE05B3E9
+              954F65899BD846A1FF4B45E595AB2E66D6E71E7D) # Patrick Alken <alken@colorado.edu>
 
 prepare() {
   cd $pkgname-$pkgver
   sed -e 's|cblas/libgslcblas.la||g' -i Makefile.* # Don't link binaries to libgslcblas
+  autoreconf -fiv
 }
 
 build() {

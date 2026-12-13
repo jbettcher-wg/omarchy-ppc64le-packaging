@@ -3,7 +3,7 @@
 # Contributor: dorphell <dorphell@archlinux.org>
 
 pkgname=enchant
-pkgver=2.8.21
+pkgver=2.8.22
 pkgrel=1
 pkgdesc="A wrapper library for generic spell checking"
 url="https://rrthomas.github.io/enchant/"
@@ -38,7 +38,7 @@ source=(
   "git+https://git.savannah.gnu.org/git/gnulib.git"
   "git+https://github.com/gnulib-modules/bootstrap.git"
 )
-b2sums=('fcf34a1949631d43fa122b164eb39d9a042815fe41e9fe0e60e150751b1bc0efc1596d5220c2abe76658d4ce2c6263d265f39606c7e7ede518b2963657586659'
+b2sums=('7fd2110e96c690fe0cca414f5c2fb6f76bc1942ac531051a51859af995bfa98885329d9151563a8b31ad9fade84fac0213a7b09f56345ee8569fbff33ddfe0b8'
         'SKIP'
         'SKIP')
 

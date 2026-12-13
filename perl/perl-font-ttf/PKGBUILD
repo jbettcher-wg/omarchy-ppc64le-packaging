@@ -1,4 +1,3 @@
-# POWER Maintainer: Alexander Baldeck <alex.bldck@gmail.com>
 # Maintainer:
 # Contributor:  Chris Severance aur.severach aATt spamgourmet dott com
 # Contributor: Jason St. John <jstjohn .. purdue . edu>
@@ -6,19 +5,26 @@
 # Contributor: Francois Charette <firmicus@gmx.net>
 
 _perlmod='Font-TTF'
-_modnamespace='Font'
 pkgname="perl-${_perlmod,,}"
-pkgver=1.06
-pkgrel=6
+pkgver=1.07
+pkgrel=1
 pkgdesc="${_perlmod//-/::} - Perl module for TrueType font hacking"
 arch=(any)
 url="https://search.cpan.org/dist/${_perlmod}"
-license=('Artistic2.0')
-depends=(perl-io-string)
+license=('Artistic-2.0')
+depends=(perl-class-tiny perl-clone perl-io-string)
+checkdepends=(noto-fonts-cjk otf-ipaexfont)
 options=(!emptydirs)
-_verwatch=("https://www.cpan.org/modules/by-module/${_modnamespace}/" "${_perlmod}-\([0-9\.]*\)\.tar\.gz" 'l')
-source=("${_verwatch[0]}${_perlmod}-${pkgver}.tar.gz")
-sha256sums=('4b697d444259759ea02d2c442c9bffe5ffe14c9214084a01f743693a944cc293')
+source=("https://www.cpan.org/authors/id/B/BH/BHALLISSY/${_perlmod}-${pkgver}.tar.gz")
+sha256sums=('7556b1419cd9586cedb2e415e00efa7349a2f52b50d7a5905c869b12ed3d9d30')
+
+prepare() {
+  cd "${_perlmod}-${pkgver}"
+
+  # Use Arch's font paths so the CFF and Unicode variation tests run.
+  sed -i 's|/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",.*|/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc",|' t/cff.t
+  sed -i 's|/usr/share/fonts/opentype/ipaexfont-gothic/ipaexg.ttf",.*|/usr/share/fonts/OTF/ipaexg.ttf",|' t/uvs.t
+}
 
 build() {
   cd "${_perlmod}-${pkgver}"
@@ -38,4 +44,3 @@ package() {
   make install DESTDIR="${pkgdir}"
   rm -r "$pkgdir"/usr/lib
 }
-

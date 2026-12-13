@@ -8,7 +8,7 @@ pkgname=(
   libsrtp
   libsrtp-docs
 )
-pkgver=2.8.2
+pkgver=2.8.3
 pkgrel=1
 epoch=1
 pkgdesc="Library for SRTP (Secure Realtime Transport Protocol)"
@@ -28,7 +28,7 @@ makedepends=(
 )
 checkdepends=(procps-ng)
 source=("git+https://github.com/cisco/libsrtp#tag=v$pkgver")
-b2sums=('c09d28980474d1f0bd1b0c5b92668712a0492bddf208151722195ae82858ebc2b9a1af35b9eb4d05b4c5577f483ee26dcd219b373001a220736b765ed88a7bd8')
+b2sums=('a3414b1e407678d9924af09800d1a5ecd3db43a1b7283820c88afea75a75e4dfec46ca3ec8a110f4c0a9f117fdd67ade898d365cf56b06c40c42bd73db39a1f7')
 
 prepare() {
   cd libsrtp

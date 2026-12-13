@@ -5,7 +5,7 @@
 _name=pydantic
 pkgname=python-$_name
 # WARNING: upstream pins pydantic-core down to the patch-level and using other versions breaks tests! only update in lock-step with python-pydantic-core!
-pkgver=2.14.2
+pkgver=2.14.4
 pkgrel=1
 pkgdesc='Data parsing and validation using Python type hints'
 arch=(any)
@@ -58,8 +58,8 @@ optdepends=(
 source=(
   $url/archive/v$pkgver/$_name-v$pkgver.tar.gz
 )
-sha512sums=('6facd3d05866acc06de69a74fc30949bde4d27e3ec5d16de698bb2a15f448f53c00087e188fc026d2578bed0dd7130465f10f5d8ff1c796a875564bd6806afe9')
-b2sums=('4e452b4a919371ec839eb2ada1ae7950bb3d262cc1ea29a69f60a903e03a2ed8a86e96940345ed854aaa5524c4c184654eb81d1d681b3a3ddf9e211cbe03d3e8')
+sha512sums=('3c4287cf8ab449a73ab2094835791e13efa72880999b7a46e06aa84b22b5d8f76fb301cfdfd534dd6fd60fa561215d6f1ac099519bc0bbfb8e6f7fa9ac074700')
+b2sums=('c9abd35b7b48cb8d1f50c6a69b05d3f5563ea4c7aa8ea12be8ee32753dd68946d263c56ca37753b7ffef7c2989e29a33517bb529d3e32e1c3c78c4926622f4bb')
 
 build() {
   cd $_name-$pkgver

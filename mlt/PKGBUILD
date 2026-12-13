@@ -8,87 +8,99 @@
 
 pkgname=mlt
 pkgver=7.42.0
-pkgrel=3
+pkgrel=4
 pkgdesc='An open source multimedia framework'
 arch=(x86_64 powerpc64le)
 url='https://www.mltframework.org'
 license=(LGPL-2.1-only)
-depends=(glibc
-         libebur128
-         libgcc
-         libstdc++)
-optdepends=('ffmpeg: ffmpeg plugin'
-            'fftw: plus plugin'
-            'fontconfig: gdk plugin'
-            'frei0r-plugins: for additional effects'
-            'gdk-pixbuf2: gdk plugin'
-            'glib2: gdk plugin'
-            'jack: JACK sound output plugin'
-            'ladspa: LADSPA plugins'
-            'libepoxy: opengl plugin'
-            'libexif: auto rotate plugin'
-            'libglvnd: opengl plugin'
-            'libplacebo: libplacebo plugin'
-            'libsamplerate: libavresample plugin'
-            'libvorbis: vorbis plugin'
-            'libx11: SDL1 plugin'
-            'libxml2: XML plugin'
-            'lilv: LADSPA plugin'
-            'movit: opengl plugin'
-            'opencv: openCV plugin'
-            'qt6-5compat: Qt6 plugin'
-            'qt6-base: Qt6 plugin'
-            'qt6-svg: Qt6 plugin'
-            'pango: gdk plugin'
-            'python: python bindings'
-            'rnnoise: rnnoise plugin'
-            'rtaudio: rtaudio plugin'
-            'rubberband: audio pitch plugin'
-            'sdl2: SDL2 plugin'
-            'sdl_image: SDL1 plugin'
-            'sdl12-compat: SDL1 plugin'
-            'sox: SOX (Audio Swiss Army Knife) plugin'
-            'vid.stab: video stabilize plugin'
-            'zlib: glaxnimate plugin')
-makedepends=(cmake
-             eigen
-             ffmpeg
-             frei0r-plugins
-             gdk-pixbuf2
-             git
-             imagemagick
-             jack
-             ladspa
-             libdv
-             libexif
-             libsamplerate
-             lilv
-             movit
-             opencv
-             pango
-             python
-             qt6-5compat
-             qt6-svg
-             rnnoise
-             rtaudio
-             rubberband
-             sox
-             sdl_image
-             swig
-             vid.stab
-             vulkan-headers)
-source=(git+https://github.com/mltframework/mlt#tag=v$pkgver
-        git+https://invent.kde.org/graphics/glaxnimate.git
-        git+https://github.com/mbasaglia/thorvg.git)
+depends=(
+  glibc
+  libebur128
+  libgcc
+  libstdc++
+)
+optdepends=(
+  'ffmpeg: ffmpeg plugin'
+  'fftw: plus plugin'
+  'fontconfig: gdk plugin'
+  'frei0r-plugins: for additional effects'
+  'gdk-pixbuf2: gdk plugin'
+  'glib2: gdk plugin'
+  'jack: JACK sound output plugin'
+  'ladspa: LADSPA plugins'
+  'libepoxy: opengl plugin'
+  'libexif: auto rotate plugin'
+  'libglvnd: opengl plugin'
+  'libplacebo: libplacebo plugin'
+  'libsamplerate: libavresample plugin'
+  'libvorbis: vorbis plugin'
+  'libx11: SDL1 plugin'
+  'libxml2: XML plugin'
+  'lilv: LADSPA plugin'
+  'movit: opengl plugin'
+  'opencv: openCV plugin'
+  'qt6-5compat: Qt6 plugin'
+  'qt6-base: Qt6 plugin'
+  'qt6-svg: Qt6 plugin'
+  'pango: gdk plugin'
+  'python: python bindings'
+  'rnnoise: rnnoise plugin'
+  'rtaudio: rtaudio plugin'
+  'rubberband: audio pitch plugin'
+  'sdl2: SDL2 plugin'
+  'sdl_image: SDL1 plugin'
+  'sdl12-compat: SDL1 plugin'
+  'sox: SOX (Audio Swiss Army Knife) plugin'
+  'vid.stab: video stabilize plugin'
+  'zlib: glaxnimate plugin'
+)
+makedepends=(
+  cmake
+  eigen
+  ffmpeg
+  frei0r-plugins
+  gdk-pixbuf2
+  git
+  imagemagick
+  jack
+  ladspa
+  libdv
+  libexif
+  libsamplerate
+  lilv
+  movit
+  opencv
+  pango
+  python
+  qt6-5compat
+  qt6-svg
+  rnnoise
+  rtaudio
+  rubberband
+  sox
+  sdl_image
+  swig
+  vid.stab
+  vulkan-headers
+)
+source=(
+  git+https://github.com/mltframework/mlt#tag=v$pkgver
+  git+https://invent.kde.org/graphics/glaxnimate.git
+  git+https://github.com/mbasaglia/thorvg.git
+  cjson-visibility.patch
+)
 sha256sums=('64d056c11ff0e9872f35fd3c7fc1145b5092d8faf944b2a339b54af3732a2b5f'
             'SKIP'
-            'SKIP')
+            'SKIP'
+            'edf06a56568f8c0d4b6e384a2c18388aeb33a1766a43117c9b2ede16ca41e636')
 
 prepare() {
   cd $pkgname
   git submodule init
   git submodule set-url src/modules/glaxnimate/glaxnimate "$srcdir"/glaxnimate
   git -c protocol.file.allow=always submodule update
+
+  patch -p1 -i ../cjson-visibility.patch # fix symbol conflict with external cJSON
 
   cd src/modules/glaxnimate/glaxnimate
   git submodule init
