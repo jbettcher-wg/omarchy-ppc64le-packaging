@@ -2,8 +2,9 @@
 #
 # Omarchy's LazyVim configuration, rebuilt so it is architecture-honest.
 #
-# Upstream ships omarchy-nvim as arch=any, but it is not: it vendors an x86-64
-# ELF binary under etc/skel/.local/share/nvim/mason/packages -- shfmt, at
+# Upstream shipped omarchy-nvim as arch=any through -6, but it was not: it
+# vendors an x86-64 ELF binary under etc/skel/.local/share/nvim/mason/packages
+# -- shfmt, at
 # 2026.9.21 -- and nothing else in the ~56 MiB package (mostly plugin clones)
 # is machine code.  (Up to 2026.8.13 it vendored stylua as well; the
 # 2026.9.21 build carries shfmt only.)  That is the entire binary surface of
@@ -23,13 +24,13 @@
 # every tool resolve from $PATH.  See no-mason-downloads.lua.
 #
 # Source.  Omarchy now has a recipe for this, omacom/omarchy-pkgs
-# pkgbuilds/omarchy-nvim@60551aaddc09 (2026.9.21-5, what their stable channel
+# pkgbuilds/omarchy-nvim@ab2cc74c (2026.9.21-8, what their stable channel
 # ships), but it produces the package by running `nvim --headless "+Lazy!
 # sync"` inside build(): every plugin is cloned over the network at whatever
 # revision is current, from a LazyVim starter fetched as a moving `main`
 # tarball, and only the resulting lazy-lock.json records what was taken.  The
 # built package is the one fixed point, so it remains the source here: the
-# stable channel's omarchy-nvim-2026.9.21-5-any.pkg.tar.zst, whose sha256
+# stable channel's omarchy-nvim-2026.9.21-8-x86_64.pkg.tar.zst, whose sha256
 # below matches the one in https://pkgs.omarchy.org/stable/x86_64/omarchy.db.
 # package() unpacks it, swaps the binary and adds the drop-ins.
 
@@ -39,7 +40,7 @@ pkgver=2026.9.21
 # against their own versions: 1788996284 refuses to run until omarchy-nvim is
 # 2026.9.21-2 or newer, and our -1 of their -5 content stopped omarchy-migrate
 # there. package() enforces this.
-pkgrel=6
+pkgrel=8.1
 pkgdesc='Pre-built LazyVim configuration with cached plugins (native tools, no mason downloads)'
 arch=(any)
 url='https://github.com/LazyVim/LazyVim'
@@ -65,21 +66,24 @@ optdepends=(
 )
 conflicts=(omarchy-lazyvim)
 # Omarchy's pkgrel of the package repackaged here; ours must stay above it.
-_uprel=5
-_upkg="${pkgname}-${pkgver}-${_uprel}-any.pkg.tar.zst"
+_uprel=8
+# From -7 Omarchy labels it x86_64/aarch64 (its arch=any copy carried the
+# x86-64 shfmt); the content is the same kind: plugin trees plus that one
+# binary, which package() still checks.
+_upkg="${pkgname}-${pkgver}-${_uprel}-x86_64.pkg.tar.zst"
 source=("https://pkgs.omarchy.org/stable/x86_64/${_upkg}"
         no-mason-downloads.lua
         jit_startup.lua
         blink-cmp-build-fuzzy.lua)
 noextract=("${_upkg}")
-sha256sums=('b46d41973cacfcf2d8be371351336a3f689e2eb7b9bacdb7ca81939354cbcbc9'
+sha256sums=('cc4597763552d9e4d98e36ecf918c1bb50e07695cb8f2938fe560a12cf7cb7f9'
             '2425c048171ccded73e92293501d66462a008ec7624f328e44f470a1a1067d5b'
             'f639707ccb384d0ad8a696ee4f2809a4b77995ba1ec4fee8ede45a9584adb3dc'
             '7cb7765e1732501c367113d2f31967c301a6a0c1943b8649eaf0b96ce3d946d4')
 
 _mason=etc/skel/.local/share/nvim/mason
 # The one vendored binary, as named by mason's receipt in this build.
-_shfmt="${_mason}/packages/shfmt/shfmt_v3.14.1_linux_amd64"
+_shfmt="${_mason}/packages/shfmt/shfmt_v3.15.0_linux_amd64"
 
 prepare() {
   rm -rf "${srcdir}/upstream"

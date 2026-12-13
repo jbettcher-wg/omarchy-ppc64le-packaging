@@ -7,7 +7,7 @@
 # than an unavailable-list entry.
 #
 # Omarchy's recipe (github.com/omacom/omarchy-pkgs, pkgbuilds/pi-coding-agent,
-# stable 1.8.0-1) repackages earendil-works' x86_64/aarch64 Bun executables.
+# stable 1.10.0-1) repackages earendil-works' x86_64/aarch64 Bun executables.
 # Pi is MIT-licensed TypeScript, so on POWER it is built from the release tag
 # and run on the distribution's Node, the way nixpkgs builds it
 # (nix/package.nix in the source): the workspace packages are built offline
@@ -29,23 +29,25 @@
 # pkgrel stays above Omarchy's, whose migrations compare versions.
 
 pkgname=pi-coding-agent
-pkgver=1.8.0
+pkgver=1.10.0
 pkgrel=1.1
-# The model catalog revision v1.8.0's nix/model-catalog.json pins; the
+# The model catalog revision v1.10.0's nix/model-catalog.json pins; the
 # revision is the sha256 of the file.
-_catalog=b7931392251e02041c4bfcdd20ef30147a123104a3ec553a446a13f1b0c125a2
+_catalog=06f4aa900bf508b51715f729198d49f942a0f4e07cfb4b628bf28c00d32b371b
 pkgdesc="Pi, a terminal coding agent that works with any model provider"
 arch=('powerpc64le')
 url="https://pi.dev"
 license=('MIT')
 depends=('nodejs>=22.19' 'libxcb' 'ripgrep' 'fd')
 makedepends=('npm' 'gcc' 'file')
+# extra/cln also installs /usr/bin/pi (as Omarchy's recipe).
+conflicts=('cln')
 optdepends=('wl-clipboard: clipboard on Wayland'
             'xclip: clipboard on X11 without the native helper')
 options=('!strip' '!debug')
 source=("pi-${pkgver}.tar.gz::https://github.com/earendil-works/pi/archive/refs/tags/v${pkgver}.tar.gz"
         "pi-model-catalog-${_catalog:0:12}.json::https://pi.dev/api/models/revisions/sha256-${_catalog}?types=chat,image,classifier")
-sha256sums=('1ff12b55eaaa72f6fa80909fe87c45fb06f75f06404c246e7e43aab070173ae3'
+sha256sums=('a7cdb836fdadde3ca3e4c765ad8ce870e96be5e01d7831be46ff9756625a8537'
             "${_catalog}")
 
 # Workspace directory -> runtime package name, as nix/package.nix maps them.

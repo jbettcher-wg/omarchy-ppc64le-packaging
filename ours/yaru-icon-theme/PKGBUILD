@@ -5,7 +5,7 @@
 # published no PKGBUILD for it (it is not in the AUR either:
 # aur.archlinux.org/yaru-icon-theme.git is an empty repo).  Version follows
 # Omarchy's own recipe, omacom/omarchy-pkgs pkgbuilds/yaru-icon-theme@
-# 9fe60302264d (pkgbase yaru, 26.10.3-3, what their stable channel ships),
+# ab2cc74c (pkgbase yaru, 27.04.0-3, what their stable channel ships),
 # which builds every component and splits it nine ways; this recipe builds
 # and ships only the icons (see below).
 #
@@ -33,8 +33,8 @@
 # The result is upstream's default accent-colors list untouched: 20 themes,
 # Yaru and Yaru-dark plus the nine accent colours in light and dark, which is
 # the same set Omarchy's package contains (checked against
-# yaru-icon-theme-26.10.3-3-any.pkg.tar.zst, whose sha256 matches the stable
-# db).  Every -D option build() passes still exists in 26.10.3's
+# yaru-icon-theme-27.04.0-3-any.pkg.tar.zst, whose sha256 matches the stable
+# db).  Every -D option build() passes still exists in 27.04.0's
 # meson_options.txt; meson rejects an unknown one, so a removal would fail
 # loudly rather than widen the package.
 #
@@ -45,7 +45,7 @@
 # 1.4.3-7) if a future version changes that, but it is not a dependency today.
 
 pkgname=yaru-icon-theme
-pkgver=26.10.3
+pkgver=27.04.0
 pkgrel=1
 pkgdesc='Yaru default ubuntu icon theme'
 arch=(any)
@@ -54,7 +54,7 @@ license=('GPL-3.0-only' 'CC-BY-SA-4.0')
 depends=(hicolor-icon-theme gtk-update-icon-cache librsvg)
 makedepends=(meson ninja sassc python)
 source=("yaru-${pkgver}.tar.gz::${url}/archive/refs/tags/${pkgver}.tar.gz")
-sha256sums=('ac396932559dd1b515ee4d94d470093dfac407027d9609e756299df9e06c3f7b')
+sha256sums=('81001ff7dd1e6cd992f3b5db393e56993377d852e95d3538660ddeedd430a58a')
 
 # The 20 themes Omarchy's package contains, and the assertion that we produced
 # the same set.  A silent change to upstream's default accent-colors list would

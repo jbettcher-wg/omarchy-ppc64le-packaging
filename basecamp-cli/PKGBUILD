@@ -3,7 +3,7 @@
 #
 # Omarchy 4.6's basecamp-cli (Install > CLI > Basecamp, and migration
 # 1795441383 for anyone who had mise's basecamp). Omarchy's recipe
-# (github.com/omacom/omarchy-pkgs, pkgbuilds/basecamp-cli, stable 0.31.0-1)
+# (github.com/omacom/omarchy-pkgs, pkgbuilds/basecamp-cli, stable 0.32.0-1)
 # repackages 37signals' x86_64/aarch64 release binaries. 37signals publishes
 # the source (MIT, Go) and no ppc64le build, so this builds the same program
 # from the release tag, with the ldflags upstream's .goreleaser.yaml stamps.
@@ -17,19 +17,19 @@
 # toolchain when go.mod asks for a newer one: fail instead.
 # pkgrel stays above Omarchy's, whose migrations compare versions.
 #
-# golang.org/x/sys v0.49.0 -> v0.50.0, as cliamp 2.4.1-2 did. v0.49.0 moved
-# unix.Syscall, Syscall6, RawSyscall and RawSyscall6 on ppc64x into assembly
-# that jumps to package syscall's ABI0 entry through R31/CTR. ELFv2's global
-# entry derives the TOC from R12, so in a PIE build each of those calls returns
-# with r2 wherever the stale R12 put it. 0.31.0 as tagged died during init on
-# the first `basecamp completion bash`: SIGSEGV with PC=0 out of
-# regexp/syntax's compiler. v0.50.0 jumps through R12 and is upstream's fix;
-# drop this bump once basecamp-cli's go.mod reaches it.
+# golang.org/x/sys: v0.49.0 moved unix.Syscall, Syscall6, RawSyscall and
+# RawSyscall6 on ppc64x into assembly that jumps to package syscall's ABI0
+# entry through R31/CTR. ELFv2's global entry derives the TOC from R12, so in a
+# PIE build each of those calls returns with r2 wherever the stale R12 put it:
+# 0.31.0 as tagged died during init on the first `basecamp completion bash`,
+# SIGSEGV with PC=0 out of regexp/syntax's compiler, and 0.31.0-1.1 carried a
+# bump to v0.50.0, which jumps through R12. 0.32.0's go.mod has v0.50.0
+# itself, so the bump is gone; build() still refuses a v0.49.0 link.
 
 pkgname=basecamp-cli
-pkgver=0.31.0
+pkgver=0.32.0
 pkgrel=1.1
-_commit=c496327e2fd08aac8ca2533f54a5ca04fb9d7f10
+_commit=f5ee200cefd360353c5047550dbd966aaff87716
 pkgdesc="CLI for Basecamp project management"
 arch=('powerpc64le')
 url="https://github.com/basecamp/basecamp-cli"
@@ -39,14 +39,11 @@ makedepends=('go>=2:1.26.7')
 provides=('basecamp')
 conflicts=('basecamp' 'basecamp-bin')
 source=("${pkgname}-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz")
-sha256sums=('ea62633df7d23584b91b3c20dd3d7dc417fe52c5fb079cd4df4b423184c23a08')
+sha256sums=('8020f59884f84287ba02eebfcb5fca419c6ff931feda28d375ca7b5c6364a27c')
 
 prepare() {
   cd "${pkgname}-${pkgver}"
   export GOTOOLCHAIN=local GOFLAGS="-mod=readonly -modcacherw"
-  # See the x/sys note above. go get rewrites go.mod and go.sum, which
-  # -mod=readonly forbids, so it runs without it.
-  GOFLAGS="-modcacherw" go get golang.org/x/sys@v0.50.0
   go mod download
 }
 

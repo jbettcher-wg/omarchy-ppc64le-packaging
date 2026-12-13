@@ -2,7 +2,7 @@
 # Upstream maintainer: Omarchy <https://omarchy.org>
 #
 # Omarchy's recipe (github.com/omacom/omarchy-pkgs, pkgbuilds/openrouter-ori at
-# 7ac7793c, Omarchy stable 0.18.1-1), with POWER added.
+# ab2cc74c, Omarchy stable 0.18.5-1), with POWER added.
 #
 # ppc64le: Ori has no ppc64le build, so POWER installs the vendor's aarch64
 # build and POWERarm (a default package on POWER) runs it through binfmt_misc.
@@ -20,10 +20,10 @@
 #
 # Omarchy's recipe follows.
 pkgname=openrouter-ori
-pkgver=0.18.1
+pkgver=0.18.5
 pkgrel=1.1
 # Upstream tags each release cli-<version>-<build>, the build being its commit.
-_build=f6bb7e8
+_build=eeae653
 pkgdesc="Ori, OpenRouter's local agent CLI"
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url="https://openrouter.ai/labs/ori"
@@ -40,9 +40,9 @@ source_powerpc64le=("ori-${pkgver}-powerpc64le.gz::${_release}/ori-linux-arm64.g
 depends_powerpc64le=('powerarm')
 sha256sums=('ee6f303260558acde280e51efed82d48c189ca64a8b4807568409f0ed23058cf'
             '8cfae42bd1d691f592e7ff9707d5539d76fc002f509b18ca49c4c0be6022917b')
-sha256sums_x86_64=('c3cd74f7e7353d5420f4fd7299e0b7b973a60a587dd88918b6cee0999fabad7c')
-sha256sums_aarch64=('9c0abcbf09b1e41934b07884be5f78c701de53676716becb5ab8f946d774cac8')
-sha256sums_powerpc64le=('9c0abcbf09b1e41934b07884be5f78c701de53676716becb5ab8f946d774cac8')
+sha256sums_x86_64=('10d514b09b0f62995a743041010c7703b4a673cf271af28edc6f121a2cc5a5e9')
+sha256sums_aarch64=('a6ddd7a1b688d3cc5d241a8ab7bcd0e9d20db1f682832dad86d77270545ad187')
+sha256sums_powerpc64le=('a6ddd7a1b688d3cc5d241a8ab7bcd0e9d20db1f682832dad86d77270545ad187')
 
 package() {
   install -Dm755 "${srcdir}/ori-${pkgver}-${CARCH}" "${pkgdir}/usr/lib/${pkgname}/ori"
