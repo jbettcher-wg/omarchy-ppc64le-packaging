@@ -16,6 +16,15 @@
 # makepkg.conf, and GOTOOLCHAIN=local keeps go from fetching Google's
 # toolchain when go.mod asks for a newer one: fail instead.
 # pkgrel stays above Omarchy's, whose migrations compare versions.
+#
+# golang.org/x/sys v0.49.0 -> v0.50.0, as cliamp 2.4.1-2 did. v0.49.0 moved
+# unix.Syscall, Syscall6, RawSyscall and RawSyscall6 on ppc64x into assembly
+# that jumps to package syscall's ABI0 entry through R31/CTR. ELFv2's global
+# entry derives the TOC from R12, so in a PIE build each of those calls returns
+# with r2 wherever the stale R12 put it. 0.31.0 as tagged died during init on
+# the first `basecamp completion bash`: SIGSEGV with PC=0 out of
+# regexp/syntax's compiler. v0.50.0 jumps through R12 and is upstream's fix;
+# drop this bump once basecamp-cli's go.mod reaches it.
 
 pkgname=basecamp-cli
 pkgver=0.31.0
@@ -35,6 +44,9 @@ sha256sums=('ea62633df7d23584b91b3c20dd3d7dc417fe52c5fb079cd4df4b423184c23a08')
 prepare() {
   cd "${pkgname}-${pkgver}"
   export GOTOOLCHAIN=local GOFLAGS="-mod=readonly -modcacherw"
+  # See the x/sys note above. go get rewrites go.mod and go.sum, which
+  # -mod=readonly forbids, so it runs without it.
+  GOFLAGS="-modcacherw" go get golang.org/x/sys@v0.50.0
   go mod download
 }
 
@@ -49,6 +61,10 @@ build() {
   go build -o basecamp -ldflags "-linkmode=external -s -w -buildid= \
     -X ${_v}.Version=${pkgver} -X ${_v}.Commit=${_commit} -X ${_v}.Date=${_date}" \
     ./cmd/basecamp
+  if go version -m basecamp | grep -qP '^\tdep\tgolang.org/x/sys\tv0\.49\.0\t'; then
+    echo "basecamp-cli: still linked against golang.org/x/sys v0.49.0" >&2
+    return 1
+  fi
   # The completions .goreleaser.yaml generates before each release.
   mkdir -p completions
   ./basecamp completion bash >completions/basecamp.bash
