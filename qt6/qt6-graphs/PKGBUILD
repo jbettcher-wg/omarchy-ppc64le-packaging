@@ -1,10 +1,10 @@
 # Maintainer: Antonio Rojas <arojas@archlinux.org>
 
 pkgname=qt6-graphs
-_pkgver=6.11.2
+_pkgver=6.12.1
 pkgver=${_pkgver/-/}
 pkgrel=1
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 url='https://www.qt.io'
 license=(GPL-3.0-only
          LGPL-3.0-only
@@ -23,7 +23,7 @@ makedepends=(cmake
 groups=(qt6)
 _pkgfn=${pkgname/6-/}
 source=(git+https://code.qt.io/qt/$_pkgfn#tag=v$_pkgver)
-sha256sums=('049db351efb94a21258ebab805d822454fa3394ec812f5916fa75566ef13a1c6')
+sha256sums=('fa1aa0e8b8b936df7c1cc6c914c19d8d00b47e1a57b0207b7bc829a63cff1bf9')
 
 build() {
   cmake -B build -S $_pkgfn -G Ninja \

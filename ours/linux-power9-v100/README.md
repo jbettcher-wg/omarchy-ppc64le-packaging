@@ -121,11 +121,12 @@ start / kill / restart of GPU jobs with memory returning to 0 MiB,
   without a GPU behind `nvidia.ko`.
 
 Still to test on the AC922 with V100s: the same list as the 7.2.9 run above,
-plus `0011` with the GPUs and with whatever else shares their PHBs, and the
-power cap below.
+plus `0011` with the GPUs and with whatever else shares their PHBs.
+
+The GPUs' 163 W power limit is set by hand, not a kernel or firmware cap:
+raising it to 250 W (+53%) bought about 3-5%, not worth the power. An earlier version of this
+README listed it as an unexplained known issue; it is not one.
 
 ## Known issues
 
-- GPUs report a 163 W power cap where 4.18 gave 220 W. Unexplained; may be
-  OCC/firmware rather than kernel.
 - Model load to the cards looked somewhat slower than on 4.18. Not measured.

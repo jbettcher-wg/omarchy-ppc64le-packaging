@@ -3,10 +3,10 @@
 # Contributor: Andrea Scarpino <andrea@archlinux.org>
 
 pkgname=qt6-tools
-_pkgver=6.11.2
+_pkgver=6.12.1
 pkgver=${_pkgver/-/}
-pkgrel=2.1
-arch=(powerpc64le)
+pkgrel=1
+arch=(x86_64 powerpc64le)
 url='https://www.qt.io'
 license=(GPL-3.0-only
          LGPL-3.0-only
@@ -14,6 +14,7 @@ license=(GPL-3.0-only
          Qt-GPL-exception-1.0)
 pkgdesc='A cross-platform application and UI framework (Development Tools, QtHelp)'
 depends=(glibc
+         libgcc
          libstdc++
          litehtml
          qt6-base
@@ -30,18 +31,15 @@ optdepends=('clang: for qdoc and lupdate'
 groups=(qt6)
 _pkgfn=${pkgname/6-/}
 source=(git+https://code.qt.io/qt/$_pkgfn#tag=v$_pkgver
-        git+https://code.qt.io/playground/qlitehtml
-        llvm22.patch)
-sha256sums=('6ff5d183828701302b4041ee779ac06a3e8eaf91b838ef4fbf05160551678796'
-            'SKIP'
-            '9833ec2c2ab32ca8f2e241a7f5d848133b81bf4ec39ec3941f9d39d5c81a2d01')
+        git+https://code.qt.io/playground/qlitehtml)
+sha256sums=('9501ccd061fe7835df675048ea55219da37f864118627acc6bfb2d97bbe4a426'
+            'SKIP')
 
 prepare() {
   cd $_pkgfn
   git submodule init
   git submodule set-url src/assistant/qlitehtml "$srcdir"/qlitehtml
   git -c protocol.file.allow=always submodule update
-  patch -Np1 < ../llvm22.patch
 
 # Support litehtml 0.10
   cd src/assistant/qlitehtml

@@ -2,10 +2,10 @@
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 
 pkgname=qt6-httpserver
-_pkgver=6.11.2
+_pkgver=6.12.1
 pkgver=${_pkgver/-/}
 pkgrel=1
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 url='https://www.qt.io'
 license=(GPL-3.0-only
          LGPL-3.0-only
@@ -22,7 +22,7 @@ makedepends=(cmake
 groups=(qt6)
 _pkgfn=${pkgname/6-/}
 source=(git+https://code.qt.io/qt/$_pkgfn#tag=v$_pkgver)
-sha256sums=('792e9dcfbfcdc798e1dff259504a09edbb1ab3183e53a9f02f68326f91b66667')
+sha256sums=('82bd684064ebe0c647cf86029f8f61ef7421e2255e435125456ca1e9e997a1ae')
 
 build() {
   cmake -B build -S $_pkgfn -G Ninja \

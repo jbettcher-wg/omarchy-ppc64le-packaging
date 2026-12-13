@@ -5,71 +5,86 @@
 # Contributor: Gustavo Alvarez <sl1pkn07@gmail.com>
 
 pkgname=kdenlive
-pkgver=26.08.3
-pkgrel=1
+pkgver=26.12.0
+pkgrel=2
 pkgdesc='A non-linear video editor for Linux using the MLT video framework'
 arch=(x86_64 powerpc64le)
 url='https://apps.kde.org/kdenlive/'
 license=(GPL-2.0-or-later)
 depends=(ffmpeg
-         frei0r-plugins
-         glibc
-         karchive
-         kbookmarks
-         kcodecs
-         kcolorscheme
-         kcompletion
-         kconfig
-         kconfigwidgets
-         kcoreaddons
-         kcrash
-         kdbusaddons
-         kddockwidgets
-         kfilemetadata
-         kguiaddons
-         ki18n
-         kiconthemes
-         kio
-         kitemviews
-         knewstuff
-         knotifications
-         knotifyconfig
-         ktextwidgets
-         kwidgetsaddons
-         kxmlgui
-         libstdc++
-         mlt
-         opentimelineio
-         purpose
-         qqc2-desktop-style
-         qt6-base
-         qt6-declarative
-         qt6-multimedia
-         qt6-networkauth
-         qt6-svg
-         solid)
-makedepends=(extra-cmake-modules
-             imath
-             kdoctools)
-optdepends=('bigsh0t: VR360 effects'
-            'dvgrab: for firewire capture'
-            'kimageformats: support for dds, xcf, exr, psd, and more image formats'
-            'noise-suppression-for-voice: noise suppression effect'
-            'opencv: for motion tracking'
-            'plasma-desktop: theme configuration'
-            'python-openai-whisper: speech to text (Whisper engine)'
-            'python-srt_equalizer: speech to text (Whisper engine)'
-            'python-vosk: speech to text (VOSK engine)'
-            'qt6-imageformats: support for tiff, webp, and more image formats'
-            'recordmydesktop: for screen capture')
-groups=(kde-applications
-        kde-multimedia)
-source=(https://download.kde.org/stable/release-service/$pkgver/src/$pkgname-$pkgver.tar.xz{,.sig})
-sha256sums=('4bfa3dc856ecabd1f1b3283741591350e33fd0141f878bcf6331450ee4adcaee'
-            'SKIP')
+  frei0r-plugins
+  glibc
+  karchive
+  kbookmarks
+  kcodecs
+  kcolorscheme
+  kcompletion
+  kconfig
+  kconfigwidgets
+  kcoreaddons
+  kcrash
+  kdbusaddons
+  kddockwidgets
+  kfilemetadata
+  kguiaddons
+  ki18n
+  kiconthemes
+  kio
+  kitemviews
+  knewstuff
+  knotifications
+  knotifyconfig
+  ktextwidgets
+  kwidgetsaddons
+  kxmlgui
+  libstdc++
+  mlt
+  opentimelineio
+  purpose
+  qqc2-desktop-style
+  qt6-base
+  qt6-declarative
+  qt6-multimedia
+  qt6-networkauth
+  qt6-svg
+  solid
+)
+makedepends=(
+  extra-cmake-modules
+  imath
+  kdoctools
+)
+optdepends=(
+  'bigsh0t: VR360 effects'
+  'dvgrab: for firewire capture'
+  'kimageformats: support for dds, xcf, exr, psd, and more image formats'
+  'noise-suppression-for-voice: noise suppression effect'
+  'opencv: for motion tracking'
+  'plasma-desktop: theme configuration'
+  'python-openai-whisper: speech to text (Whisper engine)'
+  'python-srt_equalizer: speech to text (Whisper engine)'
+  'python-vosk: speech to text (VOSK engine)'
+  'qt6-imageformats: support for tiff, webp, and more image formats'
+  'recordmydesktop: for screen capture'
+)
+groups=(
+  kde-applications
+  kde-multimedia
+)
+source=(
+  https://download.kde.org/stable/release-service/$pkgver/src/$pkgname-$pkgver.tar.xz{,.sig}
+  https://invent.kde.org/multimedia/kdenlive/-/commit/556515edf3fabf57e7d4c292228454f8749b161d.patch
+)
+sha256sums=('192fa1a990e2438f98589206dd8d59b147c2a7e620c47ca01bb8fee91ebf1e99'
+            'SKIP'
+            '411c7de19f36ba7d2773f55ea7e1645ee02d818199e6a44590404b68335fc548')
 validpgpkeys=(CA262C6C83DE4D2FB28A332A3A6A4DB839EAA6D7  # Albert Astals Cid <aacid@kde.org>
               F23275E4BF10AFC1DF6914A6DBD2CE893E2D1C87  # Christoph Feck <cfeck@kde.org>
               D81C0CB38EB725EF6691C385BB463350D6EF31EF) # Heiko Becker <heiko.becker@kde.org>
+
+prepare() {
+  patch -d $pkgname-$pkgver -p1 < 556515edf3fabf57e7d4c292228454f8749b161d.patch # Fix startup crash
+}
 
 build() {
   cmake -B build -S $pkgname-$pkgver \

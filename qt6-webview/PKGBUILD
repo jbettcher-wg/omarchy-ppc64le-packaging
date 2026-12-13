@@ -2,10 +2,10 @@
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 
 pkgname=qt6-webview
-_pkgver=6.11.2
+_pkgver=6.12.1
 pkgver=${_pkgver/-/}
 pkgrel=1
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 url='https://www.qt.io'
 license=(GPL-3.0-only
          LGPL-3.0-only
@@ -23,7 +23,7 @@ makedepends=(cmake
 groups=(qt6)
 _pkgfn=${pkgname/6-/}
 source=(git+https://code.qt.io/qt/$_pkgfn#tag=v$_pkgver)
-sha256sums=('bbea27b16258d38d269d293062a9f986214ad61b3e3951e0cad6deb91c7d78a7')
+sha256sums=('7a3472f1dd5340ea8a58715f4988e0cd4458112e906dd045843a713d970fa27f')
 
 build() {
   cmake -B build -S $_pkgfn -G Ninja \

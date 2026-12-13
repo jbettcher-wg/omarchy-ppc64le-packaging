@@ -3,10 +3,10 @@
 # Contributor: Andrea Scarpino <andrea@archlinux.org>
 
 pkgname=qt6-networkauth
-_pkgver=6.11.2
+_pkgver=6.12.1
 pkgver=${_pkgver/-/}
 pkgrel=1
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 url='https://www.qt.io'
 license=(GPL-3.0-only
          LGPL-3.0-only
@@ -22,7 +22,7 @@ makedepends=(cmake
 groups=(qt6)
 _pkgfn=${pkgname/6-/}
 source=(git+https://code.qt.io/qt/$_pkgfn#tag=v$_pkgver)
-sha256sums=('f29725b18d2d3c716ad714d4ff96925aef08b73b62f752eecf56fb052cc29bef')
+sha256sums=('a1c26b0f8383c7877e668768339bee588fd0a6e332ce310101c68de97e47c951')
 
 build() {
   cmake -B build -S $_pkgfn -G Ninja \

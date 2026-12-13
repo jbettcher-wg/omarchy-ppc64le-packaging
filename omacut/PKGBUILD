@@ -7,12 +7,6 @@
 # CMakeLists.txt is for an aarch64 GCC note and is harmless here). pkgrel
 # 1.1 sorts above their 1.
 #
-# 0001 (ours): omacut 0.8.4's tests use a QDragEnterEvent(QPointF, ...)
-# constructor that is new in Qt 6.12; our Qt is 6.11.2 (Arch has 6.12.1),
-# and the test target is part of `all`. The app itself builds on 6.11, and
-# with the one-line fix upstream's suite passes 96/96 there (offscreen,
-# 2026-12-10). Drop the patch when our Qt reaches 6.12.
-#
 # Upstream builds with CMake through bin/build (configure as Release, then
 # cmake --build -j$(nproc)). CMake reads makepkg's CFLAGS/CXXFLAGS/LDFLAGS
 # from the environment, so the hardening flags and the baseline pool's
@@ -30,7 +24,7 @@
 
 pkgname=omacut
 pkgver=0.8.4
-pkgrel=1.1
+pkgrel=1.2
 pkgdesc='Dead-simple video length trimmer built with Qt Quick and ffmpeg'
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url='https://github.com/omacom/omacut'
@@ -57,15 +51,8 @@ makedepends=(
 checkdepends=(
   'qt6-multimedia-ffmpeg'
 )
-source=("$pkgname-$pkgver.tar.gz::https://github.com/omacom/omacut/archive/refs/tags/v$pkgver.tar.gz"
-        0001-tests-build-dropUrls-against-Qt-6.11.patch)
-sha256sums=('079faa74ead1eb51a9767c76a85b0edfa07af92ead088ee6d56e32fc04569d64'
-            '2290c9c0c188d6802f0befc80038169c43f156ac442a963d593859c219f4d08f')
-
-prepare() {
-  cd "$srcdir/$pkgname-$pkgver"
-  patch -Np1 -i ../0001-tests-build-dropUrls-against-Qt-6.11.patch
-}
+source=("$pkgname-$pkgver.tar.gz::https://github.com/omacom/omacut/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('079faa74ead1eb51a9767c76a85b0edfa07af92ead088ee6d56e32fc04569d64')
 
 build() {
   cd "$srcdir/$pkgname-$pkgver"

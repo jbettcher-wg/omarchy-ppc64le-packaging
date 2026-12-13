@@ -2,10 +2,10 @@
 # Maintainer: Felix Yan <felixonmars@archlinux.org>
 
 pkgname=qt6-serialbus
-_pkgver=6.11.2
+_pkgver=6.12.1
 pkgver=${_pkgver/-/}
 pkgrel=1
-arch=(powerpc64le)
+arch=(x86_64 powerpc64le)
 url='https://www.qt.io'
 license=(GPL-3.0-only
          LGPL-3.0-only
@@ -22,7 +22,7 @@ makedepends=(cmake
 groups=(qt6)
 _pkgfn=${pkgname/6-/}
 source=(git+https://code.qt.io/qt/$_pkgfn#tag=v$_pkgver)
-sha256sums=('403285e8bf408b6faecec67b936be110531ee113ec97542119b52dc3a0a74115')
+sha256sums=('0778e7d72e26be9dd8be917ed6109f9ef2736915a9a318eb61fb3a3e0ea60f2a')
 
 build() {
   cmake -B build -S $_pkgfn -G Ninja \
