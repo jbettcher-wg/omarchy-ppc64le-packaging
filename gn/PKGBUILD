@@ -4,8 +4,9 @@
 
 pkgname=gn
 # ppc64le: Arch POWER's gn is too old for current Chromium, so we package the
-# gn Chromium pins. 938087829fcb is chromium 158's DEPS gn_version
-# (2026-10-22). Keep it at the pin of the chromium we build, not in between:
+# gn Chromium pins. 4df39f484f1f is chromium 159's DEPS gn_version
+# (2026-11-05; 158 pinned 938087829fcb). Keep it at the pin of the chromium we
+# build, not in between:
 # since 526295467b gn turns check_includes_strict on by default, and since
 # 9fe99e2621 a strict target no longer makes its dependents wait for its
 # private header generators. 158 lists its exceptions in
@@ -13,8 +14,8 @@ pkgname=gn
 # 157's pin (00359618) 158 passed `gn gen` and then failed on generated headers
 # that did not exist yet. Electron takes pool gn too and inherits this on its
 # next rebuild.
-pkgver=0.2603.93808782
-_commit=938087829fcbcc8fd87835ee301dd522c7637685
+pkgver=0.2616.4df39f48
+_commit=4df39f484f1f49f5c7f6264adc88d27811cb7b00
 pkgrel=1
 pkgdesc="Meta-build system that generates build files for Ninja"
 arch=('x86_64' 'powerpc64le')
@@ -35,6 +36,9 @@ build() {
   # ppc64le: build with clang, as Arch does (makedepends=clang). bq's makepkg
   # environment otherwise hands build/gen.py GCC, and gn's -Werror then trips on
   # GCC-only warnings (-Werror=format-security without -Wformat, -Wcomment).
+  # Since 00748cec (0.2605) gen.py downloads a hermetic clang and sysroot
+  # through CIPD whenever CXX is unset; with CXX set it uses ours, so this line
+  # is also what keeps the build off the network.
   export CC=clang CXX=clang++ AR=ar
   ./build/gen.py
   # Name the targets: since ~0.2560 the default includes check_all, whose
