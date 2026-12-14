@@ -1,0 +1,27 @@
+# Maintainer:
+
+pkgname=anari-sdk
+pkgver=0.17.1
+pkgrel=1
+pkgdesc='ANARI Software Development Kit (SDK)'
+arch=(x86_64 powerpc64le)
+url='https://github.com/KhronosGroup/ANARI-SDK'
+license=(Apache-2.0)
+depends=(glibc
+         libgcc
+         libstdc++
+         python)
+makedepends=(cmake
+             git)
+source=(git+https://github.com/KhronosGroup/ANARI-SDK#tag=v$pkgver)
+sha256sums=('9b23c762cb36839ca46db3b26f564de75ee3721bcea52f2622885f3e9a04d6a3')
+
+build() {
+  cmake -B build -S ANARI-SDK \
+    -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

@@ -16,8 +16,8 @@
 # Contributor: Jamin Collins
 
 pkgname=freecad
-pkgver=1.1.3
-pkgrel=3.3
+pkgver=26.3
+pkgrel=2
 pkgdesc='Feature based parametric 3D CAD modeler'
 arch=(x86_64 powerpc64le)
 url='https://www.freecad.org'
@@ -43,6 +43,7 @@ depends=(
   pyside6
   python
   python-defusedxml
+  python-lark-parser
   python-matplotlib
   python-numpy
   python-packaging
@@ -91,8 +92,8 @@ optdepends=(
 )
 options=(!lto)
 source=("git+https://github.com/$pkgname/$pkgname#tag=$pkgver")
-sha512sums=('6fa2655290fa7a5f0577935bfdc4c10e94fe627bce32a813972abf0631d878b193da7a4a91963c223938fe9ad5cbbf337b2c2444df152efcc7deef2c0310cd6a')
-b2sums=('a15f971550d573512dd8d8dec66d426d75aa22e5c0eab6983e2d890f3a537bd0a95f2b4b626d4b857f76af073cfd181ef556446e7ccefd5167501d196601eb57')
+sha512sums=('f62e662011fa4b73d7129bf745a1db14a9577f206f388eab1e9cf8208638f22ca5010202cc46ac63a239994e41408d8cc9a76117e845f66711192d3d4bbbd0d0')
+b2sums=('dc092109bbbfe0f3523cc80671c65f58e4dc36972ea72d4d9fbf51a795a28237d3a6055b2b958f19cf7cb5f6db6258598f89bbc3054342740b6362e901ca2a00')
 
 prepare() {
   cd freecad
@@ -101,10 +102,8 @@ prepare() {
   # https://github.com/FreeCAD/FreeCAD/pull/30899
   git cherry-pick --no-commit e3e56059865849c6b1c85161f69183ad872414e3
 
-  # ppc64le (ours): backport the PySide 6.12 include fix, which moved
-  # PySide::PyObjectWrapper from signalmanager.h to pyobjectwrapper.h
-  # https://github.com/FreeCAD/FreeCAD/commit/636365fd4a30e017c76ef6a44cf045e77ec5e632
-  git cherry-pick --no-commit 636365fd4a30e017c76ef6a44cf045e77ec5e632
+  # fix build with PySide 6.12
+  sed -e 's|signalmanager.h|pyobjectwrapper.h|' -i src/Gui/PythonWrapper.cpp
 
   git submodule update --init --recursive
 }
