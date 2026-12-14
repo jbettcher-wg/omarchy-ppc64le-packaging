@@ -2,7 +2,7 @@
 
 pkgname=dvisvgm
 pkgver=3.7
-pkgrel=1
+pkgrel=1.1
 pkgdesc='A fast DVI, EPS, and PDF to SVG converter'
 arch=(x86_64 powerpc64le)
 url='https://dvisvgm.de/'
@@ -20,9 +20,13 @@ depends=(brotli
          xxhash
          zlib)
 optdepends=('mupdf-tools: to process PDF files')
+# python-lxml: src/opt2cpp.py imports it. git checks out CommandLine.hpp before
+# options.xml, so the XML is always newer, and once the first compile has
+# written the dependency files, make install regenerates the header with it.
 makedepends=(autoconf-archive
              git
-             python)
+             python
+             python-lxml)
 source=(git+https://github.com/mgieseki/dvisvgm#tag=$pkgver)
 sha256sums=('67a9c79730931b3035a9c89edab2f9c02756c79355cff92117265e856fd99d87')
 
