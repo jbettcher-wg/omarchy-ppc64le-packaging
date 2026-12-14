@@ -1,8 +1,10 @@
-diff --git a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
-index 130910c4de..43c6c0973d 100644
+Context refreshed for 159 (V8 15.9), code unchanged: upstream moved the
+Int32 invariant of Maglev to sign-extended, which changed the context lines
+next to both hunks. Neither hunk depends on the extension of Int32 values.
+
 --- a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
 +++ b/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
-@@ -793,9 +793,17 @@ inline void MaglevAssembler::ToUint8Clamped(Register result,
+@@ -856,9 +856,17 @@ inline void MaglevAssembler::ToUint8Clamped(Register result,
                                              Label* max, Label* done) {
    TemporaryRegisterScope temps(this);
    DoubleRegister scratch = temps.AcquireScratchDouble();
@@ -22,11 +24,9 @@ index 130910c4de..43c6c0973d 100644
    MacroAssembler::LoadDoubleLiteral(scratch, base::Double(255.0));
    fcmpu(value, scratch);
    JumpIf(ge, max);
-diff --git a/v8/src/maglev/ppc/maglev-ir-ppc.cc b/v8/src/maglev/ppc/maglev-ir-ppc.cc
-index aabd8fb51c..2e78dcbce1 100644
 --- a/v8/src/maglev/ppc/maglev-ir-ppc.cc
 +++ b/v8/src/maglev/ppc/maglev-ir-ppc.cc
-@@ -422,11 +422,17 @@ void Int32MultiplyWithOverflow::GenerateCode(MaglevAssembler* masm,
+@@ -426,11 +426,17 @@ void Int32MultiplyWithOverflow::GenerateCode(MaglevAssembler* masm,
  
    MaglevAssembler::TemporaryRegisterScope temps(masm);
    Register temp = temps.AcquireScratch();
@@ -44,9 +44,9 @@ index aabd8fb51c..2e78dcbce1 100644
 -  __ EmitEagerDeoptIf(overflow, DeoptimizeReason::kOverflow, this);
 +  __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
  
-   // Making sure that the 32-bit output is zero-extended.
-   __ ZeroExtWord32(out, out);
-@@ -497,8 +503,12 @@ void Int32DivideWithOverflow::GenerateCode(MaglevAssembler* masm,
+   // Making sure that the 32-bit output is sign-extended.
+   __ extsw(out, out);
+@@ -501,8 +507,12 @@ void Int32DivideWithOverflow::GenerateCode(MaglevAssembler* masm,
    __ bind(*done);
  
    // Perform the actual integer division.
@@ -59,4 +59,4 @@ index aabd8fb51c..2e78dcbce1 100644
 -  __ EmitEagerDeoptIf(overflow, DeoptimizeReason::kNotInt32, this);
  
    // Check that the remainder is zero.
-   __ mullw(r0, out, right);
+   MaglevAssembler::TemporaryRegisterScope temps(masm);

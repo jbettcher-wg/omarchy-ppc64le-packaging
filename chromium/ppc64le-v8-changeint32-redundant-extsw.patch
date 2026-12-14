@@ -178,10 +178,15 @@ complement of this one from the consumer side.  Upstreamable as-is; not
 ppc64le packaging specific.  arm64 (kArm64Sbfx on the sar shape) and riscv64
 (IsSignExtendWord32ToWord64 -> kArchNop) already do the equivalent.
 
+Context refreshed for 159 (V8 15.9), code unchanged: upstream removed the
+ppc VisitBitcastWord32ToWord64 just above this function. The two whitelisted
+producers (sraw/srawi, extsb/extsh) and the Word64 truncate are emitted as
+before.
+
 --- a/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
 +++ b/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
-@@ -1336,8 +1336,89 @@
-   EmitIdentity(node);
+@@ -1329,8 +1329,89 @@ void InstructionSelector::VisitTryTruncateFloat64ToUint32(OpIndex node) {
+   VisitTryTruncateDouble(this, kPPC_DoubleToUint32, node);
  }
  
 +namespace {

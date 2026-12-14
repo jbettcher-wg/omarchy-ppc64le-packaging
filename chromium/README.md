@@ -47,6 +47,26 @@ production builds.
 
 ## Patch provenance: use the tag, not master
 
+**159 uses r7, which is r6 with two patches rebased.** Upstream added i386 and
+WebAssembly cases next to the ppc64 ones, so Debian's context no longer matched:
+`sandbox/0001-sandbox-Enable-seccomp_bpf-for-ppc64.patch` (the IsSocketCall,
+IsDeniedGetOrModifySocket, IsNetworkSocketInformation and recv/recvfrom guards
+in `syscall_sets.cc`/`.h`, 4 hunks) and `third_party/skia-vsx-instructions.patch`
+(the `SKRP_CPU_VSX` selection and the wide-stage ABI line in
+`SkRasterPipeline_opts.h`, 2 hunks). Only those file sections were regenerated;
+every other byte of both patches is Debian's. Debian still has no 157, 158 or
+159 set: on 2026-12-14 master was at 156.0.8078.149-1. Every entry applies to
+159.0.8154.58 on both lanes with no rejects. Built with the `tar` line below and
+`--mtime='2026-12-14 00:00:00Z'`, `gzip -n9` (sha256 `ca678562…285d2152`).
+
+The pregenerated libaom config in Debian's set was stale again at 159 (five
+missing av1_rtcd.h functions, one removed aom_dsp_rtcd.h function, three new
+aom_config keys). `ppc64le-libaom-rtcd-sync.patch` now makes the ppc64 headers
+equal to linux/generic plus Debian's ppc setup lines, and replaces 158's
+`ppc64le-libaom-calc-centroids-rtcd.patch`. libvpx matched; ffmpeg's ppc64
+config is older than x64's, but every key it lacks is 0 on x64 and only read by
+`#if`, and the keys only it has are no longer referenced.
+
 **158 uses r6, which is r5 with one hunk rebased:** the
 `!defined(ARCH_CPU_PPC64_FAMILY)` exclusion in crashpad's
 `capture_context_test.cc` (a test we do not build), because upstream added an

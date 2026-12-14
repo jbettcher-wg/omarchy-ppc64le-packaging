@@ -19,9 +19,13 @@ reading XER[OV] on this lane needs mcrxr, emulated rather than implemented
 since POWER4.  POWER8 pool only, like the original; on POWER9 mcrxrx is
 native and measured at parity.
 
+Context refreshed for 159 (V8 15.9), code unchanged: the overflow cases of
+FlagsConditionToCondition moved by the lines mul32-neg32-overflow-cmpd adds
+for kPPC_Mul32 and kPPC_Neg32.
+
 --- a/v8/src/compiler/backend/ppc/code-generator-ppc.cc
 +++ b/v8/src/compiler/backend/ppc/code-generator-ppc.cc
-@@ -384,8 +384,13 @@
+@@ -383,8 +383,13 @@ Condition FlagsConditionToCondition(FlagsCondition condition, ArchOpcode op) {
          case kPPC_Add64:
          case kPPC_Sub64:
          case kPPC_Neg64:
@@ -35,8 +39,8 @@ native and measured at parity.
 +          return ne;
          case kPPC_Add32:
          case kPPC_Sub32:
-         case kPPC_Mul32:
-@@ -403,8 +408,9 @@
+           return overflow32;
+@@ -405,8 +410,9 @@ Condition FlagsConditionToCondition(FlagsCondition condition, ArchOpcode op) {
          case kPPC_Add64:
          case kPPC_Sub64:
          case kPPC_Neg64:
@@ -46,8 +50,8 @@ native and measured at parity.
 +          return eq;
          case kPPC_Add32:
          case kPPC_Sub32:
-         case kPPC_Mul32:
-@@ -1604,9 +1610,11 @@
+           return nooverflow32;
+@@ -1598,9 +1604,11 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
        break;
      case kPPC_Mul64:
        if (FlagsModeField::decode(instr->opcode()) != kFlags_none) {

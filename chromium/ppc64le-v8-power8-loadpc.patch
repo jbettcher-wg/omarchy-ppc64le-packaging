@@ -29,10 +29,26 @@ This patch:
   live range spans a helper that acquires a scratch or uses r0, and no 157
   caller passes r0 to a helper whose POWER8 body uses r0. No other change.
 
-diff -ruN a/v8/src/codegen/ppc/assembler-ppc.cc b/v8/src/codegen/ppc/assembler-ppc.cc
+159 rebase (V8 15.9, chromium 159.0.8154.58):
+- kPPC_Add32/Add64 and kPPC_Sub32/Sub64: upstream now materialises the
+  immediate operand in a UseScratchRegisterScope scratch instead of r0.
+  The POWER9-or-64-bit arm takes that code as it is; the POWER8 sequence is
+  unchanged, and still uses r0 only as the RT of add/subf and as a source
+  of xor/or, never as a base register or as the RA of addi.
+- 159 moves more code-generator temporaries from r0 to the {ip, r25, r26,
+  r11} pool (Tst32/Tst64, ByteRev, the SIMD helpers, the jump table,
+  frame setup). The pool itself is unchanged, r0 is still not allocatable,
+  and no added line here names a pool register. Re-audited the helpers
+  whose POWER8 bodies use r0 (ModS32/ModU32/ModS64/ModU64, the
+  CountTrailingZeros pair, Maglev TrySmiTagInt32/SmiAddConstant/
+  SmiSubConstant): every 159 caller passes registers from the TurboFan,
+  Maglev or Liftoff allocators (Liftoff's set starts at r3), never r0.
+- Upstream Maglev now keeps Int32 values sign-extended. Every Maglev path
+  this patch synthesises still ends in upstream's extsw(out, out).
+
 --- a/v8/src/codegen/ppc/assembler-ppc.cc
 +++ b/v8/src/codegen/ppc/assembler-ppc.cc
-@@ -58,9 +58,8 @@
+@@ -58,9 +58,8 @@ static CpuFeatureSet CpuFeaturesImpliedByCompiler() {
  }
  
  bool CpuFeatures::SupportsSimd128() {
@@ -44,7 +60,7 @@ diff -ruN a/v8/src/codegen/ppc/assembler-ppc.cc b/v8/src/codegen/ppc/assembler-p
  #else
    return false;
  #endif  // V8_ENABLE_SIMD128
-@@ -1519,6 +1518,10 @@
+@@ -1519,6 +1518,10 @@ void Assembler::crxor(int bt, int ba, int bb) {
    emit(EXT1 | CRXOR | bt * B21 | ba * B16 | bb * B11);
  }
  
@@ -55,10 +71,9 @@ diff -ruN a/v8/src/codegen/ppc/assembler-ppc.cc b/v8/src/codegen/ppc/assembler-p
  void Assembler::creqv(int bt, int ba, int bb) {
    emit(EXT1 | CREQV | bt * B21 | ba * B16 | bb * B11);
  }
-diff -ruN a/v8/src/codegen/ppc/assembler-ppc.h b/v8/src/codegen/ppc/assembler-ppc.h
 --- a/v8/src/codegen/ppc/assembler-ppc.h
 +++ b/v8/src/codegen/ppc/assembler-ppc.h
-@@ -1077,6 +1077,7 @@
+@@ -1077,6 +1077,7 @@ class Assembler : public AssemblerBase {
  
    // Special register access
    void crxor(int bt, int ba, int bb);
@@ -66,10 +81,9 @@ diff -ruN a/v8/src/codegen/ppc/assembler-ppc.h b/v8/src/codegen/ppc/assembler-pp
    void crclr(int bt) { crxor(bt, bt, bt); }
    void creqv(int bt, int ba, int bb);
    void crset(int bt) { creqv(bt, bt, bt); }
-diff -ruN a/v8/src/codegen/ppc/constants-ppc.h b/v8/src/codegen/ppc/constants-ppc.h
 --- a/v8/src/codegen/ppc/constants-ppc.h
 +++ b/v8/src/codegen/ppc/constants-ppc.h
-@@ -3065,7 +3065,11 @@
+@@ -3065,7 +3065,11 @@ const Instr rtCallRedirInstr = TWI;
  
  constexpr uint8_t kInstrSize = 4;
  constexpr uint8_t kInstrSizeLog2 = 2;
@@ -81,10 +95,9 @@ diff -ruN a/v8/src/codegen/ppc/constants-ppc.h b/v8/src/codegen/ppc/constants-pp
  
  class Instruction {
   public:
-diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro-assembler-ppc.cc
 --- a/v8/src/codegen/ppc/macro-assembler-ppc.cc
 +++ b/v8/src/codegen/ppc/macro-assembler-ppc.cc
-@@ -589,11 +589,12 @@
+@@ -589,11 +589,12 @@ void MacroAssembler::MultiPushDoubles(DoubleRegList dregs, Register location) {
  }
  
  void MacroAssembler::MultiPushV128(Simd128RegList simd_regs,
@@ -98,7 +111,7 @@ diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro
    for (int16_t i = Simd128Register::kNumRegisters - 1; i >= 0; i--) {
      if ((simd_regs.bits() & (1 << i)) != 0) {
        Simd128Register simd_reg = Simd128Register::from_code(i);
-@@ -601,6 +602,7 @@
+@@ -601,6 +602,7 @@ void MacroAssembler::MultiPushV128(Simd128RegList simd_regs,
        StoreSimd128(simd_reg, MemOperand(location, stack_offset));
      }
    }
@@ -106,7 +119,7 @@ diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro
  }
  
  void MacroAssembler::MultiPopDoubles(DoubleRegList dregs, Register location) {
-@@ -619,6 +621,7 @@
+@@ -619,6 +621,7 @@ void MacroAssembler::MultiPopDoubles(DoubleRegList dregs, Register location) {
  void MacroAssembler::MultiPopV128(Simd128RegList simd_regs, Register location) {
    int16_t stack_offset = 0;
  
@@ -114,7 +127,7 @@ diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro
    for (int16_t i = 0; i < Simd128Register::kNumRegisters; i++) {
      if ((simd_regs.bits() & (1 << i)) != 0) {
        Simd128Register simd_reg = Simd128Register::from_code(i);
-@@ -626,6 +629,9 @@
+@@ -626,6 +629,9 @@ void MacroAssembler::MultiPopV128(Simd128RegList simd_regs, Register location) {
        stack_offset += kSimd128Size;
      }
    }
@@ -124,7 +137,7 @@ diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro
    addi(location, location, Operand(stack_offset));
  }
  
-@@ -1193,7 +1199,13 @@
+@@ -1193,7 +1199,13 @@ void MacroAssembler::LoadConstantPoolPointerRegisterFromCodeTargetAddress(
  }
  
  void MacroAssembler::LoadPC(Register dst) {
@@ -138,7 +151,7 @@ diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro
  }
  
  void MacroAssembler::ComputeCodeStartAddress(Register dst) {
-@@ -2622,19 +2634,43 @@
+@@ -2619,19 +2631,43 @@ void MacroAssembler::DivU32(Register dst, Register src, Register value, OEBit s,
  }
  
  void MacroAssembler::ModS64(Register dst, Register src, Register value) {
@@ -186,7 +199,7 @@ diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro
    ZeroExtWord32(dst, dst);
  }
  
-@@ -4956,12 +4992,26 @@
+@@ -5004,12 +5040,26 @@ void MacroAssembler::CountLeadingZerosU64(Register dst, Register src, RCBit r) {
  
  void MacroAssembler::CountTrailingZerosU32(Register dst, Register src,
                                             RCBit r) {
@@ -213,10 +226,9 @@ diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro
  }
  
  void MacroAssembler::ClearByteU64(Register dst, int byte_idx) {
-diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.h b/v8/src/codegen/ppc/macro-assembler-ppc.h
 --- a/v8/src/codegen/ppc/macro-assembler-ppc.h
 +++ b/v8/src/codegen/ppc/macro-assembler-ppc.h
-@@ -972,7 +972,13 @@
+@@ -972,7 +972,13 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
    // Usage: call the appropriate arithmetic function and then call one of the
    // flow control functions with the corresponding label.
    void MoveToCrFromXer(CRegister cr) {
@@ -230,10 +242,9 @@ diff -ruN a/v8/src/codegen/ppc/macro-assembler-ppc.h b/v8/src/codegen/ppc/macro-
    }
  
    // Performs a truncating conversion of a floating point number as used by
-diff -ruN a/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/v8/src/compiler/backend/ppc/code-generator-ppc.cc
 --- a/v8/src/compiler/backend/ppc/code-generator-ppc.cc
 +++ b/v8/src/compiler/backend/ppc/code-generator-ppc.cc
-@@ -1402,14 +1402,33 @@
+@@ -1415,16 +1415,35 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
      case kPPC_Add32:
      case kPPC_Add64:
        if (FlagsModeField::decode(instr->opcode()) != kFlags_none) {
@@ -246,15 +257,17 @@ diff -ruN a/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/v8/src/compiler/
 +            __ add(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1),
 +                   SetOE);
 +          } else {
-+            __ mov(r0, i.InputImmediate(1));
-+            __ add(i.OutputRegister(), i.InputRegister(0), r0, SetOE);
++            UseScratchRegisterScope temps(masm());
++            Register scratch = temps.Acquire();
++            __ mov(scratch, i.InputImmediate(1));
++            __ add(i.OutputRegister(), i.InputRegister(0), scratch, SetOE);
 +          }
 +          __ MoveToCrFromXer(cr0);
          } else {
--          __ mov(r0, i.InputImmediate(1));
--          __ add(i.OutputRegister(), i.InputRegister(0), r0, SetOE);
-+          UseScratchRegisterScope temps(masm());
-+          Register scratch = temps.Acquire();
+           UseScratchRegisterScope temps(masm());
+           Register scratch = temps.Acquire();
+-          __ mov(scratch, i.InputImmediate(1));
+-          __ add(i.OutputRegister(), i.InputRegister(0), scratch, SetOE);
 +          Register scratch2 = temps.Acquire();
 +          Register right =
 +              HasRegisterInput(instr, 1) ? i.InputRegister(1) : scratch2;
@@ -273,7 +286,7 @@ diff -ruN a/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/v8/src/compiler/
        } else {
          if (HasRegisterInput(instr, 1)) {
            __ add(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1),
-@@ -1429,14 +1448,33 @@
+@@ -1444,16 +1463,35 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
      case kPPC_Sub32:
      case kPPC_Sub64:
        if (FlagsModeField::decode(instr->opcode()) != kFlags_none) {
@@ -286,15 +299,17 @@ diff -ruN a/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/v8/src/compiler/
 +            __ sub(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1),
 +                   SetOE);
 +          } else {
-+            __ mov(r0, i.InputImmediate(1));
-+            __ sub(i.OutputRegister(), i.InputRegister(0), r0, SetOE);
++            UseScratchRegisterScope temps(masm());
++            Register scratch = temps.Acquire();
++            __ mov(scratch, i.InputImmediate(1));
++            __ sub(i.OutputRegister(), i.InputRegister(0), scratch, SetOE);
 +          }
 +          __ MoveToCrFromXer(cr0);
          } else {
--          __ mov(r0, i.InputImmediate(1));
--          __ sub(i.OutputRegister(), i.InputRegister(0), r0, SetOE);
-+          UseScratchRegisterScope temps(masm());
-+          Register scratch = temps.Acquire();
+           UseScratchRegisterScope temps(masm());
+           Register scratch = temps.Acquire();
+-          __ mov(scratch, i.InputImmediate(1));
+-          __ sub(i.OutputRegister(), i.InputRegister(0), scratch, SetOE);
 +          Register scratch2 = temps.Acquire();
 +          Register right =
 +              HasRegisterInput(instr, 1) ? i.InputRegister(1) : scratch2;
@@ -313,7 +328,7 @@ diff -ruN a/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/v8/src/compiler/
        } else {
          if (HasRegisterInput(instr, 1)) {
            __ sub(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1),
-@@ -1517,16 +1555,16 @@
+@@ -1534,16 +1572,16 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
        ASSEMBLE_FLOAT_BINOP_RC(fdiv, MiscField::decode(instr->opcode()));
        break;
      case kPPC_Mod32:
@@ -334,7 +349,7 @@ diff -ruN a/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/v8/src/compiler/
        break;
      case kPPC_ModDouble:
        // TODO(bmeurer): We should really get rid of this special instruction,
-@@ -1599,8 +1637,19 @@
+@@ -1616,8 +1654,19 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
      case kPPC_Neg32:
      case kPPC_Neg64:
        if (FlagsModeField::decode(instr->opcode()) != kFlags_none) {
@@ -356,10 +371,9 @@ diff -ruN a/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/v8/src/compiler/
        } else {
          __ neg(i.OutputRegister(), i.InputRegister(0), LeaveOE,
                 i.OutputRCBit());
-diff -ruN a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
 --- a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
 +++ b/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
-@@ -216,9 +216,17 @@
+@@ -216,9 +216,17 @@ inline void MaglevAssembler::BindBlock(BasicBlock* block) {
  // Returns the condition code for the no overflow flag.
  inline Condition MaglevAssembler::TrySmiTagInt32(Register dst, Register src) {
    if (SmiValuesAre31Bits()) {
@@ -378,7 +392,7 @@ diff -ruN a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/v8/src/maglev/ppc/mag
    } else {
      SmiTag(dst, src);
    }
-@@ -249,9 +257,20 @@
+@@ -249,9 +257,20 @@ inline void MaglevAssembler::SmiAddConstant(Register dst, Register src,
  
    Move(scratch, Smi::FromInt(value));
    if (SmiValuesAre31Bits()) {
@@ -399,7 +413,7 @@ diff -ruN a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/v8/src/maglev/ppc/mag
    } else {
      AddS64(dst, src, scratch, SetOE, SetRC);
      JumpIf(kOverflow, fail, distance);
-@@ -271,9 +290,20 @@
+@@ -271,9 +290,20 @@ inline void MaglevAssembler::SmiSubConstant(Register dst, Register src,
  
    Move(scratch, Smi::FromInt(value));
    if (SmiValuesAre31Bits()) {
@@ -420,10 +434,9 @@ diff -ruN a/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/v8/src/maglev/ppc/mag
    } else {
      SubS64(dst, src, scratch, SetOE, SetRC);
      JumpIf(kOverflow, fail, distance);
-diff -ruN a/v8/src/maglev/ppc/maglev-ir-ppc.cc b/v8/src/maglev/ppc/maglev-ir-ppc.cc
 --- a/v8/src/maglev/ppc/maglev-ir-ppc.cc
 +++ b/v8/src/maglev/ppc/maglev-ir-ppc.cc
-@@ -32,8 +32,15 @@
+@@ -32,8 +32,15 @@ void Int32NegateWithOverflow::GenerateCode(MaglevAssembler* masm,
    __ CmpS32(value, Operand::Zero());
    __ EmitEagerDeoptIf(eq, DeoptimizeReason::kOverflow, this);
  
@@ -441,7 +454,7 @@ diff -ruN a/v8/src/maglev/ppc/maglev-ir-ppc.cc b/v8/src/maglev/ppc/maglev-ir-ppc
      // Output register must not be a register input into the eager deopt info.
      DCHECK_REGLIST_EMPTY(RegList{out} &
                           GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
-@@ -50,8 +57,14 @@
+@@ -50,8 +57,14 @@ void Int32AbsWithOverflow::GenerateCode(MaglevAssembler* masm,
    __ CmpS32(out, Operand::Zero());
    __ bge(&done);
  
@@ -458,7 +471,7 @@ diff -ruN a/v8/src/maglev/ppc/maglev-ir-ppc.cc b/v8/src/maglev/ppc/maglev-ir-ppc
    DCHECK_REGLIST_EMPTY(RegList{out} &
                         GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
    __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
-@@ -95,9 +108,17 @@
+@@ -95,9 +108,17 @@ void Int32IncrementWithOverflow::GenerateCode(MaglevAssembler* masm,
    Register out = ToRegister(result());
    MaglevAssembler::TemporaryRegisterScope temps(masm);
    Register scratch = temps.AcquireScratch();
@@ -479,7 +492,7 @@ diff -ruN a/v8/src/maglev/ppc/maglev-ir-ppc.cc b/v8/src/maglev/ppc/maglev-ir-ppc
  
    // Output register must not be a register input into the eager deopt info.
    DCHECK_REGLIST_EMPTY(RegList{out} &
-@@ -118,9 +139,17 @@
+@@ -118,9 +139,17 @@ void Int32DecrementWithOverflow::GenerateCode(MaglevAssembler* masm,
    Register out = ToRegister(result());
    MaglevAssembler::TemporaryRegisterScope temps(masm);
    Register scratch = temps.AcquireScratch();
@@ -500,7 +513,7 @@ diff -ruN a/v8/src/maglev/ppc/maglev-ir-ppc.cc b/v8/src/maglev/ppc/maglev-ir-ppc
  
    // Output register must not be a register input into the eager deopt info.
    DCHECK_REGLIST_EMPTY(RegList{out} &
-@@ -373,6 +402,9 @@
+@@ -373,6 +402,9 @@ void Int32AddWithOverflow::SetValueLocationConstraints() {
    UseRegister(LeftInput());
    UseRegister(RightInput());
    DefineAsRegister(this);
@@ -510,7 +523,7 @@ diff -ruN a/v8/src/maglev/ppc/maglev-ir-ppc.cc b/v8/src/maglev/ppc/maglev-ir-ppc
  }
  
  void Int32AddWithOverflow::GenerateCode(MaglevAssembler* masm,
-@@ -380,8 +412,20 @@
+@@ -380,8 +412,20 @@ void Int32AddWithOverflow::GenerateCode(MaglevAssembler* masm,
    Register left = ToRegister(LeftInput());
    Register right = ToRegister(RightInput());
    Register out = ToRegister(result());
@@ -533,7 +546,7 @@ diff -ruN a/v8/src/maglev/ppc/maglev-ir-ppc.cc b/v8/src/maglev/ppc/maglev-ir-ppc
      // The output register shouldn't be a register input into the eager deopt
      // info.
      DCHECK_REGLIST_EMPTY(RegList{out} &
-@@ -394,14 +438,29 @@
+@@ -394,14 +438,29 @@ void Int32SubtractWithOverflow::SetValueLocationConstraints() {
    UseRegister(LeftInput());
    UseRegister(RightInput());
    DefineAsRegister(this);

@@ -54,9 +54,14 @@ POWER9 (196 operand pairs against __builtin_mul_overflow, including
 garbage upper words) by the Turbofan patch above; what is unverified here
 is this function, not the identity.  Upstreamable as-is.
 
+Context refreshed for 159 (V8 15.9), code unchanged: upstream Maglev now
+keeps Int32 values sign-extended (extsw where it used ZeroExtWord32), which
+moved this patch's trailing context. Re-checked against that invariant: the
+sequence already leaves out sign-extended.
+
 --- a/v8/src/maglev/ppc/maglev-ir-ppc.cc
 +++ b/v8/src/maglev/ppc/maglev-ir-ppc.cc
-@@ -422,17 +422,24 @@
+@@ -426,17 +426,24 @@ void Int32MultiplyWithOverflow::GenerateCode(MaglevAssembler* masm,
  
    MaglevAssembler::TemporaryRegisterScope temps(masm);
    Register temp = temps.AcquireScratch();
@@ -87,5 +92,5 @@ is this function, not the identity.  Upstreamable as-is.
 -  __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
 +  __ EmitEagerDeoptIf(ne, DeoptimizeReason::kOverflow, this);
  
-   // Making sure that the 32-bit output is zero-extended.
-   __ ZeroExtWord32(out, out);
+   // Making sure that the 32-bit output is sign-extended.
+   __ extsw(out, out);

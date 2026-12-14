@@ -18,7 +18,7 @@
 # Contributor: Daniel J Griffiths <ghost1227@archlinux.us>
 
 pkgname=chromium
-pkgver=158.0.8127.107
+pkgver=159.0.8154.58
 pkgrel=1
 _launcher_ver=8
 _manual_clone=0
@@ -29,7 +29,7 @@ _system_clang=1
 # (tools/rust/update_rust.py), as in Arch's recipe. It links rustc's own crates,
 # so it must be built by the same rustc as chromium and re-checked with every
 # rust bump.
-_crubit_rev=d757594f6f7ac27c0cf9c8ea63d9136f8e1f77ae
+_crubit_rev=6cdbd6b427cbaf539e32c84d8df42a4830981304
 
 # ppc64le ISA level.
 #   0 = POWER9 (ISA 3.0). THE DEFAULT IN THIS TREE. Drops the POWER8 forcing
@@ -103,7 +103,8 @@ makedepends=(
   'python'
   'qt6-base'
   # Versioned: crubit's revision (_crubit_rev) is paired with this rustc.
-  'rust>=1:1.99.1'
+  # 159's crubit (6cdbd6b4) is built with 1.100.1, as Arch does.
+  'rust>=1:1.100.1'
   'rust-bindgen'
   # crubit links rustc's own crates (rustc-dev) and reads std's source.
   'rust-src'
@@ -116,12 +117,13 @@ makedepends=(
   # build failure into a plan-time one. Not a runtime dep -- chromium does not
   # need tsc to run, only to build.
   'typescript>=6.0.0'
-  # Likewise: 158's DEPS pins gn 938087829fcb. Its check_includes_strict
-  # exceptions need that gn. The 157 pin passes `gn gen`, but the build then
-  # fails on generated headers that do not exist yet. Arch instead uses a gn
-  # older than the strict default, plus its revert-gn-check-includes patch,
-  # which is not needed here.
-  'gn>=0.2603'
+  # Likewise: 159's DEPS pins gn 4df39f484f1f (0.2616; 158 pinned
+  # 938087829fcb, 0.2603). Build each chromium with its own pin: with an older
+  # gn, 158 passed `gn gen` and then failed on generated headers that did not
+  # exist yet, because its check_includes_strict exceptions need the pinned gn.
+  # Arch instead uses a gn older than the strict default, plus its
+  # revert-gn-check-includes patch, which is not needed here.
+  'gn>=0.2616'
 )
 optdepends=('pipewire: WebRTC desktop sharing under Wayland'
             'kdialog: support for native dialogs in Plasma'
@@ -149,7 +151,7 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         enable-widevine-arm64.patch
         use-oauth2-client-switches-as-default.patch
         glibc-2.42-baud-rate-fix.patch
-        chromium-ppc64le-patches-r6.tar.gz
+        chromium-ppc64le-patches-r7.tar.gz
         swiftshader-ppc-xcoff-baseclasses.patch
         chromium-151-dawn-cipd-add-ppc64le.patch
         debian-disable-lint.patch
@@ -177,9 +179,9 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         ppc64le-v8-regexp-codegen.patch
         ppc64le-v8-regexp-position-offsets.patch
         ppc64le-v8-nonvolatile-simd-registers.patch
-        ppc64le-libaom-calc-centroids-rtcd.patch
+        ppc64le-libaom-rtcd-sync.patch
         ppc64le-spin-yield-restore-priority.patch)
-sha256sums=('660ab903396da3b8fbcbf3a19cc14843ba50925aeb4a2ec9d7d0885cfa94d6a6'
+sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             'SKIP'
             '213e50f48b67feb4441078d50b0fd431df34323be15be97c55302d3fdac4483a'
             '11a96ffa21448ec4c63dd5c8d6795a1998d8e5cd5a689d91aea4d2bdd13fb06e'
@@ -198,13 +200,13 @@ sha256sums=('660ab903396da3b8fbcbf3a19cc14843ba50925aeb4a2ec9d7d0885cfa94d6a6'
             '5ee4bb69379ac0cea7946c9f8f4ca9e20e0a9e4ee2ee9121eb0ebbb94dd7e928'
             '9343afa1a4308a7cfb3317229f5aff7778688debcc03c4a74a85908aa1d0cc3a'
             '1c1898f263eaacbc069a8e1a3e732852350350d1dad4cb1a6bba430e3b796cd0'
-            'd785aef869b04329b801a0e96635c93cdd79214186bd9138375f5425a5f31dbc'
+            'ca678562df5110a39bf5a329f71a8b653729a9b0b43f8d8861f90274285d2152'
             '389faf07f2fc7f0180998c78417ca23b7c8fa37d3ddd2f5ab569334834c3a955'
             'b255d76dc4a82070ae87c906fb62167eae4e111797edfb3f9aefce3402c8f071'
             '6bf93ab62f409b2c89996dfbd5b28b47986c0b09c828f44e84b024988dc2ec8b'
             '8ff9029c4b6f2a8ca684c4390111eb9c3f4d272b874aa181adece8ded4e1a434'
-            '15ed9f82d29941f584077f8b3ee70410ea31f7d22ff9baa600bed0055e9a63dc'
-            'de1414e4cb5ec1a245097e829ddb706a9ca6a4d706ba417289663fe5c821406c'
+            'b32e0808fdc268a7cc29a8346012c18c9995d8b579fcef282d202f84c53cb88a'
+            '3f0990b5f71a5fef5345144750f44727b53b09f00e12489ce2995a3baa43d65f'
             '508a1776e46dfc95e108d358bc2c16004f1f1424e0da5010cb8274745a7bdea9'
             'ae27c0be4f29a6f786d7ee9059cee564c727a80db975f00b914d6a7af797ec81'
             'a2b07814d7c67b099e35b9389aec90169d9c6581f16df088fb41190a7ebda64f'
@@ -215,18 +217,18 @@ sha256sums=('660ab903396da3b8fbcbf3a19cc14843ba50925aeb4a2ec9d7d0885cfa94d6a6'
             '301141c1e4bef63157cf477a7eb77b93cab365e6ff23b09215b8f8f2e75c9f8e'
             '7c35b60364f22d5238ffba88260f76a1d0dbae94377ac010e232b80b2c751485'
             '0d64f2e39ae5322b52f293a7900da064c6b3993250b05ab2a769de667a60a4f2'
-            'ba673a1e6a3b041a379101837d2e87f291f080ff1c61ca66ee429fb495201cec'
-            'b2f75ea74cd91f1b9ff46b4eef16c592c9a0adb7c9c8ea20a7bb213e60d40988'
-            'c9dc83799477716595c1fe9bd49a06a4b9f2ba526dc2247e2435dada3502182e'
-            'e65ab1ea4235c6028af80c8c4246e8b608d4d5ba2f708437656451b1720552c7'
+            '8768181af17e329d9d5f518bc2f926c7328cd5ea24864fcca01d1de539d409b0'
+            '9d9265ba31b43c98442abb9176d6f58e4ddbcced04e007ea6bccd8f66723f258'
+            '418c83392f6efa3525ec463b0a5bbb641d91a0f7a97b118dd77af9800e2c73db'
+            'ca4509a2cf559d6c68dcab99e3db4ac12bc204c70fd9c4a5897016ab2fc7a56f'
             'd0700aa8c5929f91b38a9bd4aed4947be09173a338dadedb30bd3da3caabf66f'
-            '4f177124eb9b73a1960ac1c1b6ec1882c6ff4af4e2404933edc99288fa7a2cdf'
+            '097022b5ec90620badcfcbf4574c8298dccac5768156324356f85acb732406fd'
             '15516f00cf96da79c7e3edda73644e9af39e57aeab6da3ad885d9a040f4cbd40'
             '2dda7bc39c2f1b258201a747db12285c3a440f014715882d76328092c378de25'
             '5e97e71f91c78cd1fb7da772529dab771597589a105f54886885f45e9256007f'
             'dbff45814945cf556f3ed4f2992610759b00a21f048e184f224084a41884ef77'
             'b1738d4132e5afa0e471beb63e372ee2065ed54f4b5113c4af3614a822874898'
-            '3d8e028ff748cf8f482359c2da51d1f4c2f2556487cdecb68c7d3be89ccd2110'
+            '0218e813b4e253ab7471467243743fb24d30a64aa482abb349a1c6d8c9d557f1'
             'd33ae506da9082bee242d33d5b7714c98bb84f9257e355d3ff2e3dcf1bf77e50')
 
 if (( _manual_clone )); then
@@ -356,6 +358,11 @@ prepare() {
   # The unbundled brotli doesn't provide brotli:headers
   sed -i '/brotli:headers/ d' third_party/pdfium/core/fxcodec/BUILD.gn
 
+  # Caspian gets the system zstd headers through its :decompress dependency.
+  # https://chromium-review.googlesource.com/c/chromium/src/+/8809914
+  sed -i '/^    "\/\/third_party\/zstd:headers",$/d' \
+    tools/binary_size/libsupersize/viewer/caspian/BUILD.gn
+
   if [[ $CARCH == powerpc64le ]]; then
     # swiftshader bundles a stripped LLVM 10.0 (src/Reactor/BUILD.gn pins
     # llvm_dir to third_party/llvm-10.0; the llvm-16.0 tree beside it is never
@@ -377,17 +384,23 @@ prepare() {
     patch -Np1 -i ../chromium-151-dawn-cipd-add-ppc64le.patch
   fi
 
-  # ppc64le patches (Debian chromium-team, series-ordered). r6 is r5 with one
-  # hunk rebased for 158: the PPC64 exclusion in crashpad's
-  # capture_context_test.cc, a test we do not build. Debian has no 157 or 158
-  # set (master is back on 156 and reverted its 157 refresh). r5 is
+  # ppc64le patches (Debian chromium-team, series-ordered). r7 is r6 with two
+  # patches rebased for 159, where upstream added i386 and WebAssembly cases
+  # beside the ppc64 ones: in sandbox/0001-sandbox-Enable-seccomp_bpf-for-ppc64
+  # the IsSocketCall, IsDeniedGetOrModifySocket, IsNetworkSocketInformation and
+  # recv/recvfrom guards (4 hunks, all in syscall_sets.cc/.h), and in
+  # skia-vsx-instructions the SKRP_CPU_VSX selection and the wide-stage ABI
+  # line of SkRasterPipeline_opts.h (2 hunks). r6 is r5 with one hunk rebased
+  # for 158: the PPC64 exclusion in crashpad's capture_context_test.cc, a test
+  # we do not build. Debian has no 157, 158 or 159 set (on 2026-12-14 master
+  # is at 156.0.8078.149-1 and reverted its 157 refresh). r5 is
   # debian/patches/ppc64le of https://salsa.debian.org/chromium-team/chromium
   # at commit 2da61670e210461810681997ab3f26e59c2d5193 (2026-11-05, master,
   # their UNRELEASED 157.0.8103.38-1), with debian-series being that commit's
   # `ppc64le/` series entries. The rule is to take the tag matching pkgver,
   # never master; this is the exception, because Debian has not tagged a 157
-  # and master was the only 157 set that existed. All of r6's entries apply to
-  # 158.0.8127.88 on both lanes with no rejects. Replace it with the tag's set
+  # and master was the only 157 set that existed. All of r7's entries apply to
+  # 159.0.8154.58 on both lanes with no rejects. Replace it with the tag's set
   # once Debian publishes one.
   if [[ $CARCH == powerpc64le ]]; then
     # Series entries this recipe does not apply, with the reason. Each was
@@ -488,13 +501,16 @@ prepare() {
     msg2 "Applying ppc64le patch: ppc64le-crashpad-minidump-system-info-arch.patch"
     patch -Np1 -i "$srcdir/ppc64le-crashpad-minidump-system-info-arch.patch"
 
-    # Debian's pregenerated libaom headers predate 158's libaom, which needs two
-    # more entries in av1_rtcd.h. The patch that adds those headers creates new
-    # files, so it always applies, even when they are out of date. On every
-    # update, compare linux/ppc64 with linux/generic for libaom and libvpx.
-    # Must stay after the series loop.
-    msg2 "Applying ppc64le patch: ppc64le-libaom-calc-centroids-rtcd.patch"
-    patch -Np1 -i "$srcdir/ppc64le-libaom-calc-centroids-rtcd.patch"
+    # Debian's pregenerated libaom config predates this libaom: 158 needed two
+    # more av1_rtcd.h entries, 159 five more, one fewer in aom_dsp_rtcd.h and
+    # three new aom_config keys. The patch that adds that config creates new
+    # files, so it always applies, even when they are out of date. This patch
+    # makes the ppc64 headers linux/generic's plus Debian's ppc setup lines. On
+    # every update, compare linux/ppc64 with linux/generic for libaom and
+    # libvpx (protos.py), and ffmpeg's config keys. Must stay after the series
+    # loop.
+    msg2 "Applying ppc64le patch: ppc64le-libaom-rtcd-sync.patch"
+    patch -Np1 -i "$srcdir/ppc64le-libaom-rtcd-sync.patch"
 
     # V8, PartitionAlloc and base pause with a bare "or 31,31,31", which sets
     # the thread's SMT priority to very low until its next system call; a JS
@@ -551,6 +567,13 @@ prepare() {
     # nonvolatile-simd-registers (new in 158-3, not built yet) is a crash fix
     # for an upstream ABI bug: generated code could return to C++ with v20-v31
     # changed, which crashed Teams when it set up call audio.
+    #
+    # 159 rebases (V8 15.9): tst32-dead-extsw onto upstream's scratch register
+    # for kPPC_Tst32 (it was r0), truncate-double-ool past the new
+    # kArchAtomicStoreWithWriteBarrier case; maglev-correctness,
+    # maglev-mul32-overflow-cmpd and changeint32-redundant-extsw refreshed for
+    # context only. Upstream Maglev now keeps Int32 values sign-extended; the
+    # Maglev patches were re-checked against that.
     #
     # Must come after the loadpc conditional above: 8 of these files are
     # shared with it, and that is the order verified against the real
@@ -661,6 +684,11 @@ prepare() {
 
     # To link to rust libraries we need to compile with prebuilt clang
     ./tools/clang/scripts/update.py
+  elif [[ $(clang -dumpversion) == 23.* ]]; then
+    # Clang 23 requires the earlier AllocToken pointer-split mode.
+    # https://github.com/llvm/llvm-project/pull/228492
+    sed -i 's/-falloc-token-mode=typefunchashpointersplit/-falloc-token-mode=typehashpointersplit/' \
+      build/config/sanitizers/BUILD.gn
   fi
 
   # Remove bundled libraries for which we will use the system copies; this

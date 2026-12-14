@@ -64,9 +64,15 @@ Valid for both pools: nothing ISA-level changes; fctidz, mffprd (ISA 2.07),
 extsw and cmpd are what the file already emits.  Independent of the other
 two patches in this set; applies on top of them or on the unpatched file.
 
+Rebased for 159 (V8 15.9): the second hunk lost its trailing context,
+because upstream added kArchAtomicStoreWithWriteBarrier as a fall-through
+into kArchStoreWithWriteBarrier right after this case. The code is
+unchanged. MacroAssembler::TruncateDoubleToI's slow path, which the
+out-of-line block copies, and TestIfInt32 are the same in 159 as in 158.
+
 --- a/v8/src/compiler/backend/ppc/code-generator-ppc.cc
 +++ b/v8/src/compiler/backend/ppc/code-generator-ppc.cc
-@@ -281,6 +281,53 @@
+@@ -281,6 +281,53 @@ class OutOfLineRecordWrite final : public OutOfLineCode {
    Zone* zone_;
  };
  
@@ -120,7 +126,7 @@ two patches in this set; applies on top of them or on the unpatched file.
  #if V8_ENABLE_WEBASSEMBLY
  class OutOfLineTrap final : public OutOfLineCode {
   public:
-@@ -1204,12 +1251,22 @@
+@@ -1211,12 +1258,22 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
        __ LoadSmiLiteral(i.OutputRegister(),
                          Smi::FromInt(GetStackCheckOffset()));
        break;
@@ -144,6 +150,6 @@ two patches in this set; applies on top of them or on the unpatched file.
        DCHECK_EQ(LeaveRC, i.OutputRCBit());
        break;
 +    }
+     case kArchAtomicStoreWithWriteBarrier:  // Fall through.
      case kArchStoreWithWriteBarrier: {
        RecordWriteMode mode = RecordWriteModeField::decode(instr->opcode());
-       Register object = i.InputRegister(0);
