@@ -96,6 +96,22 @@ Rebased onto Firefox 161.0 and runlevel5's 161 series:
    stdx, stwx) are 4 bytes, so they keep the one-offset constructor.
  - PatchWrite_NearCall writes a single bl in runlevel5's 161 series. The
    comments here that described the old 40-byte patch are updated.
+
+Rebased onto Firefox 162.0 and runlevel5's 162 series:
+ - The ensureOsiSpace() padding fix is upstream now. 162 moved that loop
+   into MacroAssembler::ensureNearCallPatchSpace(), which Baseline's
+   debug-mode OSR points share, and it steps by NopSize() on the
+   fixed-width ISAs. This patch no longer touches CodeGenerator-shared.cpp.
+ - 162 adds an ARM64 moveImmediate test where this patch adds the PPC64
+   bound-branch test in testJitMacroAssembler.cpp. Both are kept.
+ - 162 makes Imm64::value an int64_t (it was uint64_t). Every Imm64 use in
+   the ppc64 backend either converts it to uint64_t or int64_t or passes it
+   through ImmWord, which keeps the bits, so no shift or compare here
+   changes meaning.
+ - runlevel5's new tailJump() overloads forward to jump(), so tail jumps
+   emit the same code as before.
+ - 162 removes the Baseline/Ion "compiling" and "disabled" script
+   sentinels. Nothing here used them.
 ---
  js/src/jit/BaselineCodeGen.cpp               |  15 +-
  js/src/jit/ppc64/Assembler-ppc64.cpp         |  61 +++-
@@ -105,16 +121,15 @@ Rebased onto Firefox 161.0 and runlevel5's 161 series:
  js/src/jit/ppc64/MacroAssembler-ppc64.cpp    |  29 +-
  js/src/jit/ppc64/MacroAssembler-ppc64.h      | 279 +++++++++++++++----
  js/src/jit/ppc64/SharedICHelpers-ppc64.h     |  16 +-
- js/src/jit/shared/CodeGenerator-shared.cpp   |  25 +-
  js/src/jsapi-tests/testJitMacroAssembler.cpp | 169 +++++++++++
  js/src/wasm/WasmSummarizeInsn.cpp            |   3 +-
- 11 files changed, 676 insertions(+), 178 deletions(-)
+ 10 files changed, 657 insertions(+), 172 deletions(-)
 
 diff --git a/js/src/jit/BaselineCodeGen.cpp b/js/src/jit/BaselineCodeGen.cpp
-index 7772745..00a2ff5 100644
+index 67525d4..0607c26 100644
 --- a/js/src/jit/BaselineCodeGen.cpp
 +++ b/js/src/jit/BaselineCodeGen.cpp
-@@ -7074,14 +7074,19 @@ bool BaselineCodeGen<Handler>::emitPrologue() {
+@@ -7096,14 +7096,19 @@ bool BaselineCodeGen<Handler>::emitPrologue() {
    AutoCreatedBy acb(masm, "BaselineCodeGen<Handler>::emitPrologue");
  
    masm.indirectTarget(TargetKind::Call);
@@ -137,7 +152,7 @@ index 7772745..00a2ff5 100644
  
    masm.checkStackAlignment();
  
-@@ -7163,10 +7168,14 @@ bool BaselineCodeGen<Handler>::emitEpilogue() {
+@@ -7185,10 +7190,14 @@ bool BaselineCodeGen<Handler>::emitEpilogue() {
  
    emitProfilerExitFrame();
  
@@ -887,7 +902,7 @@ index d7c21e8..ae7ba9c 100644
  }
  
 diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
-index 92ea37a..7b8accb 100644
+index 3588c30..b5f6957 100644
 --- a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
 +++ b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
 @@ -538,8 +538,28 @@ CodeOffset MacroAssembler::call(Register reg) {
@@ -935,7 +950,7 @@ index 92ea37a..7b8accb 100644
    wasmMarkCallAsSlow();
    m_buffer.leaveNoPool();
 diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.h b/js/src/jit/ppc64/MacroAssembler-ppc64.h
-index e92586a..6901058 100644
+index 48d7607..7c090a6 100644
 --- a/js/src/jit/ppc64/MacroAssembler-ppc64.h
 +++ b/js/src/jit/ppc64/MacroAssembler-ppc64.h
 @@ -346,6 +346,26 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
@@ -1115,7 +1130,7 @@ index e92586a..6901058 100644
      Condition c = (cond == Equal) ? Equal : NotEqual;
      ma_b(c, label);
    }
-@@ -1266,6 +1331,35 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1267,6 +1332,35 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
      splitTag(value, tag);
    }
  
@@ -1151,7 +1166,7 @@ index e92586a..6901058 100644
    // PUNBOX64: the int32/boolean payload is the low 32 bits of the 64-bit Value.
    // In memory those bytes are at offset +4 on a big-endian target and +0 on
    // little-endian, so a 32-bit payload load must skip the tag word on BE.
-@@ -1421,15 +1515,19 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1422,15 +1516,19 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    }
    void tagValueWithScratch(JSValueType type, Register payload,
                             ValueOperand dest, Register scratch) {
@@ -1175,7 +1190,7 @@ index e92586a..6901058 100644
        if (payload != dest.valueReg()) {
          movePtr(payload, dest.valueReg());
        }
-@@ -1447,9 +1545,10 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1448,9 +1546,10 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
                             Register scratch) {
      if (type == JSVAL_TYPE_INT32 || type == JSVAL_TYPE_BOOLEAN ||
          type == JSVAL_TYPE_MAGIC) {
@@ -1189,7 +1204,7 @@ index e92586a..6901058 100644
      } else {
        movePtr(ImmShiftedTag(type), scratch);
        xs_mr(dest, src);
-@@ -1752,6 +1851,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1753,6 +1852,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    FaultingCodeRange load32(const BaseIndex& address, Register dest) {
      UseScratchRegisterScope temps(*this);
      Register scratch = temps.Acquire();
@@ -1199,7 +1214,7 @@ index e92586a..6901058 100644
      computeScaledAddress(address, scratch);
      if (is_intN(address.offset, 16) && (address.offset & 3) == 0) {
        return FaultingCodeRange(
-@@ -1767,8 +1869,7 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1768,8 +1870,7 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
      return FaultingCodeRange(as_lwax(dest, scratch, dest).getOffset());
    }
    void load32(AbsoluteAddress address, Register dest) {
@@ -1209,7 +1224,7 @@ index e92586a..6901058 100644
    }
    void load32(wasm::SymbolicAddress address, Register dest) {
      movePtr(address, dest);
-@@ -1809,6 +1910,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1810,6 +1911,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    FaultingCodeRange loadPtr(const BaseIndex& src, Register dest) {
      UseScratchRegisterScope temps(*this);
      Register scratch = temps.Acquire();
@@ -1219,7 +1234,7 @@ index e92586a..6901058 100644
      computeScaledAddress(src, scratch);
      if (is_intN(src.offset, 16) && !(src.offset & 0x3)) {
        return FaultingCodeRange(as_ld(dest, scratch, src.offset).getOffset());
-@@ -1818,8 +1922,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1819,8 +1923,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
      return FaultingCodeRange(as_ldx(dest, scratch, dest).getOffset());
    }
    void loadPtr(AbsoluteAddress address, Register dest) {
@@ -1230,7 +1245,7 @@ index e92586a..6901058 100644
    }
    void loadPtr(wasm::SymbolicAddress address, Register dest) {
      movePtr(address, dest);
-@@ -1847,6 +1951,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1848,6 +1952,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    FaultingCodeRange loadDouble(const BaseIndex& src, FloatRegister dest) {
      UseScratchRegisterScope temps(*this);
      Register scratch = temps.Acquire();
@@ -1240,7 +1255,7 @@ index e92586a..6901058 100644
      computeScaledAddress(src, scratch);
      if (is_intN(src.offset, 16)) {
        return FaultingCodeRange(as_lfd(dest, scratch, src.offset).getOffset());
-@@ -1955,6 +2062,38 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1956,6 +2063,38 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    }
    [[nodiscard]] Register extractTag(const BaseIndex& address,
                                      Register scratch) {
@@ -1279,7 +1294,7 @@ index e92586a..6901058 100644
      if (scratch == r0) {
        // r0 cannot be used as a base register in D-form/X-form loads,
        // so we need a separate temp for the intermediate address.
-@@ -1968,8 +2107,6 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -1969,8 +2108,6 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
        computeScaledAddress(address, scratch);
        loadPtr(Address(scratch, address.offset), scratch);
      }
@@ -1288,7 +1303,7 @@ index e92586a..6901058 100644
    }
    [[nodiscard]] Register extractTag(const ValueOperand& value,
                                      Register scratch) {
-@@ -2014,10 +2151,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -2015,10 +2152,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
      {
        UseScratchRegisterScope temps(*this);
        Register tag = temps.Acquire();
@@ -1301,7 +1316,7 @@ index e92586a..6901058 100644
      }
      ma_cmp_set(dest, cond);
    }
-@@ -2027,11 +2162,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -2028,11 +2163,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
      {
        UseScratchRegisterScope temps(*this);
        Register tag = temps.Acquire();
@@ -1315,7 +1330,7 @@ index e92586a..6901058 100644
      }
      ma_cmp_set(dest, cond);
    }
-@@ -2040,10 +2172,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -2041,10 +2173,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
      {
        UseScratchRegisterScope temps(*this);
        Register tag = temps.Acquire();
@@ -1328,7 +1343,7 @@ index e92586a..6901058 100644
      }
      ma_cmp_set(dest, cond);
    }
-@@ -2166,6 +2296,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -2167,6 +2297,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    FaultingCodeRange store32(Register src, const BaseIndex& address) {
      UseScratchRegisterScope temps(*this);
      Register scratch = temps.Acquire();
@@ -1338,7 +1353,7 @@ index e92586a..6901058 100644
      computeScaledAddress(address, scratch);
      if (is_intN(address.offset, 16)) {
        return FaultingCodeRange(
-@@ -2263,6 +2396,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -2264,6 +2397,9 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    FaultingCodeRange storePtr(Register src, const BaseIndex& address) {
      UseScratchRegisterScope temps(*this);
      Register scratch = temps.Acquire();
@@ -1348,7 +1363,7 @@ index e92586a..6901058 100644
      computeScaledAddress(address, scratch);
      if (is_intN(address.offset, 16) && !(address.offset & 0x3)) {
        return FaultingCodeRange(
-@@ -2351,6 +2487,39 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -2352,6 +2488,39 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
  
    void abiret() { as_blr(); }
  
@@ -1389,7 +1404,7 @@ index e92586a..6901058 100644
    void profilerExitFrame();
  
 diff --git a/js/src/jit/ppc64/SharedICHelpers-ppc64.h b/js/src/jit/ppc64/SharedICHelpers-ppc64.h
-index 31ba830..da4315a 100644
+index 9f93cb6..74c9cc3 100644
 --- a/js/src/jit/ppc64/SharedICHelpers-ppc64.h
 +++ b/js/src/jit/ppc64/SharedICHelpers-ppc64.h
 @@ -41,8 +41,8 @@ inline void EmitCallIC(MacroAssembler& masm, CodeOffset* callOffset) {
@@ -1426,70 +1441,12 @@ index 31ba830..da4315a 100644
  }
  
  inline void EmitStubGuardFailure(MacroAssembler& masm) {
-diff --git a/js/src/jit/shared/CodeGenerator-shared.cpp b/js/src/jit/shared/CodeGenerator-shared.cpp
-index 559e10f..b3f71b0 100644
---- a/js/src/jit/shared/CodeGenerator-shared.cpp
-+++ b/js/src/jit/shared/CodeGenerator-shared.cpp
-@@ -145,14 +145,18 @@ bool CodeGeneratorShared::generatePrologue() {
-   MOZ_ASSERT(!gen->compilingWasm());
- 
-   masm.indirectTarget(TargetKind::Call);
--#ifdef JS_USE_LINK_REGISTER
--  // LR, then FP for frame prologue.
--  masm.pushRegs(LinkRegister, FramePointer);
--#else
-   // Frame prologue.
-+#if defined(JS_CODEGEN_PPC64)
-+  masm.pushReturnAddressAndFramePointer();
-+#else
-+#  ifdef JS_USE_LINK_REGISTER
-+  // LR, then FP.
-+  masm.pushRegs(LinkRegister, FramePointer);
-+#  else
-   masm.push(FramePointer);
--#endif
-+#  endif
-   masm.moveStackPtrTo(FramePointer);
-+#endif
- 
-   // Ensure that the Ion frame is properly aligned.
-   masm.assertStackAlignment(JitStackAlignment, 0);
-@@ -181,11 +185,16 @@ bool CodeGeneratorShared::generateEpilogue() {
-   }
- 
-   MOZ_ASSERT(masm.framePushed() == frameSize());
-+#if defined(JS_CODEGEN_PPC64)
-+  masm.popFramePointerAndReturn();
-+  masm.setFramePushed(0);
-+#else
-   masm.moveToStackPtr(FramePointer);
-   masm.pop(FramePointer);
-   masm.setFramePushed(0);
- 
-   masm.ret();
-+#endif
- 
-   // On systems that use a constant pool, this is a good time to emit.
-   masm.flushBuffer();
-@@ -1008,7 +1017,11 @@ void CodeGeneratorShared::ensureOsiSpace() {
-       Assembler::PatchWrite_NearCallSize()) {
-     int32_t paddingSize = Assembler::PatchWrite_NearCallSize();
-     paddingSize -= masm.currentOffset() - lastOsiPointOffset_;
--    for (int32_t i = 0; i < paddingSize; ++i) {
-+    // paddingSize is in bytes; each nop() emits Assembler::NopSize() bytes
-+    // (1 on x86, 4 on the fixed-width ISAs). Stepping by one byte per nop
-+    // over-padded by 4x on fixed-width ISAs (e.g. 4 nops instead of 1 where
-+    // PatchWrite_NearCallSize is a single 4-byte branch).
-+    for (int32_t i = 0; i < paddingSize; i += Assembler::NopSize()) {
-       masm.nop();
-     }
-   }
 diff --git a/js/src/jsapi-tests/testJitMacroAssembler.cpp b/js/src/jsapi-tests/testJitMacroAssembler.cpp
-index 5ef72bf..54f2374 100644
+index 30fc80e..ae8d17b 100644
 --- a/js/src/jsapi-tests/testJitMacroAssembler.cpp
 +++ b/js/src/jsapi-tests/testJitMacroAssembler.cpp
-@@ -875,3 +875,172 @@ BEGIN_TEST(testJitMacroAssembler_rshift64) {
- END_TEST(testJitMacroAssembler_rshift64)
+@@ -968,3 +968,172 @@ BEGIN_TEST(testJitMacroAssembler_moveImmediate) {
+ END_TEST(testJitMacroAssembler_moveImmediate)
  
  #endif
 +

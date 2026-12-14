@@ -10,17 +10,17 @@ falls back to the portable paths.
 
 Co-authored-by: Timothy Pearson <tpearson@raptorengineering.com>
 ---
- gfx/skia/skia/src/base/SkVx.h                 |  58 +++-
+ gfx/skia/skia/src/base/SkVx.h                 |  60 +++-
  gfx/skia/skia/src/core/SkBlitRow_D32.cpp      |  98 ++++++
  gfx/skia/skia/src/core/SkBlitter_ARGB32.cpp   | 268 ++++++++++++++++
  .../skia/src/opts/SkBitmapProcState_opts.h    | 164 ++++++++++
  gfx/skia/skia/src/opts/SkBlitRow_opts.h       |  48 +++
  .../skia/src/opts/SkRasterPipeline_opts.h     | 237 ++++++++++++++
  gfx/skia/skia/src/opts/SkSwizzler_opts.inc    | 289 ++++++++++++++++++
- 7 files changed, 1160 insertions(+), 2 deletions(-)
+ 7 files changed, 1162 insertions(+), 2 deletions(-)
 
 diff --git a/gfx/skia/skia/src/base/SkVx.h b/gfx/skia/skia/src/base/SkVx.h
-index 7dc4d8e..801136a 100644
+index 7dc4d8e..5f46632 100644
 --- a/gfx/skia/skia/src/base/SkVx.h
 +++ b/gfx/skia/skia/src/base/SkVx.h
 @@ -50,6 +50,8 @@
@@ -59,19 +59,21 @@ index 7dc4d8e..801136a 100644
  #endif
      return any(x.lo)
          || any(x.hi);
-@@ -620,6 +635,11 @@ SINT bool all(const Vec<N,T>& x) {
+@@ -620,6 +635,13 @@ SINT bool all(const Vec<N,T>& x) {
                                                            sk_bit_cast<__m128i>(x)));
          return retv[0] == 0b1111;
      }
 +#endif
 +#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
-+    if constexpr (N*sizeof(T) == 16) {
++    // Only for 32-bit lanes: a 32-bit compare would accept a narrower lane
++    // that is zero next to one that is not.
++    if constexpr (N == 4 && sizeof(T) == 4) {
 +        return vec_all_ne(sk_bit_cast<__vector unsigned int>(x), vec_splats(0u));
 +    }
  #endif
      return all(x.lo)
          && all(x.hi);
-@@ -645,8 +665,22 @@ SIT  T max(const Vec<1,T>& x) { return x.val; }
+@@ -645,8 +667,22 @@ SIT  T max(const Vec<1,T>& x) { return x.val; }
  SINT T min(const Vec<N,T>& x) { return std::min(min(x.lo), min(x.hi)); }
  SINT T max(const Vec<N,T>& x) { return std::max(max(x.lo), max(x.hi)); }
  
@@ -96,7 +98,7 @@ index 7dc4d8e..801136a 100644
  
  SINTU Vec<N,T> min(const Vec<N,T>& x, U y) { return min(x, Vec<N,T>(y)); }
  SINTU Vec<N,T> max(const Vec<N,T>& x, U y) { return max(x, Vec<N,T>(y)); }
-@@ -958,6 +992,26 @@ SIN Vec<N,uint16_t> mulhi(const Vec<N,uint16_t>& x,
+@@ -958,6 +994,26 @@ SIN Vec<N,uint16_t> mulhi(const Vec<N,uint16_t>& x,
      } else { // N > 8
          return join(mulhi(x.lo, y.lo), mulhi(x.hi, y.hi));
      }

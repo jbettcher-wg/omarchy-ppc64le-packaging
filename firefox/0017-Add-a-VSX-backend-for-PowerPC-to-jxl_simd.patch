@@ -39,10 +39,10 @@ bytes, from rounding.
  create mode 100644 third_party/rust/jxl_simd/src/powerpc64/vsx.rs
 
 diff --git a/Cargo.lock b/Cargo.lock
-index 9b7ac4b..8821e62 100644
+index 2fe4465..1d90324 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
-@@ -4207,6 +4207,7 @@ name = "jxl_decoder"
+@@ -4209,6 +4209,7 @@ name = "jxl_decoder"
  version = "0.1.0"
  dependencies = [
   "jxl",
@@ -51,7 +51,7 @@ index 9b7ac4b..8821e62 100644
   "moz_task",
   "static_prefs",
 diff --git a/Cargo.toml b/Cargo.toml
-index 7287c52..8a66fa3 100644
+index 71b9e15..ffffce3 100644
 --- a/Cargo.toml
 +++ b/Cargo.toml
 @@ -430,9 +430,9 @@ libcrux-traits = { path = "build/rust/libcrux-traits" }
@@ -79,10 +79,10 @@ index fbe7997..0e9107f 100644
 +[target.'cfg(target_arch = "powerpc64")'.dependencies]
 +jxl_simd = { version = "0.8.0", features = ["vsx"] }
 diff --git a/js/moz.configure b/js/moz.configure
-index f19fddc..285ab69 100644
+index 2f9eca2..c4a21e6 100644
 --- a/js/moz.configure
 +++ b/js/moz.configure
-@@ -655,11 +655,14 @@ set_config("MOZ_RUST_SIMD", rust_simd)
+@@ -684,11 +684,14 @@ set_config("MOZ_RUST_SIMD", rust_simd)
  set_define("MOZ_RUST_SIMD", rust_simd)
  
  
@@ -100,7 +100,7 @@ index f19fddc..285ab69 100644
  
  
 diff --git a/supply-chain/config.toml b/supply-chain/config.toml
-index 90ad2af..fa28670 100644
+index 4d6aeab..0e5f088 100644
 --- a/supply-chain/config.toml
 +++ b/supply-chain/config.toml
 @@ -201,7 +201,7 @@ notes = "Backwards-compatible patching crate for itertools 0.14."

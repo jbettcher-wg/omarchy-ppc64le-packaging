@@ -63,6 +63,13 @@ Two 161 changes in the same area were checked by hand:
    and binds the label against the offset it is given.
  - Pool entries can now be shared between loads (PoolEntryKind). ppc64
    does not opt in, so every entry is still Unshared.
+
+Rebased onto Firefox 162.0 and runlevel5's 162 series: applied unchanged.
+162 changes neither the constant-pool buffer nor bindIndirectTarget() and
+pool-entry sharing, which were checked for 161. runlevel5's 162 backend
+adds no wasm trap site (its JIT changes are tailJump(), crash() and a
+970-only sub-word atomics fix), so the flushPoolForTrapSite() calls are
+the same as on 161.
 ---
  js/src/jit/ppc64/Assembler-ppc64.cpp          | 356 +++++++++++++-----
  js/src/jit/ppc64/Assembler-ppc64.h            |  82 ++++
@@ -659,7 +666,7 @@ index a10000a..d7c21e8 100644
  
  void MacroAssembler::patchSub32FromStackPtr(CodeOffset offset, Imm32 imm) {
 diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
-index 9eb0224..92ea37a 100644
+index 428df35..3588c30 100644
 --- a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
 +++ b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
 @@ -1091,15 +1091,17 @@ CodeOffset MacroAssembler::farJumpWithPatch() {
@@ -706,7 +713,7 @@ index 9eb0224..92ea37a 100644
    return offset;
  }
  
-@@ -1680,8 +1687,9 @@ void MacroAssembler::wasmBoundsCheck64(Condition cond, Register64 index,
+@@ -1691,8 +1698,9 @@ void MacroAssembler::wasmBoundsCheck64(Condition cond, Register64 index,
  }
  
  CodeOffset MacroAssembler::move32WithPatch(Register dest) {
@@ -717,7 +724,7 @@ index 9eb0224..92ea37a 100644
  }
  
  CodeOffset MacroAssembler::sub32FromMemAndBranchIfNegativeWithPatch(
-@@ -1693,8 +1701,14 @@ CodeOffset MacroAssembler::sub32FromMemAndBranchIfNegativeWithPatch(
+@@ -1704,8 +1712,14 @@ CodeOffset MacroAssembler::sub32FromMemAndBranchIfNegativeWithPatch(
    // Subtract a placeholder value (will be patched).
    // Use addi with positive placeholder (128), which will be patched to
    // addi with negative value. The immediate is in the addi instruction.
@@ -734,7 +741,7 @@ index 9eb0224..92ea37a 100644
    store32(scratch, address);
    // Branch if result is negative (signed).
    as_cmpwi(scratch, 0);
-@@ -2358,7 +2372,7 @@ static FaultingCodeRange CompareExchange(MacroAssembler& masm,
+@@ -2371,7 +2385,7 @@ static FaultingCodeRange CompareExchange(MacroAssembler& masm,
      masm.bind(&again);
  
      if (access) {
@@ -743,7 +750,7 @@ index 9eb0224..92ea37a 100644
      }
      FaultingCodeRange fcr(masm.currentOffset());
      masm.as_lwarx(output, r0, scratch);
-@@ -2418,7 +2432,7 @@ static FaultingCodeRange CompareExchange(MacroAssembler& masm,
+@@ -2431,7 +2445,7 @@ static FaultingCodeRange CompareExchange(MacroAssembler& masm,
      masm.bind(&again);
  
      if (access) {
@@ -752,7 +759,7 @@ index 9eb0224..92ea37a 100644
      }
      FaultingCodeRange fcr(masm.currentOffset());
      masm.as_lwarx(output, r0, scratch);
-@@ -2470,7 +2484,7 @@ static FaultingCodeRange CompareExchange(MacroAssembler& masm,
+@@ -2483,7 +2497,7 @@ static FaultingCodeRange CompareExchange(MacroAssembler& masm,
    masm.bind(&again);
  
    if (access) {
@@ -761,7 +768,7 @@ index 9eb0224..92ea37a 100644
    }
    FaultingCodeRange fcr(masm.currentOffset());
    switch (nbytes) {
-@@ -2571,7 +2585,7 @@ static FaultingCodeRange CompareExchange64(MacroAssembler& masm,
+@@ -2584,7 +2598,7 @@ static FaultingCodeRange CompareExchange64(MacroAssembler& masm,
    masm.bind(&tryAgain);
  
    if (access) {
@@ -770,7 +777,7 @@ index 9eb0224..92ea37a 100644
    }
    FaultingCodeRange fcr(masm.currentOffset());
    masm.as_ldarx(output.reg, r0, scratch);
-@@ -2654,7 +2668,7 @@ static FaultingCodeRange AtomicExchange(MacroAssembler& masm,
+@@ -2667,7 +2681,7 @@ static FaultingCodeRange AtomicExchange(MacroAssembler& masm,
      masm.bind(&again);
  
      if (access) {
@@ -779,7 +786,7 @@ index 9eb0224..92ea37a 100644
      }
      FaultingCodeRange fcr(masm.currentOffset());
      masm.as_lwarx(output, r0, memTemp);
-@@ -2694,7 +2708,7 @@ static FaultingCodeRange AtomicExchange(MacroAssembler& masm,
+@@ -2707,7 +2721,7 @@ static FaultingCodeRange AtomicExchange(MacroAssembler& masm,
      masm.bind(&again);
  
      if (access) {
@@ -788,7 +795,7 @@ index 9eb0224..92ea37a 100644
      }
      FaultingCodeRange fcr(masm.currentOffset());
      masm.as_lwarx(output, r0, memTemp);
-@@ -2737,7 +2751,7 @@ static FaultingCodeRange AtomicExchange(MacroAssembler& masm,
+@@ -2750,7 +2764,7 @@ static FaultingCodeRange AtomicExchange(MacroAssembler& masm,
    masm.bind(&again);
  
    if (access) {
@@ -797,7 +804,7 @@ index 9eb0224..92ea37a 100644
    }
    FaultingCodeRange fcr(masm.currentOffset());
    if (nbytes == 1) {
-@@ -2815,7 +2829,7 @@ static FaultingCodeRange AtomicExchange64(MacroAssembler& masm,
+@@ -2828,7 +2842,7 @@ static FaultingCodeRange AtomicExchange64(MacroAssembler& masm,
    masm.bind(&tryAgain);
  
    if (access) {
@@ -806,7 +813,7 @@ index 9eb0224..92ea37a 100644
    }
    FaultingCodeRange fcr(masm.currentOffset());
    masm.as_ldarx(output.reg, r0, scratch);
-@@ -2874,7 +2888,7 @@ static FaultingCodeRange AtomicFetchOp(MacroAssembler& masm,
+@@ -2887,7 +2901,7 @@ static FaultingCodeRange AtomicFetchOp(MacroAssembler& masm,
      masm.bind(&again);
  
      if (access) {
@@ -815,7 +822,7 @@ index 9eb0224..92ea37a 100644
      }
      FaultingCodeRange fcr(masm.currentOffset());
      masm.as_lwarx(output, r0, memTemp);
-@@ -2947,7 +2961,7 @@ static FaultingCodeRange AtomicFetchOp(MacroAssembler& masm,
+@@ -2960,7 +2974,7 @@ static FaultingCodeRange AtomicFetchOp(MacroAssembler& masm,
      masm.bind(&again);
  
      if (access) {
@@ -824,7 +831,7 @@ index 9eb0224..92ea37a 100644
      }
      FaultingCodeRange fcr(masm.currentOffset());
      masm.as_lwarx(output, r0, memTemp);
-@@ -3025,7 +3039,7 @@ static FaultingCodeRange AtomicFetchOp(MacroAssembler& masm,
+@@ -3038,7 +3052,7 @@ static FaultingCodeRange AtomicFetchOp(MacroAssembler& masm,
    masm.bind(&again);
  
    if (access) {
@@ -833,7 +840,7 @@ index 9eb0224..92ea37a 100644
    }
    FaultingCodeRange fcr(masm.currentOffset());
    if (nbytes == 1) {
-@@ -3117,7 +3131,7 @@ static FaultingCodeRange AtomicFetchOp64(MacroAssembler& masm,
+@@ -3130,7 +3144,7 @@ static FaultingCodeRange AtomicFetchOp64(MacroAssembler& masm,
    masm.bind(&tryAgain);
  
    if (access) {
@@ -842,7 +849,7 @@ index 9eb0224..92ea37a 100644
    }
    FaultingCodeRange fcr(masm.currentOffset());
    masm.as_ldarx(output.reg, r0, scratch);
-@@ -3203,7 +3217,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
+@@ -3216,7 +3230,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
      masm.bind(&again);
  
      if (access) {
@@ -851,7 +858,7 @@ index 9eb0224..92ea37a 100644
      }
      FaultingCodeRange fcr(masm.currentOffset());
      masm.as_lwarx(scratch2, r0, scratch);
-@@ -3264,7 +3278,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
+@@ -3277,7 +3291,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
      masm.bind(&again);
  
      if (access) {
@@ -860,7 +867,7 @@ index 9eb0224..92ea37a 100644
      }
      FaultingCodeRange fcr(masm.currentOffset());
      masm.as_lwarx(scratch2, r0, scratch);
-@@ -3325,7 +3339,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
+@@ -3338,7 +3352,7 @@ static void AtomicEffectOp(MacroAssembler& masm,
    masm.bind(&again);
  
    if (access) {
@@ -869,7 +876,7 @@ index 9eb0224..92ea37a 100644
    }
    FaultingCodeRange fcr(masm.currentOffset());
    if (nbytes == 1) {
-@@ -3770,7 +3784,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmProbeLastByte(
+@@ -3783,7 +3797,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmProbeLastByte(
    as_addi(probeAddr, ptr, int16_t(size - 1));
    // Record the probe as a wasm trap site so its SIGSEGV dispatches
    // through the wasm signal handler the same way the real access would.
@@ -878,7 +885,7 @@ index 9eb0224..92ea37a 100644
    FaultingCodeRange fcr(currentOffset());
    // Probing 1-byte load; result discarded.
    as_lbzx(probeAddr, memoryBase, probeAddr);
-@@ -3817,7 +3831,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmLoadImpl(
+@@ -3830,7 +3844,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmLoadImpl(
    // otherwise a pool body inserted between the recorded offset and the
    // emitted load shifts the load and leaves the pool guard branch at the
    // recorded offset (SummarizeTrapInstruction then rejects the trap site).
@@ -887,7 +894,7 @@ index 9eb0224..92ea37a 100644
    FaultingCodeRange fcr(currentOffset());
  
    switch (access.type()) {
-@@ -4046,7 +4060,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
+@@ -4059,7 +4073,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
  #endif
    FaultingCodeRange fcr;
    if (!deferTrapSite) {
@@ -896,7 +903,7 @@ index 9eb0224..92ea37a 100644
      fcr = FaultingCodeRange(currentOffset());
    }
  
-@@ -4093,7 +4107,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
+@@ -4106,7 +4120,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
        UseScratchRegisterScope temps(asMasm());
        Register tmp = temps.Acquire();
        ma_mffprd(tmp, value.fpu());
@@ -905,7 +912,7 @@ index 9eb0224..92ea37a 100644
        fcr = FaultingCodeRange(currentOffset());
        if (HasVSX()) {
          as_stdbrx(tmp, memoryBase, ptr);
-@@ -4113,7 +4127,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
+@@ -4126,7 +4140,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
        UseScratchRegisterScope temps(asMasm());
        Register tmp = temps.Acquire();
        asMasm().moveFloat32ToGPR(value.fpu(), tmp);
@@ -914,7 +921,7 @@ index 9eb0224..92ea37a 100644
        fcr = FaultingCodeRange(currentOffset());
        as_stwbrx(tmp, memoryBase, ptr);
      }
-@@ -4127,7 +4141,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
+@@ -4140,7 +4154,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
          // wasm v128 memory is little-endian: byte-reverse (xxbrq) into a
          // scratch, then store. Record the trap site at the faulting stxvx.
          as_xxbrq(ScratchSimd128Reg, value.fpu());
@@ -923,7 +930,7 @@ index 9eb0224..92ea37a 100644
          fcr = FaultingCodeRange(currentOffset());
          as_stxvx(ScratchSimd128Reg, memoryBase, ptr);
  #else
-@@ -4137,13 +4151,13 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
+@@ -4150,13 +4164,13 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreImpl(
  #if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
          // Byte-reverse the canonical value into the scratch and store it
          // raw (stxvd2x is an identity store on big-endian). The reversal's
@@ -939,7 +946,7 @@ index 9eb0224..92ea37a 100644
          fcr = FaultingCodeRange(currentOffset());
          as_stxvd2x(ScratchSimd128Reg, memoryBase, ptr);
        }
-@@ -4177,7 +4191,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmLoadI64Impl(
+@@ -4190,7 +4204,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmLoadI64Impl(
    FaultingCodeRange probe = wasmProbeLastByte(access, memoryBase, ptr);
  
    asMasm().memoryBarrierBefore(access.sync());
@@ -948,7 +955,7 @@ index 9eb0224..92ea37a 100644
    FaultingCodeRange fcr(currentOffset());
  
    switch (access.type()) {
-@@ -4259,7 +4273,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreI64Impl(
+@@ -4272,7 +4286,7 @@ FaultingCodeRange MacroAssemblerPPC64Compat::wasmStoreI64Impl(
    FaultingCodeRange probe = wasmProbeLastByte(access, memoryBase, ptr);
  
    asMasm().memoryBarrierBefore(access.sync());
@@ -958,7 +965,7 @@ index 9eb0224..92ea37a 100644
  
    switch (access.type()) {
 diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.h b/js/src/jit/ppc64/MacroAssembler-ppc64.h
-index 66c1e07..e92586a 100644
+index bc8ef94..48d7607 100644
 --- a/js/src/jit/ppc64/MacroAssembler-ppc64.h
 +++ b/js/src/jit/ppc64/MacroAssembler-ppc64.h
 @@ -77,10 +77,12 @@ inline bool is_uintN(uint64_t x, unsigned n) {
@@ -1035,7 +1042,7 @@ index 66c1e07..e92586a 100644
    }
  
    // Set dest = 1 if CR0 satisfies cond, else dest = 0.
-@@ -2281,9 +2294,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -2282,9 +2295,8 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    }
  
    void writeCodePointer(CodeLabel* label) {
@@ -1047,7 +1054,7 @@ index 66c1e07..e92586a 100644
      m_buffer.enterNoPool(2);
      label->patchAt()->bind(currentOffset());
      label->setLinkMode(CodeLabel::RawPointer);
-@@ -2311,11 +2323,15 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
+@@ -2312,11 +2324,15 @@ class MacroAssemblerPPC64Compat : public MacroAssemblerPPC64 {
    }
  
    CodeOffset toggledJump(Label* label) {

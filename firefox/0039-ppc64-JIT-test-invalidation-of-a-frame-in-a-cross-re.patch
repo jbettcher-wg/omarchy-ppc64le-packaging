@@ -16,6 +16,10 @@ so only the test is kept here.
 On 160.0.1 the unpatched optimised shell segfaulted on this test 3/3 on
 POWER9. It passed with MOZ_PPC64_FORCE_POWER8=1 and in the debug shell,
 whose OSI register checks move the pool.
+
+Rebased onto Firefox 162.0 and runlevel5's 162 series: applied unchanged.
+runlevel5's 162 series still patches an OSI point with a single bl
+(PatchWrite_NearCallSize() is 4).
 ---
  .../tests/ion/invalidate-osi-pool-realm.js    | 31 +++++++++++++++++++
  1 file changed, 31 insertions(+)

@@ -41,6 +41,10 @@ _RELEASE + 30 commits, ppc64 branch head 108dab0153a3): applied cleanly.
 Rebased onto Firefox 161.0 and runlevel5's 161 series
 (FIREFOX_161_0_RELEASE + 30 commits, ppc64 branch head a0bb2787070d):
 applied unchanged.
+
+Rebased onto Firefox 162.0 and runlevel5's 162 series
+(FIREFOX_162_0_RELEASE + 33 commits, ppc64 branch head 99af66c66807):
+applied unchanged.
 ---
  js/src/jit/ppc64/Assembler-ppc64.cpp      | 176 ++++++++++++++++------
  js/src/jit/ppc64/MacroAssembler-ppc64.cpp |  18 ++-
@@ -312,7 +316,7 @@ index 6da6e59..a57bc90 100644
    // ToggleCall is idempotent across the same `enabled` value: re-enabling
    // an already-enabled site (or re-disabling a disabled one) is a no-op.
 diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
-index 8b160ea..9eb0224 100644
+index 78eb8d8..428df35 100644
 --- a/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
 +++ b/js/src/jit/ppc64/MacroAssembler-ppc64.cpp
 @@ -785,6 +785,14 @@ void MacroAssembler::patchNearAddressMove(CodeLocationLabel loc,
@@ -330,7 +334,7 @@ index 8b160ea..9eb0224 100644
  }
  
  // Return address operations (link register architectures).
-@@ -1248,12 +1256,14 @@ void MacroAssembler::patchCall(uint32_t callerOffset, uint32_t calleeOffset) {
+@@ -1259,12 +1267,14 @@ void MacroAssembler::patchCall(uint32_t callerOffset, uint32_t calleeOffset) {
  void MacroAssembler::patchFarJump(CodeOffset farJump, uint32_t targetOffset) {
    Instruction* inst =
        (Instruction*)m_buffer.getInst(BufferOffset(farJump.offset()));
@@ -350,7 +354,7 @@ index 8b160ea..9eb0224 100644
                           : ((inst[2].encode() >> 21) & 0x1f);
    Register reg = Register::FromCode(regCode);
 diff --git a/js/src/jit/ppc64/MacroAssembler-ppc64.h b/js/src/jit/ppc64/MacroAssembler-ppc64.h
-index 17c6de4..66c1e07 100644
+index 5bdcd54..bc8ef94 100644
 --- a/js/src/jit/ppc64/MacroAssembler-ppc64.h
 +++ b/js/src/jit/ppc64/MacroAssembler-ppc64.h
 @@ -64,12 +64,13 @@ inline bool is_uintN(uint64_t x, unsigned n) {

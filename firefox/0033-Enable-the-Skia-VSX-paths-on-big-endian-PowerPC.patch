@@ -1,0 +1,778 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Trung=20L=C3=AA?= <8@tle.id.au>
+Date: Sun, 13 Dec 2026 01:08:25 +1000
+Subject: [PATCH] Enable the Skia VSX paths on big-endian PowerPC
+
+The VSX kernels were gated to little-endian because they are transcribed
+from SSE and assume its byte order, so big-endian POWER8 and later ran the
+scalar blitters and the one-pixel-at-a-time raster pipeline with no lowp
+stages. Drop the gate and make the kernels endian-correct instead.
+
+The swizzlers work on native uint32_t values, so on big-endian they pick
+the channels from the mirrored byte positions, zero-extend with the zero
+byte first and interleave a pixel's halves high half first. The row
+blitters walk device pixels in memory order and only need the source alpha
+taken from the low byte of a lane. The LCD16 blends do their arithmetic on
+SkPMColor values, so they byte-swap the destination at the load and the
+store, the vector form of BE_CONVERT, and their scalar head and tail loops
+convert the same way. The bilinear sampler and skvx::mulhi each need one
+mirrored permute mask. The raster pipeline helpers only move whole lanes
+and need nothing beyond the gate.
+---
+ gfx/skia/skia/src/base/SkVx.h                 |  21 ++-
+ gfx/skia/skia/src/core/SkBlitRow_D32.cpp      |  16 +-
+ gfx/skia/skia/src/core/SkBlitter_ARGB32.cpp   |  97 +++++++---
+ .../skia/src/opts/SkBitmapProcState_opts.h    |  11 +-
+ gfx/skia/skia/src/opts/SkBlitRow_opts.h       |  17 +-
+ .../skia/src/opts/SkRasterPipeline_opts.h     |   2 +-
+ gfx/skia/skia/src/opts/SkSwizzler_opts.inc    | 171 ++++++++++++++----
+ 7 files changed, 253 insertions(+), 82 deletions(-)
+
+diff --git a/gfx/skia/skia/src/base/SkVx.h b/gfx/skia/skia/src/base/SkVx.h
+index 5f46632..01d1be5 100644
+--- a/gfx/skia/skia/src/base/SkVx.h
++++ b/gfx/skia/skia/src/base/SkVx.h
+@@ -50,7 +50,7 @@
+         #include <arm_neon.h>
+     #elif defined(__wasm_simd128__)
+         #include <wasm_simd128.h>
+-    #elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++    #elif defined(SK_CPU_PPC) && defined(__VSX__)
+         #include <altivec.h>
+     #elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LASX
+         #include <lasxintrin.h>
+@@ -509,7 +509,7 @@ SINT Vec<N,T> if_then_else(const Vec<N,M<T>>& cond, const Vec<N,T>& t, const Vec
+                                               sk_bit_cast<uint8x16_t>(e)));
+     }
+ #endif
+-#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__)
+     if constexpr (N*sizeof(T) == 16) {
+         return sk_bit_cast<Vec<N,T>>(
+                 vec_sel(sk_bit_cast<__vector unsigned char>(e),
+@@ -588,7 +588,7 @@ SINT bool any(const Vec<N,T>& x) {
+         return retv[0] != 0b0000;
+     }
+ #endif
+-#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__)
+     if constexpr (N*sizeof(T) == 16) {
+         return vec_any_ne(sk_bit_cast<__vector unsigned int>(x), vec_splats(0u));
+     }
+@@ -636,7 +636,7 @@ SINT bool all(const Vec<N,T>& x) {
+         return retv[0] == 0b1111;
+     }
+ #endif
+-#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__)
+     // Only for 32-bit lanes: a 32-bit compare would accept a narrower lane
+     // that is zero next to one that is not.
+     if constexpr (N == 4 && sizeof(T) == 4) {
+@@ -668,7 +668,7 @@ SINT T min(const Vec<N,T>& x) { return std::min(min(x.lo), min(x.hi)); }
+ SINT T max(const Vec<N,T>& x) { return std::max(max(x.lo), max(x.hi)); }
+ 
+ SINT Vec<N,T> min(const Vec<N,T>& x, const Vec<N,T>& y) {
+-#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__)
+     if constexpr (N*sizeof(T) == 16) {
+         return sk_bit_cast<Vec<N,T>>(vec_min(to_vext(x), to_vext(y)));
+     }
+@@ -676,7 +676,7 @@ SINT Vec<N,T> min(const Vec<N,T>& x, const Vec<N,T>& y) {
+     return naive_if_then_else(y < x, y, x);
+ }
+ SINT Vec<N,T> max(const Vec<N,T>& x, const Vec<N,T>& y) {
+-#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#if SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__)
+     if constexpr (N*sizeof(T) == 16) {
+         return sk_bit_cast<Vec<N,T>>(vec_max(to_vext(x), to_vext(y)));
+     }
+@@ -994,7 +994,7 @@ SIN Vec<N,uint16_t> mulhi(const Vec<N,uint16_t>& x,
+     } else { // N > 8
+         return join(mulhi(x.lo, y.lo), mulhi(x.hi, y.hi));
+     }
+-#elif SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif SKVX_USE_SIMD && defined(SK_CPU_PPC) && defined(__VSX__)
+     if constexpr (N == 8) {
+         // u16*u16 -> u32 even/odd products (vmuleuh/vmulouh), then gather the
+         // high 16 bits of each back into sequential lanes. Same idiom as the
+@@ -1003,10 +1003,17 @@ SIN Vec<N,uint16_t> mulhi(const Vec<N,uint16_t>& x,
+         __vector unsigned short ys = sk_bit_cast<__vector unsigned short>(y);
+         __vector unsigned int even = vec_vmuleuh(xs, ys);
+         __vector unsigned int odd  = vec_vmulouh(xs, ys);
++    #if defined(SK_CPU_BENDIAN)
++        const __vector unsigned char hi = {
++            0x00,0x01, 0x10,0x11,  0x04,0x05, 0x14,0x15,
++            0x08,0x09, 0x18,0x19,  0x0C,0x0D, 0x1C,0x1D
++        };
++    #else
+         const __vector unsigned char hi = {
+             0x02,0x03, 0x12,0x13,  0x06,0x07, 0x16,0x17,
+             0x0A,0x0B, 0x1A,0x1B,  0x0E,0x0F, 0x1E,0x1F
+         };
++    #endif
+         return sk_bit_cast<Vec<8,uint16_t>>(
+             vec_perm((__vector unsigned char)even, (__vector unsigned char)odd, hi));
+     } else if constexpr (N < 8) {
+diff --git a/gfx/skia/skia/src/core/SkBlitRow_D32.cpp b/gfx/skia/skia/src/core/SkBlitRow_D32.cpp
+index 5b076d6..87ffaf4 100644
+--- a/gfx/skia/skia/src/core/SkBlitRow_D32.cpp
++++ b/gfx/skia/skia/src/core/SkBlitRow_D32.cpp
+@@ -517,7 +517,7 @@ static void blit_row_s32_opaque(SkPMColor* dst,
+         }
+     }
+ 
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+     #include <altivec.h>
+ 
+     // dst + (((src - dst) * src_scale) >> 8), splayed into 16-bit lanes; the
+@@ -567,16 +567,28 @@ static void blit_row_s32_opaque(SkPMColor* dst,
+         const __vector unsigned short eight = vec_splats((unsigned short)8);
+ 
+         // dst_scale = SkAlphaMulInv256(SkGetPackedA32(src), alpha), per 32-bit lane.
++        // The rows are in memory order, so alpha is the last byte of a pixel:
++        // the top 8 bits of a lane on little-endian, the low 8 on big-endian.
++    #if defined(SK_CPU_BENDIAN)
++        __vector unsigned int srcA = vec_and((__vector unsigned int)src, vec_splats(0xFFu));
++    #else
+         __vector unsigned int srcA = vec_sr((__vector unsigned int)src, vec_splats(24u));
++    #endif
+         __vector unsigned int ds = (__vector unsigned int)vec_mul((__vector unsigned short)srcA, src_scale);
+         ds = vec_sub(vec_splats((unsigned int)0xFFFF), ds);
+         ds = vec_add(ds, vec_sr(ds, vec_splats(8u)));
+         ds = vec_sr(ds, vec_splats(8u));
+         // Duplicate the low 16-bit word of each 32-bit lane into both halves
+         // (the SSE shufflelo/shufflehi _MM_SHUFFLE(2,2,0,0)).
++    #if defined(SK_CPU_BENDIAN)
++        const __vector unsigned char dup = (__vector unsigned char){
++            2,3,2,3, 6,7,6,7, 10,11,10,11, 14,15,14,15
++        };
++    #else
+         const __vector unsigned char dup = (__vector unsigned char){
+             0,1,0,1, 4,5,4,5, 8,9,8,9, 12,13,12,13
+         };
++    #endif
+         __vector unsigned short dst_scale =
+             (__vector unsigned short)vec_perm((__vector unsigned char)ds,
+                                               (__vector unsigned char)ds, dup);
+@@ -609,7 +621,7 @@ static void blit_row_s32_opaque(SkPMColor* dst,
+             src += 4; dst += 4; count -= 4;
+         }
+         while (count --> 0) {
+-            *dst = SkBlendARGB32(*src, *dst, alpha);
++            *dst = BE_CONVERT(SkBlendARGB32(BE_CONVERT(*src), BE_CONVERT(*dst), alpha));
+             src++;
+             dst++;
+         }
+diff --git a/gfx/skia/skia/src/core/SkBlitter_ARGB32.cpp b/gfx/skia/skia/src/core/SkBlitter_ARGB32.cpp
+index c3574e5..e8f33b5 100644
+--- a/gfx/skia/skia/src/core/SkBlitter_ARGB32.cpp
++++ b/gfx/skia/skia/src/core/SkBlitter_ARGB32.cpp
+@@ -480,12 +480,55 @@ static inline SkPMColor blend_lcd16_opaque(int srcR, int srcG, int srcB,
+         }
+     }
+ 
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+     #include <altivec.h>
+ 
+     // Native VSX/AltiVec port of the SSE2 LCD-subpixel blend block below.
+     // Same algorithm — only the intrinsics change. Translations follow the
+     // GCC ppc_wrappers pattern (vec_mergeh/l, vec_packsu, etc.).
++    //
++    // The arithmetic works on SkPMColor values, whose channel shifts describe a
++    // little-endian view of the pixel. On big-endian the destination row is
++    // therefore byte-swapped per pixel after the load and before the store (the
++    // vector form of BE_CONVERT), and zero-extension puts the zero byte first.
++
++    // Convert four pixels between memory order and SkPMColor values.
++    static inline __vector unsigned char vsx_be_convert(__vector unsigned char v) {
++    #if defined(SK_CPU_BENDIAN)
++        const __vector unsigned char swap = (__vector unsigned char){
++            3,2,1,0, 7,6,5,4, 11,10,9,8, 15,14,13,12
++        };
++        return vec_perm(v, v, swap);
++    #else
++        return v;
++    #endif
++    }
++    // Zero-extend the first/last 8 bytes to 16-bit lanes.
++    static inline __vector unsigned short vsx_widen_h(__vector unsigned char v) {
++        const __vector unsigned char zeros = vec_splats((unsigned char)0);
++    #if defined(SK_CPU_BENDIAN)
++        return (__vector unsigned short)vec_mergeh(zeros, v);
++    #else
++        return (__vector unsigned short)vec_mergeh(v, zeros);
++    #endif
++    }
++    static inline __vector unsigned short vsx_widen_l(__vector unsigned char v) {
++        const __vector unsigned char zeros = vec_splats((unsigned char)0);
++    #if defined(SK_CPU_BENDIAN)
++        return (__vector unsigned short)vec_mergel(zeros, v);
++    #else
++        return (__vector unsigned short)vec_mergel(v, zeros);
++    #endif
++    }
++    // Zero-extend four 16-bit masks in the first 8 bytes to 32-bit lanes.
++    static inline __vector unsigned char vsx_widen_mask(__vector unsigned char v) {
++        const __vector unsigned short zeros = vec_splats((unsigned short)0);
++    #if defined(SK_CPU_BENDIAN)
++        return (__vector unsigned char)vec_mergeh(zeros, (__vector unsigned short)v);
++    #else
++        return (__vector unsigned char)vec_mergeh((__vector unsigned short)v, zeros);
++    #endif
++    }
+ 
+     // The following (left) shifts cause the top 5 bits of the mask components to
+     // line up with the corresponding components in an SkPMColor.
+@@ -564,9 +607,8 @@ static inline SkPMColor blend_lcd16_opaque(int srcR, int srcG, int srcB,
+                       vec_or((__vector unsigned char)g, (__vector unsigned char)b));
+ 
+         // Interleave into 16-bit words.
+-        const __vector unsigned char zeros = vec_splats((unsigned char)0);
+-        __vector unsigned short maskLo = (__vector unsigned short)vec_mergeh(mask, zeros);
+-        __vector unsigned short maskHi = (__vector unsigned short)vec_mergel(mask, zeros);
++        __vector unsigned short maskLo = vsx_widen_h(mask);
++        __vector unsigned short maskHi = vsx_widen_l(mask);
+ 
+         // Upscale 0..31 -> 0..32 by adding (mask >> 4).
+         const __vector unsigned short v4 = vec_splats((unsigned short)4);
+@@ -583,8 +625,8 @@ static inline SkPMColor blend_lcd16_opaque(int srcR, int srcG, int srcB,
+         maskHi = vec_sr(maskHi, v8);
+ 
+         // Unpack dst into 16-bit words.
+-        __vector signed short dstLo = (__vector signed short)vec_mergeh(dst, zeros);
+-        __vector signed short dstHi = (__vector signed short)vec_mergel(dst, zeros);
++        __vector signed short dstLo = (__vector signed short)vsx_widen_h(dst);
++        __vector signed short dstHi = (__vector signed short)vsx_widen_l(dst);
+         // mask = (src - dst) * mask
+         __vector signed short srcS = (__vector signed short)src;
+         __vector signed short mLoS = vec_mul((__vector signed short)maskLo, vec_sub(srcS, dstLo));
+@@ -620,17 +662,16 @@ static inline SkPMColor blend_lcd16_opaque(int srcR, int srcG, int srcB,
+         mask = vec_or(vec_or(a, (__vector unsigned char)r),
+                       vec_or((__vector unsigned char)g, (__vector unsigned char)b));
+ 
+-        const __vector unsigned char zeros = vec_splats((unsigned char)0);
+-        __vector unsigned short maskLo = (__vector unsigned short)vec_mergeh(mask, zeros);
+-        __vector unsigned short maskHi = (__vector unsigned short)vec_mergel(mask, zeros);
++        __vector unsigned short maskLo = vsx_widen_h(mask);
++        __vector unsigned short maskHi = vsx_widen_l(mask);
+ 
+         const __vector unsigned short v4 = vec_splats((unsigned short)4);
+         const __vector unsigned short v5 = vec_splats((unsigned short)5);
+         maskLo = vec_add(maskLo, vec_sr(maskLo, v4));
+         maskHi = vec_add(maskHi, vec_sr(maskHi, v4));
+ 
+-        __vector signed short dstLo = (__vector signed short)vec_mergeh(dst, zeros);
+-        __vector signed short dstHi = (__vector signed short)vec_mergel(dst, zeros);
++        __vector signed short dstLo = (__vector signed short)vsx_widen_h(dst);
++        __vector signed short dstHi = (__vector signed short)vsx_widen_l(dst);
+         __vector signed short srcS = (__vector signed short)src;
+         __vector signed short mLoS = vec_mul((__vector signed short)maskLo, vec_sub(srcS, dstLo));
+         __vector signed short mHiS = vec_mul((__vector signed short)maskHi, vec_sub(srcS, dstHi));
+@@ -655,19 +696,20 @@ static inline SkPMColor blend_lcd16_opaque(int srcR, int srcG, int srcB,
+         if (width >= 4) {
+             SkASSERT(SkIsAlign4((uintptr_t) dst));
+             while (!SkIsAlign16((uintptr_t) dst)) {
+-                *dst = blend_lcd16(srcA, srcR, srcG, srcB, *dst, *mask);
++                *dst = BE_CONVERT(blend_lcd16(srcA, srcR, srcG, srcB, BE_CONVERT(*dst), *mask));
+                 mask++; dst++; width--;
+             }
+ 
+             // Replicate source across 4 lanes, then unpack low half to interleaved 16-bit.
+             uint32_t srcPM = SkPackARGB32(0xFF, srcR, srcG, srcB);
+             __vector unsigned int src_v32 = vec_splats(srcPM);
+-            const __vector unsigned char zeros = vec_splats((unsigned char)0);
+-            __vector unsigned char src_v = vec_mergeh((__vector unsigned char)src_v32, zeros);
++            __vector unsigned char src_v =
++                (__vector unsigned char)vsx_widen_h((__vector unsigned char)src_v32);
+             __vector unsigned char srcA_v = (__vector unsigned char)vec_splats((unsigned short)srcA);
+ 
+             while (width >= 4) {
+-                __vector unsigned char dst_v = vec_xl(0, (const unsigned char*)dst);
++                __vector unsigned char dst_v =
++                    vsx_be_convert(vec_xl(0, (const unsigned char*)dst));
+                 // Load 8 bytes (4x uint16 mask) into low half of vector.
+                 uint64_t mlo;
+                 memcpy(&mlo, mask, sizeof(mlo));
+@@ -682,18 +724,17 @@ static inline SkPMColor blend_lcd16_opaque(int srcR, int srcG, int srcB,
+                     // Zero-extend the 4 uint16 masks to 4 uint32 (16-bit-granularity
+                     // merge, matching SSE2's _mm_unpacklo_epi16); a char-granularity
+                     // merge would byte-stretch the RGB565 value and misplace the shifts.
+-                    mask_v = (__vector unsigned char)vec_mergeh((__vector unsigned short)mask_v,
+-                                                               (__vector unsigned short)zeros);
++                    mask_v = vsx_widen_mask(mask_v);
+                     __vector unsigned char result =
+                         blend_lcd16_vsx(src_v, dst_v, mask_v, srcA_v);
+-                    vec_xst(result, 0, (unsigned char*)dst);
++                    vec_xst(vsx_be_convert(result), 0, (unsigned char*)dst);
+                 }
+                 dst += 4; mask += 4; width -= 4;
+             }
+         }
+ 
+         while (width > 0) {
+-            *dst = blend_lcd16(srcA, srcR, srcG, srcB, *dst, *mask);
++            *dst = BE_CONVERT(blend_lcd16(srcA, srcR, srcG, srcB, BE_CONVERT(*dst), *mask));
+             mask++; dst++; width--;
+         }
+     }
+@@ -710,17 +751,19 @@ static inline SkPMColor blend_lcd16_opaque(int srcR, int srcG, int srcB,
+         if (width >= 4) {
+             SkASSERT(SkIsAlign4((uintptr_t) dst));
+             while (!SkIsAlign16((uintptr_t) dst)) {
+-                *dst = blend_lcd16_opaque(srcR, srcG, srcB, *dst, *mask, opaqueDst);
++                *dst = BE_CONVERT(blend_lcd16_opaque(srcR, srcG, srcB, BE_CONVERT(*dst), *mask,
++                                                    opaqueDst));
+                 mask++; dst++; width--;
+             }
+ 
+             uint32_t srcPM = SkPackARGB32(0xFF, srcR, srcG, srcB);
+             __vector unsigned int src_v32 = vec_splats(srcPM);
+-            const __vector unsigned char zeros = vec_splats((unsigned char)0);
+-            __vector unsigned char src_v = vec_mergeh((__vector unsigned char)src_v32, zeros);
++            __vector unsigned char src_v =
++                (__vector unsigned char)vsx_widen_h((__vector unsigned char)src_v32);
+ 
+             while (width >= 4) {
+-                __vector unsigned char dst_v = vec_xl(0, (const unsigned char*)dst);
++                __vector unsigned char dst_v =
++                    vsx_be_convert(vec_xl(0, (const unsigned char*)dst));
+                 uint64_t mlo;
+                 memcpy(&mlo, mask, sizeof(mlo));
+                 __vector unsigned long long mask_low =
+@@ -732,18 +775,18 @@ static inline SkPMColor blend_lcd16_opaque(int srcR, int srcG, int srcB,
+                     // Zero-extend the 4 uint16 masks to 4 uint32 (16-bit-granularity
+                     // merge, matching SSE2's _mm_unpacklo_epi16); a char-granularity
+                     // merge would byte-stretch the RGB565 value and misplace the shifts.
+-                    mask_v = (__vector unsigned char)vec_mergeh((__vector unsigned short)mask_v,
+-                                                               (__vector unsigned short)zeros);
++                    mask_v = vsx_widen_mask(mask_v);
+                     __vector unsigned char result =
+                         blend_lcd16_opaque_vsx(src_v, dst_v, mask_v);
+-                    vec_xst(result, 0, (unsigned char*)dst);
++                    vec_xst(vsx_be_convert(result), 0, (unsigned char*)dst);
+                 }
+                 dst += 4; mask += 4; width -= 4;
+             }
+         }
+ 
+         while (width > 0) {
+-            *dst = blend_lcd16_opaque(srcR, srcG, srcB, *dst, *mask, opaqueDst);
++            *dst = BE_CONVERT(blend_lcd16_opaque(srcR, srcG, srcB, BE_CONVERT(*dst), *mask,
++                                                    opaqueDst));
+             mask++; dst++; width--;
+         }
+     }
+diff --git a/gfx/skia/skia/src/opts/SkBitmapProcState_opts.h b/gfx/skia/skia/src/opts/SkBitmapProcState_opts.h
+index 392d59c..efecfd8 100644
+--- a/gfx/skia/skia/src/opts/SkBitmapProcState_opts.h
++++ b/gfx/skia/skia/src/opts/SkBitmapProcState_opts.h
+@@ -29,7 +29,7 @@
+     #include <lasxintrin.h>
+ #elif SK_CPU_LSX_LEVEL >= SK_CPU_LSX_LEVEL_LSX
+     #include <lsxintrin.h>
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+     #include <altivec.h>
+ #endif
+ 
+@@ -262,7 +262,7 @@ static void decode_packed_coordinates_and_weight(U32 packed, Out* v0, Out* v1, O
+         }
+     }
+ 
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+ 
+     // Helper: scalar uint32_t -> 16-byte vector with x in low 32 bits, zero elsewhere.
+     // Equivalent of x86's _mm_cvtsi32_si128.
+@@ -375,9 +375,16 @@ static void decode_packed_coordinates_and_weight(U32 packed, Out* v0, Out* v1, O
+ 
+             // Splat each x weight 4x (for each color channel) as wr for pixels on the right at x1,
+             // and sixteen minus that as wl for pixels on the left at x0.
++            // (The weight is the low byte of each 32-bit lane.)
++        #if defined(SK_CPU_BENDIAN)
++            const __vector unsigned char wr_mask = (__vector unsigned char){
++                3,3,3,3, 7,7,7,7, 11,11,11,11, 15,15,15,15
++            };
++        #else
+             const __vector unsigned char wr_mask = (__vector unsigned char){
+                 0,0,0,0, 4,4,4,4, 8,8,8,8, 12,12,12,12
+             };
++        #endif
+             __vector unsigned char wr = vec_perm((__vector unsigned char)wx,
+                                                   (__vector unsigned char)wx, wr_mask);
+             __vector unsigned char wl = vec_sub(vec_splats((unsigned char)16), wr);
+diff --git a/gfx/skia/skia/src/opts/SkBlitRow_opts.h b/gfx/skia/skia/src/opts/SkBlitRow_opts.h
+index 7b271c1..f75b150 100644
+--- a/gfx/skia/skia/src/opts/SkBlitRow_opts.h
++++ b/gfx/skia/skia/src/opts/SkBlitRow_opts.h
+@@ -68,7 +68,7 @@
+     }
+ #endif
+ 
+-#if defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#if defined(SK_CPU_PPC) && defined(__VSX__)
+     #include <altivec.h>
+ 
+     // Native VSX/AltiVec port of SkPMSrcOver_SSE2.
+@@ -78,9 +78,16 @@
+         __vector unsigned int src_u32 = (__vector unsigned int)src;
+         __vector unsigned int dst_u32 = (__vector unsigned int)dst;
+ 
+-        // scale = 256 - (src >> 24)  (per 32-bit lane)
+-        __vector unsigned int scale = vec_sub(vec_splats((unsigned int)256),
+-                                              vec_sr(src_u32, vec_splats(24u)));
++        // scale = 256 - alpha  (per 32-bit lane). The rows are device pixels in
++        // memory order, so alpha is the last byte of a pixel: the top 8 bits of
++        // a lane on little-endian, the low 8 bits on big-endian. Everything
++        // after this treats the four byte lanes alike.
++    #if defined(SK_CPU_BENDIAN)
++        __vector unsigned int srcA = vec_and(src_u32, vec_splats(0xFFu));
++    #else
++        __vector unsigned int srcA = vec_sr(src_u32, vec_splats(24u));
++    #endif
++        __vector unsigned int scale = vec_sub(vec_splats((unsigned int)256), srcA);
+         // scale_x2 = (scale << 16) | scale  -- splat the scale into both 16-bit halves
+         __vector unsigned int scale_x2 = vec_or(vec_sl(scale, vec_splats(16u)), scale);
+ 
+@@ -213,7 +220,7 @@ inline void blit_row_s32a_opaque(SkPMColor* dst, const SkPMColor* src, int len,
+     }
+ #endif
+ 
+-#if defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#if defined(SK_CPU_PPC) && defined(__VSX__)
+     while (len >= 4) {
+         __vector unsigned char vsrc = vec_xl(0, (const unsigned char*)src);
+         __vector unsigned char vdst = vec_xl(0, (const unsigned char*)dst);
+diff --git a/gfx/skia/skia/src/opts/SkRasterPipeline_opts.h b/gfx/skia/skia/src/opts/SkRasterPipeline_opts.h
+index cc5ddc9..491f24c 100644
+--- a/gfx/skia/skia/src/opts/SkRasterPipeline_opts.h
++++ b/gfx/skia/skia/src/opts/SkRasterPipeline_opts.h
+@@ -87,7 +87,7 @@ using NoCtx = const void*;
+     #define SKRP_CPU_SCALAR
+ #elif defined(SK_ARM_HAS_NEON)
+     #define SKRP_CPU_NEON
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+     #define SKRP_CPU_VSX
+ #elif SK_CPU_X64_LEVEL >= SK_CPU_X64_LEVEL_ML4
+     #define SKRP_CPU_ML4
+diff --git a/gfx/skia/skia/src/opts/SkSwizzler_opts.inc b/gfx/skia/skia/src/opts/SkSwizzler_opts.inc
+index dca0191..7b00bda 100644
+--- a/gfx/skia/skia/src/opts/SkSwizzler_opts.inc
++++ b/gfx/skia/skia/src/opts/SkSwizzler_opts.inc
+@@ -84,7 +84,7 @@ SI float reciprocal_alpha(float a) {
+     auto q = F4{1.0f} / vA;
+     return _mm_and_ps(sk_bit_cast<__m128>(vA != F4{0.0f}), q)[0];
+ }
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+ // -- VSX -- Harden against timing attacks.
+ // vec_splats / vec_div / vec_cmpgt / vec_and each map to a single VSX op on
+ // both GCC and Clang. vec_cmpgt(vA, 0) is exact for the non-negative-alpha
+@@ -1108,14 +1108,53 @@ void rgbA_to_BGRA(uint32_t* dst, const uint32_t* src, int count) {
+     rgbA_to_BGRA_portable(dst, src, count);
+ }
+ 
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+ // -- VSX -- Native Power VSX/AltiVec ports of the SSSE3 swizzlers below.
+ // Each _mm_* operation is replaced by the corresponding vec_* sequence per
+ // the GCC ppc_wrappers translation pattern (vec_mergeh/l, vec_perm, and the
+-// vec_vmuleuh/vmulouh + permute idiom for _mm_mulhi_epu16). The permute
+-// masks for byte-shuffles use the same byte-order layout as the SSE
+-// _mm_setr_epi8 forms because PPC64 LE register-to-memory byte order is the
+-// same as x86 LE.
++// vec_vmuleuh/vmulouh + permute idiom for _mm_mulhi_epu16). On little-endian
++// the permute masks for byte-shuffles use the same byte-order layout as the
++// SSE _mm_setr_epi8 forms because PPC64 LE register-to-memory byte order is
++// the same as x86 LE.
++//
++// The swizzlers are defined on native uint32_t values (R in the low 8 bits),
++// so on big-endian a pixel's bytes are A,B,G,R in memory. The big-endian
++// variants below pick the channels from those positions, zero-extend with the
++// zero byte first, and interleave the 16-bit halves of a pixel high half
++// first; the arithmetic in between is the same.
++
++// Zero-extend the first/last 8 bytes to 16-bit lanes.
++static inline __vector unsigned short widen_h(__vector unsigned char x) {
++    const __vector unsigned char zeros = (__vector unsigned char){0};
++#ifdef SK_CPU_BENDIAN
++    return (__vector unsigned short)vec_mergeh(zeros, x);
++#else
++    return (__vector unsigned short)vec_mergeh(x, zeros);
++#endif
++}
++static inline __vector unsigned short widen_l(__vector unsigned char x) {
++    const __vector unsigned char zeros = (__vector unsigned char){0};
++#ifdef SK_CPU_BENDIAN
++    return (__vector unsigned short)vec_mergel(zeros, x);
++#else
++    return (__vector unsigned short)vec_mergel(x, zeros);
++#endif
++}
++// Build four uint32_t pixels (lo | hi << 16) from the first/last four lanes.
++static inline __vector unsigned char pixels_h(__vector unsigned short lo, __vector unsigned short hi) {
++#ifdef SK_CPU_BENDIAN
++    return (__vector unsigned char)vec_mergeh(hi, lo);
++#else
++    return (__vector unsigned char)vec_mergeh(lo, hi);
++#endif
++}
++static inline __vector unsigned char pixels_l(__vector unsigned short lo, __vector unsigned short hi) {
++#ifdef SK_CPU_BENDIAN
++    return (__vector unsigned char)vec_mergel(hi, lo);
++#else
++    return (__vector unsigned char)vec_mergel(lo, hi);
++#endif
++}
+ 
+ // Scale: ((x*y) + 128) * 257 >> 16, per 16-bit lane (matches the SSSE3 form).
+ static inline __vector unsigned short scale(__vector unsigned short x, __vector unsigned short y) {
+@@ -1125,20 +1164,32 @@ static inline __vector unsigned short scale(__vector unsigned short x, __vector
+     // _mm_mulhi_epu16 equivalent: 16x16 -> high 16 bits, via mule+mulo+permute.
+     __vector unsigned int even = vec_vmuleuh(summ, v257);
+     __vector unsigned int odd  = vec_vmulouh(summ, v257);
++#ifdef SK_CPU_BENDIAN
++    const __vector unsigned char xform = (__vector unsigned char){
++        0x00, 0x01, 0x10, 0x11,  0x04, 0x05, 0x14, 0x15,
++        0x08, 0x09, 0x18, 0x19,  0x0C, 0x0D, 0x1C, 0x1D
++    };
++#else
+     const __vector unsigned char xform = (__vector unsigned char){
+         0x02, 0x03, 0x12, 0x13,  0x06, 0x07, 0x16, 0x17,
+         0x0A, 0x0B, 0x1A, 0x1B,  0x0E, 0x0F, 0x1E, 0x1F
+     };
++#endif
+     return (__vector unsigned short)vec_perm((__vector unsigned char)even,
+                                              (__vector unsigned char)odd, xform);
+ }
+ 
+ static void premul_should_swapRB(bool kSwapRB, uint32_t* dst, const uint32_t* src, int count) {
+     auto premul8 = [=](__vector unsigned char* lo, __vector unsigned char* hi) {
+-        const __vector unsigned char zeros = (__vector unsigned char){0};
++#ifdef SK_CPU_BENDIAN
++        const __vector unsigned char planar = kSwapRB
++            ? (__vector unsigned char){1,5,9,13, 2,6,10,14, 3,7,11,15, 0,4,8,12}
++            : (__vector unsigned char){3,7,11,15, 2,6,10,14, 1,5,9,13, 0,4,8,12};
++#else
+         const __vector unsigned char planar = kSwapRB
+             ? (__vector unsigned char){2,6,10,14, 1,5,9,13, 0,4,8,12, 3,7,11,15}
+             : (__vector unsigned char){0,4,8,12, 1,5,9,13, 2,6,10,14, 3,7,11,15};
++#endif
+ 
+         // Swizzle each 16-byte chunk into 8-bit planar layout.
+         *lo = vec_perm(*lo, *lo, planar);                        // rrrrgggg bbbbaaaa
+@@ -1151,10 +1202,10 @@ static void premul_should_swapRB(bool kSwapRB, uint32_t* dst, const uint32_t* sr
+             vec_mergel((__vector unsigned int)*lo, (__vector unsigned int)*hi);  // bbbbBBBB aaaaAAAA
+ 
+         // Unpack to 16-bit planar.
+-        __vector unsigned short r = (__vector unsigned short)vec_mergeh(rg, zeros);
+-        __vector unsigned short g = (__vector unsigned short)vec_mergel(rg, zeros);
+-        __vector unsigned short b = (__vector unsigned short)vec_mergeh(ba, zeros);
+-        __vector unsigned short a = (__vector unsigned short)vec_mergel(ba, zeros);
++        __vector unsigned short r = widen_h(rg);
++        __vector unsigned short g = widen_l(rg);
++        __vector unsigned short b = widen_h(ba);
++        __vector unsigned short a = widen_l(ba);
+ 
+         // Premultiply each colour channel by alpha.
+         r = scale(r, a);
+@@ -1165,8 +1216,8 @@ static void premul_should_swapRB(bool kSwapRB, uint32_t* dst, const uint32_t* sr
+         const __vector unsigned short v8 = vec_splats((unsigned short)8);
+         __vector unsigned short rg2 = vec_or(r, vec_sl(g, v8));
+         __vector unsigned short ba2 = vec_or(b, vec_sl(a, v8));
+-        *lo = (__vector unsigned char)vec_mergeh(rg2, ba2);
+-        *hi = (__vector unsigned char)vec_mergel(rg2, ba2);
++        *lo = pixels_h(rg2, ba2);
++        *hi = pixels_l(rg2, ba2);
+     };
+ 
+     while (count >= 8) {
+@@ -1199,9 +1250,15 @@ void RGBA_to_bgrA(uint32_t* dst, const uint32_t* src, int count) {
+ }
+ 
+ void RGBA_to_BGRA(uint32_t* dst, const uint32_t* src, int count) {
++#ifdef SK_CPU_BENDIAN
++    const __vector unsigned char swapRB = (__vector unsigned char){
++        0,3,2,1, 4,7,6,5, 8,11,10,9, 12,15,14,13
++    };
++#else
+     const __vector unsigned char swapRB = (__vector unsigned char){
+         2,1,0,3, 6,5,4,7, 10,9,8,11, 14,13,12,15
+     };
++#endif
+     while (count >= 4) {
+         __vector unsigned char rgba = vec_xl(0, (const unsigned char*)src);
+         __vector unsigned char bgra = vec_perm(rgba, rgba, swapRB);
+@@ -1214,13 +1271,21 @@ void RGBA_to_BGRA(uint32_t* dst, const uint32_t* src, int count) {
+ void grayA_to_RGBA(uint32_t dst[], const uint8_t* src, int count) {
+     while (count >= 8) {
+         __vector unsigned short ga = (__vector unsigned short)vec_xl(0, src);
++#ifdef SK_CPU_BENDIAN
++        // The lanes load as (g << 8) | a; rotate to the (a << 8) | g that the
++        // high half of a pixel needs.
++        const __vector unsigned short v8 = vec_splats((unsigned short)8);
++        __vector unsigned short gg = vec_or(
++                vec_and(ga, vec_splats((unsigned short)0xFF00)),
++                vec_sr (ga, v8));
++        ga = vec_rl(ga, v8);
++#else
+         __vector unsigned short gg = vec_or(
+                 vec_and(ga, vec_splats((unsigned short)0x00FF)),
+                 vec_sl (ga, vec_splats((unsigned short)8)));
+-        __vector unsigned short ggga_lo = vec_mergeh(gg, ga);
+-        __vector unsigned short ggga_hi = vec_mergel(gg, ga);
+-        vec_xst((__vector unsigned char)ggga_lo, 0, (unsigned char*)(dst + 0));
+-        vec_xst((__vector unsigned char)ggga_hi, 0, (unsigned char*)(dst + 4));
++#endif
++        vec_xst(pixels_h(gg, ga), 0, (unsigned char*)(dst + 0));
++        vec_xst(pixels_l(gg, ga), 0, (unsigned char*)(dst + 4));
+         src += 8 * 2; dst += 8; count -= 8;
+     }
+     grayA_to_RGBA_portable(dst, src, count);
+@@ -1229,16 +1294,19 @@ void grayA_to_RGBA(uint32_t dst[], const uint8_t* src, int count) {
+ void grayA_to_rgbA(uint32_t dst[], const uint8_t* src, int count) {
+     while (count >= 8) {
+         __vector unsigned short grayA = (__vector unsigned short)vec_xl(0, src);
+-        __vector unsigned short g0 = vec_and(grayA, vec_splats((unsigned short)0x00FF));
+-        __vector unsigned short a0 = vec_sr   (grayA, vec_splats((unsigned short)8));
+-        g0 = scale(g0, a0);
+         const __vector unsigned short v8 = vec_splats((unsigned short)8);
++#ifdef SK_CPU_BENDIAN
++        __vector unsigned short g0 = vec_sr   (grayA, v8);
++        __vector unsigned short a0 = vec_and(grayA, vec_splats((unsigned short)0x00FF));
++#else
++        __vector unsigned short g0 = vec_and(grayA, vec_splats((unsigned short)0x00FF));
++        __vector unsigned short a0 = vec_sr   (grayA, v8);
++#endif
++        g0 = scale(g0, a0);
+         __vector unsigned short gg = vec_or(g0, vec_sl(g0, v8));
+         __vector unsigned short ga = vec_or(g0, vec_sl(a0, v8));
+-        __vector unsigned short ggga_lo = vec_mergeh(gg, ga);
+-        __vector unsigned short ggga_hi = vec_mergel(gg, ga);
+-        vec_xst((__vector unsigned char)ggga_lo, 0, (unsigned char*)(dst + 0));
+-        vec_xst((__vector unsigned char)ggga_hi, 0, (unsigned char*)(dst + 4));
++        vec_xst(pixels_h(gg, ga), 0, (unsigned char*)(dst + 0));
++        vec_xst(pixels_l(gg, ga), 0, (unsigned char*)(dst + 4));
+         src += 8 * 2; dst += 8; count -= 8;
+     }
+     grayA_to_rgbA_portable(dst, src, count);
+@@ -1247,10 +1315,15 @@ void grayA_to_rgbA(uint32_t dst[], const uint8_t* src, int count) {
+ enum Format { kRGB1, kBGR1 };
+ static void inverted_cmyk_to(Format format, uint32_t* dst, const uint32_t* src, int count) {
+     auto convert8 = [=](__vector unsigned char* lo, __vector unsigned char* hi) {
+-        const __vector unsigned char zeros = (__vector unsigned char){0};
++#ifdef SK_CPU_BENDIAN
++        const __vector unsigned char planar = (kBGR1 == format)
++            ? (__vector unsigned char){1,5,9,13, 2,6,10,14, 3,7,11,15, 0,4,8,12}
++            : (__vector unsigned char){3,7,11,15, 2,6,10,14, 1,5,9,13, 0,4,8,12};
++#else
+         const __vector unsigned char planar = (kBGR1 == format)
+             ? (__vector unsigned char){2,6,10,14, 1,5,9,13, 0,4,8,12, 3,7,11,15}
+             : (__vector unsigned char){0,4,8,12, 1,5,9,13, 2,6,10,14, 3,7,11,15};
++#endif
+ 
+         *lo = vec_perm(*lo, *lo, planar);                        // ccccmmmm yyyykkkk
+         *hi = vec_perm(*hi, *hi, planar);                        // CCCCMMMM YYYYKKKK
+@@ -1259,10 +1332,10 @@ static void inverted_cmyk_to(Format format, uint32_t* dst, const uint32_t* src,
+         __vector unsigned char yk = (__vector unsigned char)
+             vec_mergel((__vector unsigned int)*lo, (__vector unsigned int)*hi);
+ 
+-        __vector unsigned short c = (__vector unsigned short)vec_mergeh(cm, zeros);
+-        __vector unsigned short m = (__vector unsigned short)vec_mergel(cm, zeros);
+-        __vector unsigned short y = (__vector unsigned short)vec_mergeh(yk, zeros);
+-        __vector unsigned short k = (__vector unsigned short)vec_mergel(yk, zeros);
++        __vector unsigned short c = widen_h(cm);
++        __vector unsigned short m = widen_l(cm);
++        __vector unsigned short y = widen_h(yk);
++        __vector unsigned short k = widen_l(yk);
+ 
+         __vector unsigned short r = scale(c, k);
+         __vector unsigned short g = scale(m, k);
+@@ -1271,8 +1344,8 @@ static void inverted_cmyk_to(Format format, uint32_t* dst, const uint32_t* src,
+         const __vector unsigned short v8 = vec_splats((unsigned short)8);
+         __vector unsigned short rg = vec_or(r, vec_sl(g, v8));
+         __vector unsigned short ba = vec_or(b, vec_splats((unsigned short)0xFF00));
+-        *lo = (__vector unsigned char)vec_mergeh(rg, ba);
+-        *hi = (__vector unsigned char)vec_mergel(rg, ba);
++        *lo = pixels_h(rg, ba);
++        *hi = pixels_l(rg, ba);
+     };
+ 
+     while (count >= 8) {
+@@ -1961,7 +2034,7 @@ static void gray_to_RGB1_portable(uint32_t dst[], const uint8_t* src, int count)
+         }
+         gray_to_RGB1_portable(dst, src, count);
+     }
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+     void gray_to_RGB1(uint32_t dst[], const uint8_t* src, int count) {
+         const __vector unsigned char alphas = vec_splats((unsigned char)0xFF);
+         while (count >= 16) {
+@@ -1970,10 +2043,22 @@ static void gray_to_RGB1_portable(uint32_t dst[], const uint8_t* src, int count)
+             // Replicate gray byte: gg = unpack(gray, gray) per 8-bit lane.
+             __vector unsigned char gg_lo = vec_mergeh(grays, grays);
+             __vector unsigned char gg_hi = vec_mergel(grays, grays);
++            // Interleave g-pairs and ga-pairs at 16-bit granularity. A pixel is
++            // g,g,g,FF in memory on little-endian and FF,g,g,g on big-endian.
++#ifdef SK_CPU_BENDIAN
++            __vector unsigned char ag_lo = vec_mergeh(alphas, grays);
++            __vector unsigned char ag_hi = vec_mergel(alphas, grays);
++            __vector unsigned short ggga0 = vec_mergeh((__vector unsigned short)ag_lo,
++                                                       (__vector unsigned short)gg_lo);
++            __vector unsigned short ggga1 = vec_mergel((__vector unsigned short)ag_lo,
++                                                       (__vector unsigned short)gg_lo);
++            __vector unsigned short ggga2 = vec_mergeh((__vector unsigned short)ag_hi,
++                                                       (__vector unsigned short)gg_hi);
++            __vector unsigned short ggga3 = vec_mergel((__vector unsigned short)ag_hi,
++                                                       (__vector unsigned short)gg_hi);
++#else
+             __vector unsigned char ga_lo = vec_mergeh(grays, alphas);
+             __vector unsigned char ga_hi = vec_mergel(grays, alphas);
+-
+-            // Interleave g-pairs and ga-pairs at 16-bit granularity.
+             __vector unsigned short ggga0 = vec_mergeh((__vector unsigned short)gg_lo,
+                                                        (__vector unsigned short)ga_lo);
+             __vector unsigned short ggga1 = vec_mergel((__vector unsigned short)gg_lo,
+@@ -1982,6 +2067,7 @@ static void gray_to_RGB1_portable(uint32_t dst[], const uint8_t* src, int count)
+                                                        (__vector unsigned short)ga_hi);
+             __vector unsigned short ggga3 = vec_mergel((__vector unsigned short)gg_hi,
+                                                        (__vector unsigned short)ga_hi);
++#endif
+ 
+             vec_xst((__vector unsigned char)ggga0, 0, (unsigned char*)(dst +  0));
+             vec_xst((__vector unsigned char)ggga1, 0, (unsigned char*)(dst +  4));
+@@ -2184,18 +2270,27 @@ static void RGB_to_BGR1_portable(uint32_t dst[], const uint8_t* src, int count)
+     void RGB_to_BGR1(uint32_t dst[], const uint8_t* src, int count) {
+         insert_alpha_should_swaprb(true, dst, src, count);
+     }
+-#elif defined(SK_CPU_PPC) && defined(__VSX__) && defined(SK_CPU_LENDIAN)
++#elif defined(SK_CPU_PPC) && defined(__VSX__)
+     static void insert_alpha_should_swaprb(bool kSwapRB,
+                                            uint32_t dst[], const uint8_t* src, int count) {
+-        // alphaMask = 0xFF000000 per 32-bit lane -> bytes (in LE memory layout) are
+-        // {00,00,00,FF, 00,00,00,FF, ...}.
++        // alphaMask = 0xFF000000 per 32-bit lane -> bytes in memory are
++        // {00,00,00,FF, ...} on little-endian and {FF,00,00,00, ...} on big-endian.
++        // 'X' (= 0) is irrelevant: the alphaMask OR overwrites those lanes with FF.
++#ifdef SK_CPU_BENDIAN
++        const __vector unsigned char alphaMask = (__vector unsigned char){
++            0xFF,0,0,0, 0xFF,0,0,0, 0xFF,0,0,0, 0xFF,0,0,0
++        };
++        const __vector unsigned char expand = kSwapRB
++            ? (__vector unsigned char){0,0,1,2, 0,3,4,5, 0,6,7,8, 0, 9,10,11}
++            : (__vector unsigned char){0,2,1,0, 0,5,4,3, 0,8,7,6, 0,11,10, 9};
++#else
+         const __vector unsigned char alphaMask = (__vector unsigned char){
+             0,0,0,0xFF, 0,0,0,0xFF, 0,0,0,0xFF, 0,0,0,0xFF
+         };
+-        // 'X' (= 0) is irrelevant: the alphaMask OR overwrites those lanes with FF.
+         const __vector unsigned char expand = kSwapRB
+             ? (__vector unsigned char){2,1,0,0, 5,4,3,0, 8,7,6,0, 11,10,9,0}
+             : (__vector unsigned char){0,1,2,0, 3,4,5,0, 6,7,8,0,  9,10,11,0};
++#endif
+ 
+         while (count >= 6) {
+             __vector unsigned char rgb = vec_xl(0, src);
