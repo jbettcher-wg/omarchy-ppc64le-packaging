@@ -2,7 +2,7 @@
 # Maintainer: T.J. Townsend <blakkheim@archlinux.org>
 # Contributor: Felix Yan <felixonmars@archlinux.org>
 #
-# ppc64le: Arch's recipe with two changes, both local packaging fixes.
+# ppc64le: Arch's recipe with three changes.
 #
 #   arch     powerpc64le added. rclone is pure Go; Arch lists x86_64 only
 #            because that is all it builds.
@@ -12,10 +12,17 @@
 #            build tree -- and the genautocomplete steps then failed with
 #            "rclone: command not found". GOPATH, the module cache and the build
 #            cache now live under $srcdir, and $GOPATH/bin is what goes on PATH.
+#   x/sys    rclone 1.76 pins golang.org/x/sys v0.49.0, whose ppc64x
+#            unix.Syscall asm jumps to the Go implementation through R31, so the
+#            ELFv2 global entry computes r2 (TOC) from a stale R12. In a PIE every
+#            syscall wrapper can return with a bogus TOC; cliamp 2.4.1 faulted at
+#            random in init from it. v0.50.0 fixes the jump. prepare() moves to
+#            v0.50.0 on powerpc64le only, and build() refuses a v0.49 binary
+#            (bq runs makepkg with --nocheck, so the assertion cannot go in check()).
 
 pkgname=rclone
 pkgver=1.76.1
-pkgrel=1
+pkgrel=1.1
 pkgdesc="rsync for cloud storage"
 arch=('x86_64' powerpc64le)
 url="https://github.com/rclone/rclone"
@@ -28,6 +35,17 @@ sha512sums=('7629fc29abc5a2364e7d0d298bc468a65c2bb7be0a0433d3ae597d887aeddeaadcb
 validpgpkeys=(E3B358DC858FB307F48170B9CB0DBEBC5F32C81D) # Nick Craig-Wood
 options=(!lto)
 
+prepare() {
+  cd rclone
+  if [[ $CARCH == powerpc64le ]]; then
+    export GOPATH="$srcdir/gopath"
+    export GOMODCACHE="$GOPATH/pkg/mod"
+    export GOCACHE="$srcdir/gocache"
+    export GOFLAGS="-modcacherw"
+    go get golang.org/x/sys@v0.50.0
+  fi
+}
+
 build() {
   cd rclone
   export GOPATH="$srcdir/gopath"
@@ -38,6 +56,11 @@ build() {
   export CGO_CFLAGS="${CFLAGS}"
   export CGO_CPPFLAGS="${CPPFLAGS}"
   PATH="$GOPATH/bin:$PATH" make TAG=v$pkgver rclone
+  if [[ $CARCH == powerpc64le ]] &&
+     go version -m rclone | grep -qE '^[[:space:]]+dep[[:space:]]+golang\.org/x/sys[[:space:]]+v0\.49\.'; then
+    error "rclone links golang.org/x/sys v0.49.x (ppc64le PIE r2 clobber)"
+    return 1
+  fi
   PATH="$GOPATH/bin:$PATH" rclone genautocomplete bash rclone.bash_completion
   PATH="$GOPATH/bin:$PATH" rclone genautocomplete zsh rclone.zsh_completion
   PATH="$GOPATH/bin:$PATH" rclone genautocomplete fish rclone.fish_completion
