@@ -37,7 +37,10 @@ makedepends=('mercurial' 'mesa' 'libdvdnav' 'libdvdread' 'vcdimager' 'glu' 'sdl'
              'libmodplug'  'libmpcdec' 'wavpack' 'gdk-pixbuf2' 'imagemagick'
              'libcaca' 'libmng' 'libnfs' 'libnsl' 'smbclient')
 source=("hg+http://hg.code.sf.net/p/xine/xine-lib-${pkgver%.*}#tag=${pkgver}")
-sha256sums=('9d1e3951d945507e960aae670079036e468ac766321dfa481bc106d19ac777d9')
+# ppc64le (ours): Mercurial 7.2.6 adds directory entries to `hg archive` tarballs
+# (1431 members for this tag, 7.2.5 wrote 1347), so makepkg's checksum of an hg
+# tag changed with the same source. Arch's 9d1e3951... is the 7.2.5 archive.
+sha256sums=('7acaa0133b5dc42c3825c178b27504b318c8e5dd5a6eec0cefc02f5c8a19fb6d')
 
 prepare() {
     # ffmpeg 7.0 support

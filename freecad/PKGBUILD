@@ -101,6 +101,11 @@ prepare() {
   # https://github.com/FreeCAD/FreeCAD/pull/30899
   git cherry-pick --no-commit e3e56059865849c6b1c85161f69183ad872414e3
 
+  # ppc64le (ours): backport the PySide 6.12 include fix, which moved
+  # PySide::PyObjectWrapper from signalmanager.h to pyobjectwrapper.h
+  # https://github.com/FreeCAD/FreeCAD/commit/636365fd4a30e017c76ef6a44cf045e77ec5e632
+  git cherry-pick --no-commit 636365fd4a30e017c76ef6a44cf045e77ec5e632
+
   git submodule update --init --recursive
 }
 
