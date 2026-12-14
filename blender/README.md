@@ -1,6 +1,6 @@
 # `blender`
 
-Blender 5.3.0 for ppc64le with **Cycles on the CPU, Embree BVH traversal and
+Blender 5.3.1 for ppc64le with **Cycles on the CPU, Embree BVH traversal and
 the OpenImageDenoise denoiser**. Arch POWER lacks all three. Its current
 `blender 17:5.2.2-2` still has neither `embree` nor `openimagedenoise` in its
 `depends` `[MEASURED]`, 2026-11-17, `pacman -Si base/blender`. The rest of
@@ -31,6 +31,10 @@ onto it. Patches:
   last one is cosmetic: Cycles read the CPU name from cpuinfo's `model name`,
   which POWER lacks, and listed "Unknown CPU". The Cycles device list now
   shows `IBM POWER9 (VSX)` `[MEASURED]`.
+- 5.3.1 (2026-12-14): Arch's oneTBB `parallel_sort` patch dropped, it is
+  upstream (af82c3ca2d0f reverse-applies to the 5.3.1 tarball). Arch's new
+  DLSS SDK source is not taken, like OptiX: both are NVIDIA-only. All our
+  patches apply with offsets only, no fuzz.
 - Dropped in 5.3.0: `ffmpeg-9.patch`. 5.3's audaspace has its own
   `FFMPEG_SUPPORTED_CONFIG` branch for libavcodec >= 62, so the old patch
   would only have rewritten the dead `#else` branch. Also dropped:

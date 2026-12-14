@@ -7,8 +7,8 @@
 # it OFF), against our embree and openimagedenoise; CPU only.
 
 pkgname=blender
-pkgver=5.3.0
-pkgrel=2.3
+pkgver=5.3.1
+pkgrel=2.1
 epoch=17
 pkgdesc="A fully integrated 3D graphics creation suite (Cycles CPU with Embree and OpenImageDenoise)"
 arch=(powerpc64le)
@@ -113,15 +113,13 @@ source=("https://download.blender.org/source/$pkgname-$pkgver.tar.xz"
         blender-usd-26.11.patch
         blender-hiprt-3-sdk-headers.patch
         blender-hiprt-3-log-level.patch
-        blender-onetbb-af82c3ca2d0f.patch::https://github.com/blender/blender/commit/af82c3ca2d0f94978bc8b4178c623fbed9767068.patch
         cycles-vsx.patch
         oidn-ppc64le-supported.patch
         cycles-power-cpu-name.patch)
-sha512sums=('5e5246fc1d315ef94de3cd6929800e86ea77fe24754afc08f3f3d735b5cafbc38db6766ddaf0d5cc54b0f377322c6fef33156a4aa9c44fb2d13759645864f204'
+sha512sums=('ef15322f82ac21cacd62f07a9de0331aab5ab7a0825abcc93528d15b719a805495d784897acb92bb4fad720ee8e9e156f6d08b0f8c19454441593f9aad014196'
             'fed89343989c861dcbb28561f9e9c871907e121620ab45453b07e98a5a5799dde8f35e175ffe1801d0140b0aea7a0a4f12553aae444543552a970363ba095440'
             '0e12cd7c234629c32fa516c99a76be1a64f2ed352d2f88e668b8af4b8c4cd651bff6940af10d7afd7e43943d7a27278d32d5be1970ce94802e1bbfd0736468ec'
             '877fbb908035b0ee6f2b872265951ef0a7a3390f74d3deb4ca6ecc7a0aa3e653e437a5e2dc83ab65c1c4bd78e9c7f2a8eb7f47269d0afdfa8fc3aad05fea6910'
-            '5bf67423f1383f3ab70050c659d85dd697294e390c8f6d9366e501edf0a5efe770e0177c5130a880f0a800022335389c06c82035f0c49a06492ec65edfec30e2'
             'bb5b7e1a8f258ce8f2668dac2ffc8b06119f4973026d36bc88e432c321fa1ffac401440508304e346ed721bc04cba5a5e998a13ce2e4786c23cd15d8cd876d97'
             'bc1dbd8d2b745036b8a6175333f88667676206f222d37c92dfd91e5e219401e06fd0499eee938ba5908220dd12e92578b560b088c892df3838179f293c339a51'
             'eb6d1cb8266eae99d13a775784b38a37a553c0eabfeb17c5b2371dc54b81a89f1c89f4305f17387d2daaec5a5c0f44e2d9003a360ea49bad52baffc299e1f344')
@@ -129,15 +127,13 @@ sha512sums=('5e5246fc1d315ef94de3cd6929800e86ea77fe24754afc08f3f3d735b5cafbc38db
 prepare() {
   cd "$pkgname-$pkgver"
 
-  # Arch's patches for 5.3.0, unchanged.  The USD and HIPRT ones touch code
+  # Arch's patches for 5.3.1, unchanged (5.3.1 has the oneTBB one upstream).  The USD and HIPRT ones touch code
   # this build turns off (Hydra, HIPRT); they are kept so the recipe tracks
   # Arch's and the next import has nothing to re-derive.
   patch -Np1 -i ../blender-usd-26.11.patch
   # https://projects.blender.org/blender/blender/pulls/157753
   patch -Np1 -i ../blender-hiprt-3-sdk-headers.patch
   patch -Np1 -i ../blender-hiprt-3-log-level.patch
-  # Comparator arguments must be const for oneTBB parallel_sort
-  patch -Np1 -i ../blender-onetbb-af82c3ca2d0f.patch
 
   # Cycles' CPU kernel on VSX: native, or the SSE kernel through GCC's
   # x86-intrinsic compatibility headers.  See README.md and the patch header.
