@@ -1,0 +1,54 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: [PATCH] dnn/mlas: do not build the POWER10 SGEMM kernel nothing calls
+
+The vendored MLAS is built with MLAS_GEMM_ONLY, and the platform
+constructor that mode uses (lib/platform.cpp) sets GemmFloatKernel to
+MlasSgemmKernel on POWER unconditionally; the POWER10 branch survives only
+in the full ONNX Runtime constructor under #else. 3rdparty/mlas/CMakeLists.txt
+still compiles SgemmKernelPOWER10.cpp and SgemmKernelPackA.S with
+-mcpu=power10 whenever the compiler accepts that flag, so every ppc64le
+build with a current GCC or Clang links unreachable ISA 3.1 (MMA, prefixed
+load/store) code into libopencv_dnn.
+
+That code never runs, but it defeats the binary checks that keep a library
+inside the ISA level a distribution targets (POWER8 or POWER9). Compile
+only the base VSX kernel. The POWER10 kernel can come back together with a
+dispatch branch that tests PPC_FEATURE2_ARCH_3_1 and PPC_FEATURE2_MMA, as
+the ONNX Runtime constructor does.
+
+---
+--- a/3rdparty/mlas/CMakeLists.txt
++++ b/3rdparty/mlas/CMakeLists.txt
+@@ -220,25 +220,17 @@
+   endif()
+ endif()
+ 
+-# POWER (ppc64le / AIX). Always compile the base SgemmKernelPower; opt-in
+-# POWER10 if the compiler supports -mcpu=power10.
++# POWER (ppc64le / AIX). Compile the base SgemmKernelPower only. The POWER10
++# (MMA) kernel is left out: the MLAS_GEMM_ONLY platform constructor in
++# lib/platform.cpp always selects MlasSgemmKernel and never dispatches to
++# MlasSgemmKernelPOWER10, so building it only added unreachable ISA 3.1 code
++# to libopencv_dnn. Restore it together with a dispatch branch that checks
++# PPC_FEATURE2_ARCH_3_1 and PPC_FEATURE2_MMA.
+ if(MLAS_POWER)
+   list(APPEND mlas_platform_srcs ${MLAS_SRC_DIR}/power/SgemmKernelPower.cpp)
+   set_source_files_properties(${MLAS_SRC_DIR}/power/SgemmKernelPower.cpp
+     PROPERTIES COMPILE_FLAGS "-DSINGLE")
+-  include(CheckCXXCompilerFlag)
+-  check_cxx_compiler_flag("-mcpu=power10" MLAS_HAS_POWER10)
+-  set(MLAS_HAS_POWER10 ${MLAS_HAS_POWER10} CACHE INTERNAL "" FORCE)
+-  if(MLAS_HAS_POWER10 AND MLAS_HAS_ASM)
+-    list(APPEND mlas_platform_srcs ${MLAS_SRC_DIR}/power/SgemmKernelPOWER10.cpp)
+-    if(NOT AIX)
+-      list(APPEND mlas_platform_srcs ${MLAS_SRC_DIR}/power/SgemmKernelPackA.S)
+-      set_source_files_properties(${MLAS_SRC_DIR}/power/SgemmKernelPackA.S
+-        PROPERTIES COMPILE_FLAGS "-O2 -mcpu=power10")
+-    endif()
+-    set_source_files_properties(${MLAS_SRC_DIR}/power/SgemmKernelPOWER10.cpp
+-      PROPERTIES COMPILE_FLAGS "-O2 -mcpu=power10 -DSINGLE")
+-  endif()
++  set(MLAS_HAS_POWER10 FALSE CACHE INTERNAL "" FORCE)
+ endif()
+ 
+ # LoongArch 64 (LSX + LASX).
