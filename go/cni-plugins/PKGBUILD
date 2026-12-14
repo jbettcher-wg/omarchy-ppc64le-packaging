@@ -1,11 +1,17 @@
 # Maintainer: Morten Linderud <foxboron@archlinux.org>
 # Maintainer: David Runge <dvzrv@archlinux.org>
 # Contributor: Bartłomiej Piotrowski <bpiotrowski@archlinux.org>
+#
+# ppc64le: golang.org/x/sys v0.50.0. cni-plugins 1.10.0 pins v0.49.0, whose
+# ppc64x unix.Syscall asm leaves r2 (TOC) computed from a stale R12 in a PIE, so
+# a syscall wrapper can return with a bogus TOC (cliamp 2.4.1 faulted at random
+# in init from it). prepare() moves to v0.50.0 on powerpc64le only, and build()
+# refuses any plugin that still links v0.49.x (bq skips check()).
 
 _name=plugins
 pkgname=cni-plugins
 pkgver=1.10.0
-pkgrel=1
+pkgrel=1.1
 pkgdesc='Some standard networking plugins, maintained by the CNI team'
 arch=(x86_64 powerpc64le)
 url="https://github.com/containernetworking/plugins"
@@ -23,6 +29,10 @@ b2sums=('40db84f0a530972b1ddb1ca0d8a0c72a511f38f3ca69bcaf1a1990be64f026593842416
 
 prepare() {
   mkdir -vp $_name-$pkgver/bin
+  if [[ $CARCH == powerpc64le ]]; then
+    cd $_name-$pkgver
+    GOPATH="${srcdir}" GOFLAGS="-modcacherw" go get golang.org/x/sys@v0.50.0
+  fi
 }
 
 build() {
@@ -42,6 +52,16 @@ build() {
       go build -o bin/ -ldflags "-compressdwarf=false -linkmode external" "./$plugin"
     fi
   done
+
+  if [[ $CARCH == powerpc64le ]]; then
+    local _bin
+    for _bin in bin/*; do
+      if go version -m "$_bin" | grep -qE '^[[:space:]]+dep[[:space:]]+golang\.org/x/sys[[:space:]]+v0\.49\.'; then
+        error "$_bin links golang.org/x/sys v0.49.x (ppc64le PIE r2 clobber)"
+        return 1
+      fi
+    done
+  fi
 }
 
 # tests are broken
