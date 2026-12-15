@@ -299,8 +299,12 @@ package() {
   install -dv "${pkgdir}"/usr/share/java/vtk
   mv -v "${pkgdir}"/usr/lib/java/vtk.jar "${pkgdir}"/usr/share/java/vtk
   # …and the libs to the proper place
-  mv "${pkgdir}"/usr/lib/java/vtk-Linux-${CARCH}/*.so "${pkgdir}"/usr/lib/
-  rmdir "${pkgdir}"/usr/lib/java/{vtk-Linux-${CARCH}/,}
+  # ppc64le: VTK names this directory after CMAKE_SYSTEM_PROCESSOR (uname -m),
+  # which is ppc64le, not $CARCH (powerpc64le). On x86_64 the two agree.
+  local _jarch=$CARCH
+  [[ $CARCH == powerpc64le ]] && _jarch=ppc64le
+  mv "${pkgdir}"/usr/lib/java/vtk-Linux-${_jarch}/*.so "${pkgdir}"/usr/lib/
+  rmdir "${pkgdir}"/usr/lib/java/{vtk-Linux-${_jarch}/,}
 
   # byte-compile python modules since the CMake build does not do it
   local site_packages=$(python -c "import site; print(site.getsitepackages()[0])")
