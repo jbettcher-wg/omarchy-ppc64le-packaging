@@ -1,0 +1,37 @@
+From 27cb0f758dd050277b63d6767d014477a61a6c4c Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Mon, 14 Dec 2026 22:31:00 -0600
+Subject: [PATCH] vtkWordCloud: compute the spiral step in double
+
+ArchimedesSpiral() declares pi as a long double literal and folds
+pi * 20 / N into a constexpr double. Where long double is the IBM
+double-double format (GCC on powerpc64le), GCC does not evaluate
+double-double arithmetic in a constant expression, so the file does
+not compile:
+
+  vtkWordCloud.cxx:657:36: error: '(3.14159265358979323846264338327948e+0l
+  * 2.0e+1l)' is not a constant expression
+
+The result is stored in a double, so declare pi as a double. The step
+is unchanged: on powerpc64le both forms give 0.0062831853071795866
+(the long double one evaluated at run time).
+---
+ Infovis/Core/vtkWordCloud.cxx | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/Infovis/Core/vtkWordCloud.cxx b/Infovis/Core/vtkWordCloud.cxx
+index 866f75d..4eb0f69 100644
+--- a/Infovis/Core/vtkWordCloud.cxx
++++ b/Infovis/Core/vtkWordCloud.cxx
+@@ -653,7 +653,7 @@ void ArchimedesSpiral(std::vector<ExtentOffset>& offset, vtkWordCloud::SizesCont
+   const int centerY = sizes[1] / 2.0;
+ 
+   constexpr std::size_t N = 10000;
+-  constexpr auto pi = 3.141592653589793238462643383279502884L; /* pi */
++  constexpr double pi = 3.141592653589793238462643383279502884; /* pi */
+   constexpr double deltaAngle = pi * 20 / N;
+   double maxX = -1000.0;
+   double minX = 1000.0;
+-- 
+2.56.1
+

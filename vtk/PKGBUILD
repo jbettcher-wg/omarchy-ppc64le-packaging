@@ -167,6 +167,7 @@ source=(
   anari-1.1-light-extensions.patch
   anari-pre-1.1-sdk-detection.patch
   openvdb-13.patch
+  wordcloud-constexpr-long-double.patch
 )
 sha256sums=('fecef55df5caec6298ce190024060a90ce3bb515033c0f18968b9ab5c12bf796'
             'c8d1d88b802db3d4b9cea9e0f1601448b1a7572cf3514c5d25a235cb1de4903a'
@@ -175,7 +176,8 @@ sha256sums=('fecef55df5caec6298ce190024060a90ce3bb515033c0f18968b9ab5c12bf796'
             'b784782cac02e11a129da68cc9feef2175b1cabb9dcc7b6c036f60becf77d8f6'
             '7504559c00ae9d5cd2cc5cefde8960eb4cd9b307617b072758f68767f6842c55'
             '73997f77f94fb0c76094aeffaff4d3fa61105a7c08c80cdf5cc16584e53db329'
-            'ad13bcfc0f104ef27c8bb6e59939353d1efc4c06ad675243c9cf136f8bdd9259')
+            'ad13bcfc0f104ef27c8bb6e59939353d1efc4c06ad675243c9cf136f8bdd9259'
+            'a41696fa836fa14a533bb5e05999f6292795a73d677f47c17e1b4b8e44e717a1')
 b2sums=('55e3ec4ac64029e8e89acb737bbaae47b170b1872a1b6feeb023d717e97b66b9df88eb201b1ea22f7a3c6c6bc2f76a5f182c16e6d934852ecc34a681bb951694'
         '58abd3c54c8313f7e25da5a6064ea0f61c44e788d0c251958a7c1d3a89e8d5e429e2fb5c795d6b6377df55c1824d0910065ed6733b52717477b58c9227e91223'
         '33de2b697708b87f7a4adbe4d7370cdd3eb990fe80b874fb86d1d37546323d76c19ad9c1ff2cd9169f5093f390732457988dc83f916f9bdc2fefafb93353ff0d'
@@ -183,7 +185,8 @@ b2sums=('55e3ec4ac64029e8e89acb737bbaae47b170b1872a1b6feeb023d717e97b66b9df88eb2
         'db47a96696f124de4588b289d01f01d1fb28c6b2408d68b505cb59f38244ae2c2e75787a9f43d4820441bf074e3f47246d7a5de9248cb8d3ff2dcaaa0b545640'
         'f98b67541284ec7bc453b3f775f45adda51517e9c2bba4f611f092489ca5f8e361ec26dfc7c8f551aa46574293b7b9b80877912db8467e3c3751837071dcbaf2'
         'e8f92dba20383f513e80db51b197ccb5d2535883ca26222685e88ed623308cf019fa551dd3bc354032c5fedea3c1d972e3867eddb34fd9bc26bb17b89086ee03'
-        'e78ec1168eaf6205365e6ad891d80f118b344cff518dac007f404a1d1bf74608d6c1de0795117ddc9449c84c23635e22d2bb3538f32b91af9ae0d22578b2a059')
+        'e78ec1168eaf6205365e6ad891d80f118b344cff518dac007f404a1d1bf74608d6c1de0795117ddc9449c84c23635e22d2bb3538f32b91af9ae0d22578b2a059'
+        '8dc6900e2b86f45f3a8450b0abe04e136bb08334da1a4599073e65894e112bd69808684599f2a7f2cfa1be50c876c3f1591c69543526252c934a6a0d1f85e294')
 
 prepare() {
   cd ${pkgname^^}-${pkgver}
@@ -220,6 +223,11 @@ prepare() {
   # Fix vtkNanoVDBWriter with OpenVDB 12+: nanovdb::tools::build namespace
   # https://gitlab.kitware.com/vtk/vtk/-/issues/20171
   patch -p1 -i ../openvdb-13.patch
+
+  # ppc64le: GCC does not fold IBM double-double long double arithmetic in a
+  # constant expression, so vtkWordCloud.cxx's constexpr spiral step does not
+  # compile. Same value computed in double.
+  patch -p1 -i ../wordcloud-constexpr-long-double.patch
 }
 
 build() {
