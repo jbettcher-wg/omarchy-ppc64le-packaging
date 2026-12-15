@@ -2,7 +2,7 @@
 
 pkgname=viskores
 pkgver=1.2.0
-pkgrel=1
+pkgrel=1.1
 pkgdesc="A visualization library for many-threaded devices"
 arch=(x86_64 powerpc64le)
 url="https://github.com/Viskores/viskores"
@@ -50,4 +50,17 @@ build() {
 package() {
   DESTDIR="$pkgdir" cmake --install build
   install -vDm 644 $pkgname-$pkgver/LICENSE.txt -t "$pkgdir"/usr/share/licenses/$pkgname/
+
+  # ViskoresConfig.cmake keeps a branch for use straight from the build tree,
+  # keyed on that tree's path and pointing into the sources. Installed, it can
+  # never be taken, but it ships the builder's paths in a file other builds
+  # read, and bq's elf-pathguard refuses that. Keep only the installed branch.
+  local cfg="$pkgdir"/usr/lib/cmake/viskores/ViskoresConfig.cmake
+  sed -i \
+    -e '/^# This is true when the package is still in the build directory/,/^endif()$/d' \
+    -e '/^if(Viskores_PACKAGE_IN_BUILD)$/,/^endif()$/c\set_and_check(Viskores_CMAKE_MODULE_PATH "${PACKAGE_PREFIX_DIR}/share/viskores/cmake")' \
+    "$cfg"
+  if grep -q -e "$srcdir" -e PACKAGE_IN_BUILD "$cfg"; then
+    echo "ViskoresConfig.cmake still names the build tree" >&2; return 1
+  fi
 }
