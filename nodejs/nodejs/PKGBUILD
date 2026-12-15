@@ -10,7 +10,7 @@
 
 pkgname=nodejs
 pkgver=26.15.0
-pkgrel=1
+pkgrel=1.1
 pkgdesc='Evented I/O for V8 javascript ("Current" release)'
 arch=('x86_64' powerpc64le)
 url='https://nodejs.org/'
@@ -48,12 +48,14 @@ optdepends=('npm: nodejs package manager')
 source=("git+https://github.com/nodejs/node.git#tag=v$pkgver?signed"
         revert-drop-power8-support-part-1.patch
         revert-drop-power8-support-part-2.patch
-        ppc64le-spin-yield-restore-priority.patch)
+        ppc64le-spin-yield-restore-priority.patch
+        ppc64le-v8-maglev-typed-array-stores.patch)
 
 sha512sums=('a4022f3d8a502b0231fd6b9ba4e2460222fb9ee11dd0f677284c966b3c3a7f9dbdebeb9cf08ac8178bc15e6a7ad1648d99fe8d1ccdba4e7007ab06a791bf227d'
             '7d77ee31d1f5959c278da8c06303e7720c62b6aea503dbd154cfec614c74325f868a852d23269f921022a32eb93b38ce7ed6e4338511b2a3b5227ee74e7f5722'
             '1ccf576c49e0f508bd1c6854f5255a761985e774bc43b216a3654f951febef8348db44c3fb28a24ea8c959fb0c6eb5b558accf0f744c9bbea313ec655b2f5d2d'
-            '77f51317117558f2fd227d1ca5c88c07d3d0812fd45156ab91bf3162930b4092876d2f8b9c21f8347261dc3518403c4a4e72ff5a54f0357fe1418d7c3d84bdcd')
+            '77f51317117558f2fd227d1ca5c88c07d3d0812fd45156ab91bf3162930b4092876d2f8b9c21f8347261dc3518403c4a4e72ff5a54f0357fe1418d7c3d84bdcd'
+            '87dcd0c64791dc693ef174ac196ccb02030eb33b578c85f54a716e7e83df979d73fe901f1113157a56b59b88273f68dc4de6b178b1ba74c3b8e5bba5c76ccb04')
 validpgpkeys=(
   '8FCCA13FEF1D0C2E91008E09770F7A9A5AE15600' # Michaël Zasso (Targos) <targos@protonmail.com>
   '890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4' # RafaelGSS <rafael.nunu@hotmail.com>
@@ -83,6 +85,12 @@ prepare() {
   # and restores PPR around the pause; build() checks the binary.
   if [[ $CARCH == powerpc64le ]]; then
     patch -Np1 -i "$srcdir"/ppc64le-spin-yield-restore-priority.patch
+
+    # Maglev on ppc64 stored Float32Array elements with stfs and no frsp
+    # (truncated, out-of-range values garbage) and clamped negative doubles
+    # into Uint8ClampedArray modulo 256. Backport of V8 9bdd2dc06f3e and
+    # 9db207de9479; build() checks both in Maglev code.
+    patch -Np1 -i "$srcdir"/ppc64le-v8-maglev-typed-array-stores.patch
   fi
 }
 
@@ -157,6 +165,22 @@ EOF
     msg2 "bare or 31,31,31 in node: ${_bare:-?}"
     if [[ $_bare != 0 ]]; then
       error "node still has ${_bare:-?} bare very-low SMT priority hints"
+      return 1
+    fi
+
+    # Typed-array stores from Maglev code (ppc64le-v8-maglev-typed-array-stores.patch).
+    # 26.15.0-1 printed "0.09999999403953552 9.991701126098633 254 254 true true";
+    # the last two fields prove the stores ran in Maglev code.
+    local _maglev
+    _maglev=$(out/Release/node --allow-natives-syntax -e '
+      const f = new Float32Array(1), u = new Uint8ClampedArray(1);
+      function sf(v) { f[0] = v; return f[0]; }
+      function su(v) { u[0] = v; return u[0]; }
+      for (const g of [sf, su]) { %PrepareFunctionForOptimization(g); g(1.5); g(2.5); %OptimizeMaglevOnNextCall(g); g(3.5); }
+      console.log([sf(0.1), sf(3.4e39), su(-1.5), su(-2147483649.5), %ActiveTierIsMaglev(sf), %ActiveTierIsMaglev(su)].join(" "));')
+    msg2 "Maglev typed-array stores: $_maglev"
+    if [[ $_maglev != "0.10000000149011612 Infinity 0 0 true true" ]]; then
+      error "Maglev typed-array stores are wrong or did not run in Maglev"
       return 1
     fi
   fi

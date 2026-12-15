@@ -1,0 +1,68 @@
+From 82e663a9b7b870df478a7214a378a9b641b3e9ac Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Tue, 15 Dec 2026 07:42:33 -0600
+Subject: [PATCH] deps: V8: backport 9bdd2dc06f3e and 9db207de9479
+
+Original commits:
+
+  9bdd2dc06f3e40b330ab57501efb0e4f19414552
+  ppc[magelv]: Turn sNaN to qNaN under StoreFloat32
+  Reviewed-on: https://chromium-review.googlesource.com/c/v8/v8/+/8658499
+  Cr-Commit-Position: refs/heads/main@{#111168}
+
+  9db207de947994179153b4526a9f845e16b54b7b
+  ppc64: clamp negative values in Maglev ToUint8Clamped
+  Reviewed-on: https://chromium-review.googlesource.com/c/v8/v8/+/8894098
+  Cr-Commit-Position: refs/heads/main@{#113134}
+
+Both fix wrong results from typed-array stores in Maglev code on ppc64,
+and both are present in V8 14.6 as shipped in node 26.15.0:
+
+- StoreFloat32 stored with stfs, which converts a double to single
+  precision without rounding: the significand is truncated and an
+  out-of-range exponent is undefined. Storing 0.1 into a Float32Array
+  from Maglev code wrote 0.099999994 instead of 0.100000001, and 3.4e39
+  wrote 9.99 instead of Infinity. frsp rounds first (and quiets sNaN,
+  which is what the upstream change was written for).
+- ToUint8Clamped checked only for NaN and for >= 255, so a negative
+  double kept its low byte after the conversion: -1.5 stored 254
+  instead of 0.
+
+14.6's LoadDoubleLiteral and StoreF32 still take a scratch register;
+r0 is passed as the surrounding code does.
+
+To reproduce, run with --allow-natives-syntax a function that stores
+into a one-element Float32Array or Uint8ClampedArray, after
+%OptimizeMaglevOnNextCall on it.
+---
+ deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index 332bc718be2..ec2698e5b1e 100644
+--- a/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -728,7 +728,11 @@ inline void MaglevAssembler::LoadFloat32(DoubleRegister dst, MemOperand src) {
+   MacroAssembler::LoadF32(dst, src);
+ }
+ inline void MaglevAssembler::StoreFloat32(MemOperand dst, DoubleRegister src) {
+-  MacroAssembler::StoreF32(src, dst, r0);
++  // Turn sNaN to qNaN.
++  TemporaryRegisterScope temps(this);
++  DoubleRegister double_scratch = temps.AcquireScratchDouble();
++  frsp(double_scratch, src);
++  MacroAssembler::StoreF32(double_scratch, dst, r0);
+ }
+ inline void MaglevAssembler::LoadFloat64(DoubleRegister dst, MemOperand src) {
+   MacroAssembler::LoadF64(dst, src, r0);
+@@ -782,6 +786,10 @@ inline void MaglevAssembler::ToUint8Clamped(Register result,
+   fcmpu(value, value);
+   // Set to 0 if NaN.
+   bunordered(min);
++  // Set to 0 if value <= 0.
++  MacroAssembler::LoadDoubleLiteral(scratch, base::Double(0.0), r0);
++  fcmpu(value, scratch);
++  JumpIf(le, min);
+   MacroAssembler::LoadDoubleLiteral(scratch, base::Double(255.0), r0);
+   fcmpu(value, scratch);
+   JumpIf(ge, max);
