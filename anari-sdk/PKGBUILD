@@ -2,7 +2,7 @@
 
 pkgname=anari-sdk
 pkgver=0.17.1
-pkgrel=1
+pkgrel=1.1
 pkgdesc='ANARI Software Development Kit (SDK)'
 arch=(x86_64 powerpc64le)
 url='https://github.com/KhronosGroup/ANARI-SDK'
@@ -11,6 +11,11 @@ depends=(glibc
          libgcc
          libstdc++
          python)
+# powerpc64le: helide links our system Embree + TBB. Without them the build
+# downloads upstream Embree 4.4.1, which only builds for x86 and ARM
+# (-msse2), and links it in statically.
+depends_powerpc64le=(embree
+                     onetbb)
 makedepends=(cmake
              git)
 source=(git+https://github.com/KhronosGroup/ANARI-SDK#tag=v$pkgver)
@@ -20,6 +25,10 @@ build() {
   cmake -B build -S ANARI-SDK \
     -DCMAKE_INSTALL_PREFIX=/usr
   cmake --build build
+  if [[ $CARCH == powerpc64le ]]; then
+    readelf -d build/libanari_library_helide.so | grep -q 'NEEDED.*libembree4\.so' ||
+      { echo "helide did not link the system Embree" >&2; return 1; }
+  fi
 }
 
 package() {
