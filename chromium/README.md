@@ -67,6 +67,18 @@ equal to linux/generic plus Debian's ppc setup lines, and replaces 158's
 config is older than x64's, but every key it lacks is 0 on x64 and only read by
 `#if`, and the keys only it has are no longer referenced.
 
+Debian's regenerated XNNPACK `BUILD.gn` was stale too. 159's
+unary-elementwise config calls `xnn_f16_vabs_ukernel__scalar_u4`, now in
+`src/f16-vunary/gen/`, and no `_ppc64` target compiled it. The first build
+failed after 5 h, at step 42699/56815, linking `v8_context_snapshot_generator`
+(`undefined hidden symbol`). `ppc64le-xnnpack-f16-vunary.patch` adds
+`f16-vunary_ppc64` and its `_standalone` twin with riscv64's sources. Across
+all 389 XNNPACK objects of that build, this was the only referenced `xnn_`
+symbol that none of them define. Two other riscv64 scalar files have no ppc64
+target (`qs8-packw-x64c4-gemm-goi-scalar.c`, `x16-packw-x64-gemm-gio-scalar.c`),
+but no ppc64 object references them. On each update, diff the scalar sources of
+the `_riscv64` targets against the `_ppc64` ones before building.
+
 **158 uses r6, which is r5 with one hunk rebased:** the
 `!defined(ARCH_CPU_PPC64_FAMILY)` exclusion in crashpad's
 `capture_context_test.cc` (a test we do not build), because upstream added an

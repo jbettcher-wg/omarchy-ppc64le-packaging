@@ -180,7 +180,8 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         ppc64le-v8-regexp-position-offsets.patch
         ppc64le-v8-nonvolatile-simd-registers.patch
         ppc64le-libaom-rtcd-sync.patch
-        ppc64le-spin-yield-restore-priority.patch)
+        ppc64le-spin-yield-restore-priority.patch
+        ppc64le-xnnpack-f16-vunary.patch)
 sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             'SKIP'
             '213e50f48b67feb4441078d50b0fd431df34323be15be97c55302d3fdac4483a'
@@ -229,7 +230,8 @@ sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             'dbff45814945cf556f3ed4f2992610759b00a21f048e184f224084a41884ef77'
             'b1738d4132e5afa0e471beb63e372ee2065ed54f4b5113c4af3614a822874898'
             '0218e813b4e253ab7471467243743fb24d30a64aa482abb349a1c6d8c9d557f1'
-            'd33ae506da9082bee242d33d5b7714c98bb84f9257e355d3ff2e3dcf1bf77e50')
+            'd33ae506da9082bee242d33d5b7714c98bb84f9257e355d3ff2e3dcf1bf77e50'
+            'fa5874ef9fdc1dc372f9e2fe5f4179bd807f72da3c4638453ada88fff0932a15')
 
 if (( _manual_clone )); then
   source[0]=fetch-chromium-release
@@ -511,6 +513,16 @@ prepare() {
     # loop.
     msg2 "Applying ppc64le patch: ppc64le-libaom-rtcd-sync.patch"
     patch -Np1 -i "$srcdir/ppc64le-libaom-rtcd-sync.patch"
+
+    # Debian's regenerated XNNPACK BUILD.gn is older than this XNNPACK: 159's
+    # unary-elementwise config calls xnn_f16_vabs_ukernel__scalar_u4, which
+    # moved to src/f16-vunary/, and no ppc64 target built it, so the first
+    # link of XNNPACK (v8_context_snapshot_generator) failed on an undefined
+    # symbol. The patch adds f16-vunary_ppc64 as riscv64 has it. On every
+    # update, diff the scalar sources of the _riscv64 targets against the
+    # _ppc64 ones. Must stay after the series loop.
+    msg2 "Applying ppc64le patch: ppc64le-xnnpack-f16-vunary.patch"
+    patch -Np1 -i "$srcdir/ppc64le-xnnpack-f16-vunary.patch"
 
     # V8, PartitionAlloc and base pause with a bare "or 31,31,31", which sets
     # the thread's SMT priority to very low until its next system call; a JS

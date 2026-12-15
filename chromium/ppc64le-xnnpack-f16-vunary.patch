@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Jordan Bettcher <thebettcher@gmail.com>
+Date: Tue, 15 Dec 2026 04:00:00 -0600
+Subject: [PATCH] xnnpack: build the scalar f16 abs kernel on ppc64
+
+XNNPACK's unary-elementwise config uses xnn_f16_vabs_ukernel__scalar_u4
+on architectures with no vector f16 abs kernel, and that kernel now
+lives in src/f16-vunary/gen/. The ppc64 targets in BUILD.gn come from
+Debian's third_party/0002-regenerate-xnn-buildgn.patch, which was
+generated against an older XNNPACK, so no ppc64 target compiles the
+file and the first binary that links XNNPACK fails:
+
+  ld.lld: error: undefined hidden symbol: xnn_f16_vabs_ukernel__scalar_u4
+  >>> referenced by unary-elementwise-config.c
+  >>>   .../configs_ppc64/...unary-elementwise-config.o:(init_f16_abs_config)
+
+Add f16-vunary_ppc64 and f16-vunary_ppc64_standalone, with the same
+sources as the riscv64 targets of the same name, and list them with the
+other ppc64 targets.
+
+Of all xnn_ symbols referenced by the 389 XNNPACK objects of a ppc64
+build of 159.0.8154.58, this was the only one that none of them define.
+---
+ third_party/xnnpack/BUILD.gn | 57 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 57 insertions(+)
+
+diff --git a/third_party/xnnpack/BUILD.gn b/third_party/xnnpack/BUILD.gn
+index b0c656c..46abf22 100644
+--- a/third_party/xnnpack/BUILD.gn
++++ b/third_party/xnnpack/BUILD.gn
+@@ -2349,6 +2349,7 @@ if (current_cpu == "x64" || current_cpu == "x86") {
+       ":f16-vsin_ppc64",
+       ":f16-vsqrt_ppc64",
+       ":f16-vtanh_ppc64",
++      ":f16-vunary_ppc64",
+       ":f32-argmaxpool_ppc64",
+       ":f32-avgpool_ppc64",
+       ":f32-bf16-vcvt_ppc64",
+@@ -2496,6 +2497,7 @@ if (current_cpu == "x64" || current_cpu == "x86") {
+       ":f16-vsin_ppc64_standalone",
+       ":f16-vsqrt_ppc64_standalone",
+       ":f16-vtanh_ppc64_standalone",
++      ":f16-vunary_ppc64_standalone",
+       ":f32-argmaxpool_ppc64_standalone",
+       ":f32-avgpool_ppc64_standalone",
+       ":f32-bf16-vcvt_ppc64_standalone",
+@@ -74156,6 +74158,61 @@ if (current_cpu == "ppc64") {
+     }
+   }
+ 
++  if (build_with_chromium) {
++    source_set("f16-vunary_ppc64") {
++      cflags = []
++
++      sources = [
++        "src/include/xnnpack.h",
++        "src/src/f16-vunary/gen/f16-vabs-scalar-u4.c",
++      ]
++
++      configs -= [ "//build/config/compiler:chromium_code" ]
++      configs += [ "//build/config/compiler:no_chromium_code" ]
++      configs += [ "//build/config/sanitizers:cfi_icall_generalize_pointers" ]
++      configs += [ ":xnnpack_private_config" ]
++
++      deps = [
++        "//third_party/cpuinfo",
++        "//third_party/fp16",
++        "//third_party/fxdiv",
++        "//third_party/pthreadpool",
++      ]
++
++      public_configs = [ ":xnnpack_public_config" ]
++    }
++  }
++
++  # This is a target that cannot depend on //base.
++  if (build_with_internal_optimization_guide) {
++    source_set("f16-vunary_ppc64_standalone") {
++      cflags = []
++
++      sources = [
++        "src/include/xnnpack.h",
++        "src/src/f16-vunary/gen/f16-vabs-scalar-u4.c",
++      ]
++
++      configs -= [ "//build/config/compiler:chromium_code" ]
++      configs += [ "//build/config/compiler:no_chromium_code" ]
++      configs += [ "//build/config/sanitizers:cfi_icall_generalize_pointers" ]
++      configs += [ ":xnnpack_private_config" ]
++
++      deps = [
++        "//third_party/cpuinfo",
++        "//third_party/fp16",
++        "//third_party/fxdiv",
++        "//third_party/pthreadpool:pthreadpool_standalone",
++      ]
++
++      public_configs = [ ":xnnpack_public_config" ]
++
++      if (!(is_android && use_order_profiling)) {
++        assert_no_deps = [ "//base" ]
++      }
++    }
++  }
++
+   if (build_with_chromium) {
+     source_set("f32-argmaxpool_ppc64") {
+       cflags = []
+-- 
+2.53.0
