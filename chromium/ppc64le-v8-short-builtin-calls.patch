@@ -1,43 +1,46 @@
 From: Jordan Bettcher <thebettcher@gmail.com>
-Subject: v8: ppc64 enable short PC-relative builtin and code-target calls
+Subject: v8: ppc64 PC-relative builtin calls; short builtin calls stay opt-in
 
 Portability and performance optimization worth sending upstream.
 
-Upstream V8 enables `v8_enable_short_builtin_calls` on x64, arm64, loong64, and
-riscv64, but leaves ppc64 routing every builtin and code-target call through a
+Upstream V8 leaves ppc64 routing every builtin and code-target call through a
 constant-pool load or 5-instruction immediate materialization into `ip`/`CTR`
 followed by `mtctr` + `bctrl`.
 
 Power ISA I-form `b`/`bl` has +/-32 MiB signed 26-bit reach (4-byte aligned).
-Configure `kMaxPCRelativeCodeRangeInMB = 32` and size the non-external code
-range (`kMinimumCodeRangeSize = 32 * MB`, `kMaximalCodeRangeSize = 128 * MB`)
-so `BuiltinCallJumpMode::kPCRelative` re-embeds the ~2.1 MiB embedded builtins
-blob inside the contiguous CodeRange and emits direct 1-instruction `bl`/`b`
-transfers for `NEAR_BUILTIN_ENTRY` and `RELATIVE_CODE_TARGET` when the signed
-26-bit delta is in range (with trampoline/indirect fallback when outside +/-32
-MiB). Also updates `Code::IsIsolateIndependent`, `FinalizeEmbeddedCodeTargets`,
-and `IsConstantPoolLoadStart` (`LD`/`LFD` opcode check so direct `bl` words are
-never misclassified as constant-pool loads).
+Set `kMaxPCRelativeCodeRangeInMB = 32` and, without an external code space,
+`kMinimumCodeRangeSize = 32 * MB`, so mksnapshot's code range stays inside that
+reach and builtin-to-builtin calls and tail calls in the embedded blob become
+direct 1-instruction `bl`/`b` (`RELATIVE_CODE_TARGET`). Teach the ppc64
+assembler to relocate `RELATIVE_CODE_TARGET` and `NEAR_BUILTIN_ENTRY`, and
+update `Code::IsIsolateIndependent`, `FinalizeEmbeddedCodeTargets`, and
+`IsConstantPoolLoadStart` (`LD`/`LFD` opcode check so direct `bl` words are
+never misclassified as constant-pool loads). Shrinks the embedded builtins
+blob by 57,984 B and eliminates 92.1% of its indirect `bctrl` sites (13,079
+direct `bl` transfers).
+
+`v8_enable_short_builtin_calls` (re-embedding the blob into the CodeRange so
+JIT code reaches builtins through `NEAR_BUILTIN_ENTRY`) is supported but is
+not turned on by default for ppc64. x64 (+/-2 GiB) and arm64/loong64
+(+/-128 MiB, at most a 256 MiB range) reach their whole CodeRange from the
+re-embedded blob; at +/-32 MiB, `CodeRange::RemapEmbeddedBuiltins` makes
+everything past blob + 32 MiB inaccessible, which caps JIT code near 58 MiB per
+CodeRange. With pointer compression all isolates of a process share that
+range: a page running 352 workers on a 176-thread POWER9 died with "V8
+javascript OOM (CALL_AND_RETRY_LAST)" and 0 B free code space. Without
+compression (Node) one isolate past ~58 MiB of code loops in mark-compact.
+Sparkplug Plus needs short builtin calls at run time and stays inactive
+without them.
+
+`kMaximalCodeRangeSize` stays 512 MB on ppc64 Linux. ppc64 has no external code
+space, so copying the 128 MB that x64 and arm64 use for compressed pointers
+without one would apply to ppc64 Chromium; the same 352-worker page also
+crashes with a 128 MB range and short builtin calls and Sparkplug Plus off,
+and completed with the 512 MB range before this series.
 
 ISA audit: emits only I-form `b`/`bl` (Power ISA 1.xx / 2.07), identical on
-POWER8 (`_power8_compat=1`) and POWER9 (`_power8_compat=0`). Shrinks the
-embedded builtins blob by 57,984 B and eliminates 92.1% of indirect `bctrl`
-sites across embedded builtins (13,079 direct `bl` transfers).
+POWER8 (`_power8_compat=1`) and POWER9 (`_power8_compat=0`).
 
-diff --git a/v8/BUILD.gn b/v8/BUILD.gn
-index 091e894..d46511f 100644
---- a/v8/BUILD.gn
-+++ b/v8/BUILD.gn
-@@ -714,7 +714,8 @@ if (v8_enable_concurrent_mksnapshot == "") {
- if (v8_enable_short_builtin_calls == "") {
-   v8_enable_short_builtin_calls =
-       v8_current_cpu == "x64" || v8_current_cpu == "arm64" ||
--      v8_current_cpu == "loong64" || v8_current_cpu == "riscv64"
-+      v8_current_cpu == "loong64" || v8_current_cpu == "riscv64" ||
-+      v8_current_cpu == "ppc64"
- }
- if (v8_enable_external_code_space == "") {
-   v8_enable_external_code_space =
 diff --git a/v8/src/codegen/ppc/assembler-ppc-inl.h b/v8/src/codegen/ppc/assembler-ppc-inl.h
 index 5a19d9c..546be8f 100644
 --- a/v8/src/codegen/ppc/assembler-ppc-inl.h
@@ -343,21 +346,10 @@ index 6f29a9c..bb427d9 100644
          UseScratchRegisterScope temps(this);
          Register scratch = temps.Acquire();
 diff --git a/v8/src/common/globals.h b/v8/src/common/globals.h
-index 3cbac8e..25635f0 100644
+index 3cbac8e..6c576e8 100644
 --- a/v8/src/common/globals.h
 +++ b/v8/src/common/globals.h
-@@ -537,7 +537,9 @@ constexpr intptr_t kIntptrSignBit =
-     static_cast<intptr_t>(uintptr_t{0x8000000000000000});
- constexpr bool kPlatformRequiresCodeRange = true;
- #if V8_HOST_ARCH_PPC64 && V8_TARGET_ARCH_PPC64 && V8_OS_LINUX
--constexpr size_t kMaximalCodeRangeSize = 512 * MB;
-+constexpr size_t kMaximalCodeRangeSize =
-+    (COMPRESS_POINTERS_BOOL && !V8_EXTERNAL_CODE_SPACE_BOOL) ? 128 * MB
-+                                                             : 512 * MB;
- constexpr size_t kMinExpectedOSPageSize = 64 * KB;  // OS page on PPC Linux
- #elif V8_TARGET_ARCH_ARM64 || V8_TARGET_ARCH_LOONG64 || V8_TARGET_ARCH_RISCV64
- constexpr size_t kMaximalCodeRangeSize =
-@@ -553,7 +555,11 @@ constexpr size_t kMinExpectedOSPageSize = 4 * KB;  // OS page.
+@@ -553,7 +553,11 @@ constexpr size_t kMinExpectedOSPageSize = 4 * KB;  // OS page.
  constexpr size_t kMaximalCodeRangeSize = 128 * MB;
  constexpr size_t kMinExpectedOSPageSize = 4 * KB;  // OS page.
  #endif
@@ -369,7 +361,7 @@ index 3cbac8e..25635f0 100644
  #if V8_OS_WIN
  constexpr size_t kReservedCodeRangePages = 1;
  #else
-@@ -846,7 +852,11 @@ constexpr size_t kContiguousReadOnlyReservationSize =
+@@ -846,7 +850,11 @@ constexpr size_t kContiguousReadOnlyReservationSize =
  // Bound the worst case consumption of contiguous RO space across the various
  // cages/regions.
  static_assert(kMinimumTrustedRangeSize >= 512 * MB);

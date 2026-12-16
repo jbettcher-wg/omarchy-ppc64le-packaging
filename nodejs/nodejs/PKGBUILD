@@ -10,7 +10,7 @@
 
 pkgname=nodejs
 pkgver=26.15.0
-pkgrel=1.3
+pkgrel=1.4
 
 # ppc64le ISA level (matches chromium/PKGBUILD).
 #   0 = POWER9 (ISA 3.0), default in this tree.
@@ -102,7 +102,7 @@ sha512sums=('a4022f3d8a502b0231fd6b9ba4e2460222fb9ee11dd0f677284c966b3c3a7f9dbde
             '3df1756212dc1ce63d83741a2a63d4d80559530a1019bb3a4417a2a7a0a3d737807cd49b53404c1b2458e2fd153814799af9dc83dd28d16ae24cdd9069afb959'
             '2039258c31ea36af9fa8c8df307408a0d2d47c4ab564859855e2f3ba8e6cbf1dc30fdd8e28ce1895193882984eddf9e4fa4b624906afd838d1d9436fb1fdf49e'
             '1afd7a47b32af927189c592db1fb57dc9cbfb951a06d354049db9123dde16ee6f4dd1f027bf0cf80b04865298f3cc07d428e21d63b90edb387b099da8595e6be'
-            '964f43ae3c3ef22e44815d38ba9e9e91c0d64ce229ba8120cc4f48f203b347969aa2701a3556a1cdc0a4609df5ab8b09d84de922c159ee8583361bbc48aefffa'
+            '29f37dca567e70f67a1c335e619cbb58f448cd667eda86696ef63c6f123a5814a6f9df43c942b6496ecf4a781dca4de2a206d0a7549be94ea979e316cde6e1ff'
             'b4f40ec1d5c31088069eb1e94af0db3dc55d63818691ec045d333c0c695a91a686357d619930c4a850ca384b50b0fec41d43cf62eb717ace51dfc5f4bc0bed1c'
             '837276a65bf35115329d677aa30535bd977f337b563da544273114f96000472193b012f42570663d9a464edb7e149b37d635dcd536afff22331f57616d06584b'
             '7d02a5fed1c9ce396731abb86bae82b5c98ef83be138680566181580f39c15f03dd95aba79c19bbcea4c57287f23c9884446fc3aae514bf1cc631e88886be4b1'
@@ -157,6 +157,12 @@ prepare() {
     # +45.9%, EarleyBoyer +45.8%, RegExp +43.7%, Mandreel +30.6%, PdfJS +22.7%,
     # Typescript +18.8%, zlib +14.5%). Runtime-dispatches ISA 3.0 fast paths
     # via getauxval(AT_HWCAP2) with zero-mcrxr ISA 2.07 fallbacks on POWER8.
+    #
+    # 1.4: short-builtin-calls no longer turns V8's short builtin calls on.
+    # Their +/-32 MiB reach confines each isolate's CodeRange to ~58 MiB of JIT
+    # code; 1.3 looped in mark-compact past that (8,270 GCs in 240 s). The
+    # builtin-to-builtin direct calls stay. Measured on 1.3, turning them off
+    # cost ~3.5% Octane (median ~32.1k -> ~31.0k, 4 rounds each).
     local _vp
     for _vp in compressed-load-zero-extend rldic-index-fusion \
                mov-trampoline-precedence tst32-dead-extsw truncate-double-ool \

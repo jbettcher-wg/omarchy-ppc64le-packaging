@@ -1,28 +1,40 @@
 From: Jordan Bettcher <thebettcher@gmail.com>
-Subject: v8: ppc64 enable short PC-relative builtin and code-target calls in Node
+Subject: v8: ppc64 PC-relative builtin calls in Node; short builtin calls stay opt-in
 
 Portability optimization worth sending upstream (shared with chromium).
 
-Enables `v8_enable_short_builtin_calls` for `ppc64` in `configure.py` and sets
-`kMaxPCRelativeCodeRangeInMB = 32` (`kMinimumCodeRangeSize = 32 * MB`,
-`kMaximalCodeRangeSize = 128 * MB`), re-embedding V8's builtins into the
-contiguous CodeRange and emitting direct 1-instruction I-form `b`/`bl` (+/-32
-MiB) transfers for `NEAR_BUILTIN_ENTRY` and `RELATIVE_CODE_TARGET` relocations.
+Upstream V8 leaves ppc64 routing every builtin and code-target call through a
+constant-pool load or 5-instruction immediate materialization into `ip`/`CTR`
+followed by `mtctr` + `bctrl`.
+
+Power ISA I-form `b`/`bl` has +/-32 MiB signed 26-bit reach (4-byte aligned).
+Set `kMaxPCRelativeCodeRangeInMB = 32` and, without an external code space,
+`kMinimumCodeRangeSize = 32 * MB`, so mksnapshot's code range stays inside that
+reach and builtin-to-builtin calls and tail calls in the embedded blob become
+direct 1-instruction `bl`/`b` (`RELATIVE_CODE_TARGET`). Teach the ppc64
+assembler to relocate `RELATIVE_CODE_TARGET` and `NEAR_BUILTIN_ENTRY`, and
+update `Code::IsIsolateIndependent`, `FinalizeEmbeddedCodeTargets`, and
+`IsConstantPoolLoadStart` (`LD`/`LFD` opcode check so direct `bl` words are
+never misclassified as constant-pool loads). Shrinks the embedded builtins
+blob by 57,984 B and eliminates 92.1% of its indirect `bctrl` sites (13,079
+direct `bl` transfers).
+
+`v8_enable_short_builtin_calls` (re-embedding the blob into the CodeRange so
+JIT code reaches builtins through `NEAR_BUILTIN_ENTRY`) is supported but
+`configure.py` does not turn it on for ppc64; `--v8-enable-short-builtin-calls`
+opts in. x64 (+/-2 GiB) and arm64/loong64 (+/-128 MiB, at most a 256 MiB
+range) reach their whole CodeRange from the re-embedded blob; at +/-32 MiB, `CodeRange::RemapEmbeddedBuiltins` makes
+everything past blob + 32 MiB inaccessible, which caps JIT code near 58 MiB per
+CodeRange. With pointer compression all isolates of a process share that
+range: a page running 352 workers on a 176-thread POWER9 died with "V8
+javascript OOM (CALL_AND_RETRY_LAST)" and 0 B free code space. Without
+compression (Node) one isolate past ~58 MiB of code loops in mark-compact.
+
+`kMaximalCodeRangeSize` stays 512 MB on ppc64 Linux (Node 26 does not compress
+pointers, so it uses 512 MB either way; kept identical to the chromium patch).
+
 ISA 2.07; identical on POWER8 and POWER9.
 
-diff --git a/configure.py b/configure.py
-index ecd325186ac..e3bccba84c4 100755
---- a/configure.py
-+++ b/configure.py
-@@ -2365,7 +2365,7 @@ def configure_v8(o, configs):
-   if flavor != 'linux' and options.v8_enable_hugepage:
-     raise Exception('--v8-enable-hugepage is supported only on linux.')
-   o['variables']['v8_enable_hugepage'] = 1 if options.v8_enable_hugepage else 0
--  if options.v8_enable_short_builtin_calls or o['variables']['target_arch'] == 'x64':
-+  if options.v8_enable_short_builtin_calls or o['variables']['target_arch'] in ('x64', 'ppc64'):
-     o['variables']['v8_enable_short_builtin_calls'] = 1
-   if options.v8_enable_snapshot_compression:
-     o['variables']['v8_enable_snapshot_compression'] = 1
 diff --git a/deps/v8/src/codegen/ppc/assembler-ppc-inl.h b/deps/v8/src/codegen/ppc/assembler-ppc-inl.h
 index c308eae8f9c..b3c0da77db0 100644
 --- a/deps/v8/src/codegen/ppc/assembler-ppc-inl.h
@@ -328,21 +340,10 @@ index 744c75f326d..3dd2352cc9d 100644
          Label skip;
          LoadU64(ip, EntryFromBuiltinAsOperand(builtin), r0);
 diff --git a/deps/v8/src/common/globals.h b/deps/v8/src/common/globals.h
-index 0e0cfcb30ea..9a986815383 100644
+index 0e0cfcb30ea..faf7c89326a 100644
 --- a/deps/v8/src/common/globals.h
 +++ b/deps/v8/src/common/globals.h
-@@ -495,7 +495,9 @@ constexpr intptr_t kIntptrSignBit =
-     static_cast<intptr_t>(uintptr_t{0x8000000000000000});
- constexpr bool kPlatformRequiresCodeRange = true;
- #if V8_HOST_ARCH_PPC64 && V8_TARGET_ARCH_PPC64 && V8_OS_LINUX
--constexpr size_t kMaximalCodeRangeSize = 512 * MB;
-+constexpr size_t kMaximalCodeRangeSize =
-+    (COMPRESS_POINTERS_BOOL && !V8_EXTERNAL_CODE_SPACE_BOOL) ? 128 * MB
-+                                                             : 512 * MB;
- constexpr size_t kMinExpectedOSPageSize = 64 * KB;  // OS page on PPC Linux
- #elif V8_TARGET_ARCH_ARM64 || V8_TARGET_ARCH_LOONG64 || V8_TARGET_ARCH_RISCV64
- constexpr size_t kMaximalCodeRangeSize =
-@@ -511,7 +513,11 @@ constexpr size_t kMinExpectedOSPageSize = 4 * KB;  // OS page.
+@@ -511,7 +511,11 @@ constexpr size_t kMinExpectedOSPageSize = 4 * KB;  // OS page.
  constexpr size_t kMaximalCodeRangeSize = 128 * MB;
  constexpr size_t kMinExpectedOSPageSize = 4 * KB;  // OS page.
  #endif
@@ -354,7 +355,7 @@ index 0e0cfcb30ea..9a986815383 100644
  #if V8_OS_WIN
  constexpr size_t kReservedCodeRangePages = 1;
  #else
-@@ -787,7 +793,11 @@ constexpr size_t kContiguousReadOnlyReservationSize =
+@@ -787,7 +791,11 @@ constexpr size_t kContiguousReadOnlyReservationSize =
  // Bound the worst case consumption of contiguous RO space across the various
  // cages/regions.
  static_assert(kMinimumTrustedRangeSize >= 512 * MB);

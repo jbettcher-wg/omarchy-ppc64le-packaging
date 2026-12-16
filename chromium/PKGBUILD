@@ -19,7 +19,7 @@
 
 pkgname=chromium
 pkgver=159.0.8154.58
-pkgrel=3
+pkgrel=4
 _launcher_ver=8
 _manual_clone=0
 _system_clang=1
@@ -238,7 +238,7 @@ sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             '5e97e71f91c78cd1fb7da772529dab771597589a105f54886885f45e9256007f'
             'dbff45814945cf556f3ed4f2992610759b00a21f048e184f224084a41884ef77'
             'b1738d4132e5afa0e471beb63e372ee2065ed54f4b5113c4af3614a822874898'
-            'ec28906900a4f62b2ca81ec77cb481cc592e4e237d4a273f3848fdb8311b749f'
+            '8e323f8e9a02f4e9e3757a48a0dd12da97e2b44e0c8800635ea1139a9f8c9f40'
             '60e8f889260defb253a0bd9390ba668acae3c7bcf3443653ced1ba3d86ff9c76'
             '439ee5f332bf4e4bfeef716af692e26e20fecfc32298e8b3e56abcba557021f1'
             'f6bace49d5e1335021cb1ddfa91635eb11deffd49cf64d4e74eca67813d78a7a'
@@ -609,9 +609,14 @@ prepare() {
     # of 159-1, 28,150 -> 30,193 median across 5 interleaved reps; Gameboy
     # +32.2%, Richards +23.9%, Typescript +18.8%, Box2D +11.5%; verified on
     # both POWER9 and POWER8 / qemu-ppc64le -cpu power8 + 8,328 mjsunit tests):
-    # - short-builtin-calls: PC-relative +/-32 MiB I-form b/bl for
-    #   NEAR_BUILTIN_ENTRY and RELATIVE_CODE_TARGET (-57,984 B embedded blob,
-    #   -92.1% bctrl).
+    # - short-builtin-calls: PC-relative +/-32 MiB I-form b/bl between
+    #   embedded builtins (RELATIVE_CODE_TARGET; -57,984 B embedded blob,
+    #   -92.1% bctrl). Since 159-4 V8's short builtin calls for JIT code stay
+    #   off and the code range stays 512 MB: with +/-32 MiB reach V8 confines
+    #   a CodeRange to ~58 MiB of code, the whole renderer shares one, and a
+    #   159-3 renderer died with "V8 javascript OOM (CALL_AND_RETRY_LAST)" at
+    #   352 workers. Sparkplug Plus is inactive without short calls, so the
+    #   159-2 numbers below include gains 159-4 no longer has.
     # - sparkplug-plus: baseline self-patching stubs + OrU64/XorU64 is_uint16 fix.
     # - js-dispatch-call: fused rlwinm JSDispatchTable/ExternalPointer shifts +
     #   dispatch-table parameter count load + out-of-line InvokeFunctionCode.
