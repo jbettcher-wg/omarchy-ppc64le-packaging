@@ -1,0 +1,244 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 enable Sparkplug Plus baseline self-patching and fix OrU64/XorU64 uint16
+
+Portability and performance optimization worth sending upstream.
+
+1. Enables `v8_enable_sparkplug_plus` on `ppc64`, generating the 37
+   `Builtins_*AndTryPatchCode` baseline stubs and implementing the three
+   `*WithEmbeddedFeedbackOffsetDescriptor` register descriptors (`r4, r3, r5`)
+   together with the five XER-free `BaselineAssembler` self-patching helpers
+   (`AddAndTryPatch`, `SubAndTryPatch`, `BitwiseAnd/Or/Xor`, `ShiftLeft/Right`,
+   `CompareAndTryPatch`), each paired with `FlushInstructionCache`.
+2. Fixes an upstream bug in `MacroAssembler::OrU64` and `MacroAssembler::XorU64`
+   where `is_int16(imm)` accepted negative immediates (`-32768..-1`) and handed
+   them to unsigned `ori`/`xori` (which zero-extend 16-bit immediates rather
+   than sign-extending, silently clearing bits 16..63). Switch both checks to
+   `is_uint16`.
+
+ISA audit: uses only Power ISA 2.07 instructions (`ori`, `xori`, `dcbf`,
+`sync`, `icbi`, `isync`, XER-free integer/Smi comparisons); zero `mcrxr` or
+ISA 3.0 instructions on either lane.
+
+diff --git a/v8/BUILD.gn b/v8/BUILD.gn
+index d46511f..ac8df53 100644
+--- a/v8/BUILD.gn
++++ b/v8/BUILD.gn
+@@ -729,7 +729,8 @@ if (v8_enable_sparkplug == "") {
+ }
+ v8_enable_sparkplug_plus = v8_enable_sparkplug && (v8_current_cpu == "x64" ||
+                                                    v8_current_cpu == "arm64" ||
+-                                                   v8_current_cpu == "loong64")
++                                                   v8_current_cpu == "loong64" ||
++                                                   v8_current_cpu == "ppc64")
+ if (v8_enable_maglev == "") {
+   v8_enable_maglev =
+       v8_enable_turbofan &&
+diff --git a/v8/src/baseline/ppc/baseline-assembler-ppc-inl.h b/v8/src/baseline/ppc/baseline-assembler-ppc-inl.h
+index cae539f..0d9088b 100644
+--- a/v8/src/baseline/ppc/baseline-assembler-ppc-inl.h
++++ b/v8/src/baseline/ppc/baseline-assembler-ppc-inl.h
+@@ -208,6 +208,143 @@ void BaselineAssembler::JumpIfSmi(Condition cc, Register lhs, Register rhs,
+   JumpIfHelper(masm_, cc, lhs, rhs, target);
+ }
+ 
++#ifdef V8_ENABLE_SPARKPLUG_PLUS
++void BaselineAssembler::JumpIfNotBothSmi(Register lhs, Register rhs,
++                                         Label* target, Label::Distance) {
++  ASM_CODE_COMMENT(masm_);
++  ScratchRegisterScope temps(this);
++  Register scratch = temps.AcquireScratch();
++  __ OrU64(scratch, lhs, rhs, LeaveRC);
++  __ JumpIfNotSmi(scratch, target);
++}
++
++void BaselineAssembler::JumpIfTagged(Condition cc, Register lhs, Register rhs,
++                                     Label* target, Label::Distance) {
++  ASM_CODE_COMMENT(masm_);
++  JumpIfHelper<COMPRESS_POINTERS_BOOL ? 32 : 64>(masm_, cc, lhs, rhs, target);
++}
++
++void BaselineAssembler::SmiAddConstantAndJumpIfOverflow(Register value,
++                                                        int constant,
++                                                        Label* overflow,
++                                                        Label::Distance) {
++  ASM_CODE_COMMENT(masm_);
++  DCHECK(Smi::IsValid(constant));
++  if (constant == 0) return;
++  ScratchRegisterScope temps(this);
++  Register result = temps.AcquireScratch();
++  if (SmiValuesAre31Bits()) {
++    __ AddS32(result, value, Operand(Smi::FromInt(constant)));
++    __ CmpS32(result, value);
++    __ b(constant > 0 ? lt : gt, overflow);
++    __ mr(value, result);
++  } else {
++    DCHECK(SmiValuesAre32Bits());
++    __ AddS64(result, value, Operand(Smi::FromInt(constant)));
++    __ CmpS64(result, value);
++    __ b(constant > 0 ? lt : gt, overflow);
++    __ mr(value, result);
++  }
++}
++
++void BaselineAssembler::SmiAddSubAndJumpIfOverflow(
++    Register output, Register lhs, Tagged<Smi> rhs, Operation operation,
++    Label* overflow, Label::Distance) {
++  ASM_CODE_COMMENT(masm_);
++  DCHECK(IsInlineSmiArithmeticBinaryOperationSupported(operation));
++
++  const int rhs_value = rhs.value();
++  ScratchRegisterScope temps(this);
++  Register result = temps.AcquireScratch();
++  if (SmiValuesAre31Bits()) {
++    switch (operation) {
++      case Operation::kAdd:
++        __ AddS32(result, lhs, Operand(rhs));
++        __ CmpS32(result, lhs);
++        __ b(rhs_value > 0 ? lt : gt, overflow);
++        break;
++      case Operation::kSubtract:
++        __ SubS32(result, lhs, Operand(rhs));
++        __ CmpS32(result, lhs);
++        __ b(rhs_value > 0 ? gt : lt, overflow);
++        break;
++      default:
++        UNREACHABLE();
++    }
++    __ mr(output, result);
++  } else {
++    DCHECK(SmiValuesAre32Bits());
++    switch (operation) {
++      case Operation::kAdd:
++        __ AddS64(result, lhs, Operand(rhs));
++        __ CmpS64(result, lhs);
++        __ b(rhs_value > 0 ? lt : gt, overflow);
++        break;
++      case Operation::kSubtract:
++        __ SubS64(result, lhs, Operand(rhs));
++        __ CmpS64(result, lhs);
++        __ b(rhs_value > 0 ? gt : lt, overflow);
++        break;
++      default:
++        UNREACHABLE();
++    }
++    __ mr(output, result);
++  }
++}
++
++void BaselineAssembler::SmiBitwiseOp(Register lhs, Tagged<Smi> rhs,
++                                     Operation operation) {
++  ASM_CODE_COMMENT(masm_);
++  DCHECK(IsInlineSmiBitwiseBinaryOperationSupported(operation));
++
++  if (SmiValuesAre31Bits()) {
++    switch (operation) {
++      case Operation::kShiftRight: {
++        const int shift = rhs.value() & 31;
++        if (shift == 0) return;
++        static_assert(kSmiTagMask == 1 && kSmiTag == 0);
++        __ srawi(lhs, lhs, shift);
++        __ rldicr(lhs, lhs, 0, 62);
++        break;
++      }
++      case Operation::kBitwiseAnd:
++        __ AndU32(lhs, lhs, Operand(rhs), SetRC);
++        break;
++      case Operation::kBitwiseOr:
++        __ OrU32(lhs, lhs, Operand(rhs), LeaveRC);
++        break;
++      case Operation::kBitwiseXor:
++        __ XorU32(lhs, lhs, Operand(rhs), LeaveRC);
++        break;
++      default:
++        UNREACHABLE();
++    }
++  } else {
++    DCHECK(SmiValuesAre32Bits());
++    switch (operation) {
++      case Operation::kShiftRight: {
++        const int shift = rhs.value() & 31;
++        if (shift == 0) return;
++        __ sradi(lhs, lhs, kSmiShiftSize + kSmiTagSize + shift);
++        __ sldi(lhs, lhs, Operand(kSmiShiftSize + kSmiTagSize));
++        break;
++      }
++      case Operation::kBitwiseAnd:
++        __ AndU64(lhs, lhs, Operand(rhs), SetRC);
++        break;
++      case Operation::kBitwiseOr:
++        __ OrU64(lhs, lhs, Operand(rhs), LeaveRC);
++        break;
++      case Operation::kBitwiseXor:
++        __ XorU64(lhs, lhs, Operand(rhs), LeaveRC);
++        break;
++      default:
++        UNREACHABLE();
++    }
++  }
++}
++#endif  // V8_ENABLE_SPARKPLUG_PLUS
++
+ void BaselineAssembler::JumpIfTagged(Condition cc, Register value,
+                                      MemOperand operand, Label* target,
+                                      Label::Distance) {
+diff --git a/v8/src/codegen/ppc/interface-descriptors-ppc-inl.h b/v8/src/codegen/ppc/interface-descriptors-ppc-inl.h
+index 0ca808b..777f9d7 100644
+--- a/v8/src/codegen/ppc/interface-descriptors-ppc-inl.h
++++ b/v8/src/codegen/ppc/interface-descriptors-ppc-inl.h
+@@ -304,6 +304,34 @@ constexpr auto Compare_BaselineDescriptor::registers() {
+   return RegisterArray(r4, r3, r5);
+ }
+ 
++#ifdef V8_ENABLE_SPARKPLUG_PLUS
++// static
++constexpr auto CompareAndTryPatchCodeDescriptor::registers() {
++  // r4: left operand
++  // r3: right operand
++  // r5: current feedback value
++  // r6: feedback offset
++  return RegisterArray(r4, r3, r5, r6);
++}
++
++// static
++constexpr auto BinaryOpAndTryPatchCodeDescriptor::registers() {
++  // r4: left operand
++  // r3: right operand
++  // r5: current feedback value
++  // r6: feedback offset
++  return RegisterArray(r4, r3, r5, r6);
++}
++
++// static
++constexpr auto UnaryOpAndTryPatchCodeDescriptor::registers() {
++  // r3: value
++  // r5: current feedback value
++  // r6: feedback offset
++  return RegisterArray(r3, r5, r6);
++}
++#endif  // V8_ENABLE_SPARKPLUG_PLUS
++
+ // static
+ constexpr auto Compare_WithEmbeddedFeedbackOffsetDescriptor::registers() {
+   return RegisterArray(r4, r3, r5);
+diff --git a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index bb427d9..bd947d3 100644
+--- a/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -2686,7 +2686,7 @@ void MacroAssembler::AndU64(Register dst, Register src, Register value,
+ 
+ void MacroAssembler::OrU64(Register dst, Register src, const Operand& value,
+                            RCBit r) {
+-  if (is_int16(value.immediate()) && r == LeaveRC) {
++  if (is_uint16(value.immediate()) && r == LeaveRC) {
+     ori(dst, src, value);
+   } else {
+     UseScratchRegisterScope temps(this);
+@@ -2703,7 +2703,7 @@ void MacroAssembler::OrU64(Register dst, Register src, Register value,
+ 
+ void MacroAssembler::XorU64(Register dst, Register src, const Operand& value,
+                             RCBit r) {
+-  if (is_int16(value.immediate()) && r == LeaveRC) {
++  if (is_uint16(value.immediate()) && r == LeaveRC) {
+     xori(dst, src, value);
+   } else {
+     UseScratchRegisterScope temps(this);

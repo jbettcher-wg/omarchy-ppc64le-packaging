@@ -46,6 +46,17 @@ This patch:
 - Upstream Maglev now keeps Int32 values sign-extended. Every Maglev path
   this patch synthesises still ends in upstream's extsw(out, out).
 
+159-2 fix (V8 15.9, chromium 159.0.8154.58-2):
+- CountTrailingZerosU32 / CountTrailingZerosU64: ppc64le-v8-tagged-addressing-and-ops
+  wires kWord32Ctz / kWord64Ctz in TurboFan/Turboshaft onto these helpers.
+  Fix three defects in the POWER8 fallback:
+  1. `addi(r0, src, -1)` treated `src == r0` as literal 0 (RA=0 rule).
+  2. Using raw `r0` clobbered callers holding an intermediate in `r0`; acquire
+     a distinct register via `UseScratchRegisterScope` excluding `{dst, src}`.
+  3. `RCBit r` was passed to `cntlzw`/`cntlzd` instead of the final subtraction,
+     inverting `CR0[EQ]` (setting EQ when `ctz == 32/64`, i.e. `src == 0`,
+     instead of when `ctz == 0`, i.e. `src` odd). Pass `r` to the final `sub`.
+
 --- a/v8/src/codegen/ppc/assembler-ppc.cc
 +++ b/v8/src/codegen/ppc/assembler-ppc.cc
 @@ -58,9 +58,8 @@ static CpuFeatureSet CpuFeaturesImpliedByCompiler() {
@@ -199,17 +210,26 @@ This patch:
    ZeroExtWord32(dst, dst);
  }
  
-@@ -5004,12 +5040,26 @@ void MacroAssembler::CountLeadingZerosU64(Register dst, Register src, RCBit r) {
+@@ -5004,12 +5040,44 @@ void MacroAssembler::CountLeadingZerosU64(Register dst, Register src, RCBit r) {
  
  void MacroAssembler::CountTrailingZerosU32(Register dst, Register src,
                                             RCBit r) {
 +  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
      cnttzw(dst, src, r);
 +  } else {
-+    addi(r0, src, Operand(-1));
-+    andc(dst, r0, src);
-+    cntlzw(dst, dst, r);
-+    subfic(dst, dst, Operand(32));
++    UseScratchRegisterScope temps(this);
++    temps.SetAvailable(temps.Available() - RegList{dst, src});
++    Register scratch = temps.Acquire();
++    if (src == r0) {
++      mr(scratch, src);
++      addi(scratch, scratch, Operand(-1));
++    } else {
++      addi(scratch, src, Operand(-1));
++    }
++    andc(dst, scratch, src);
++    cntlzw(dst, dst);
++    li(scratch, Operand(32));
++    sub(dst, scratch, dst, LeaveOE, r);
 +  }
  }
  
@@ -218,10 +238,19 @@ This patch:
 +  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
      cnttzd(dst, src, r);
 +  } else {
-+    addi(r0, src, Operand(-1));
-+    andc(dst, r0, src);
-+    cntlzd(dst, dst, r);
-+    subfic(dst, dst, Operand(64));
++    UseScratchRegisterScope temps(this);
++    temps.SetAvailable(temps.Available() - RegList{dst, src});
++    Register scratch = temps.Acquire();
++    if (src == r0) {
++      mr(scratch, src);
++      addi(scratch, scratch, Operand(-1));
++    } else {
++      addi(scratch, src, Operand(-1));
++    }
++    andc(dst, scratch, src);
++    cntlzd(dst, dst);
++    li(scratch, Operand(64));
++    sub(dst, scratch, dst, LeaveOE, r);
 +  }
  }
  

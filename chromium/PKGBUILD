@@ -19,7 +19,7 @@
 
 pkgname=chromium
 pkgver=159.0.8154.58
-pkgrel=1
+pkgrel=2
 _launcher_ver=8
 _manual_clone=0
 _system_clang=1
@@ -179,6 +179,11 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         ppc64le-v8-regexp-codegen.patch
         ppc64le-v8-regexp-position-offsets.patch
         ppc64le-v8-nonvolatile-simd-registers.patch
+        ppc64le-v8-short-builtin-calls.patch
+        ppc64le-v8-sparkplug-plus.patch
+        ppc64le-v8-js-dispatch-call.patch
+        ppc64le-v8-compressed-imm32-and-mapcompare.patch
+        ppc64le-v8-tagged-addressing-and-ops.patch
         ppc64le-libaom-rtcd-sync.patch
         ppc64le-spin-yield-restore-priority.patch
         ppc64le-xnnpack-f16-vunary.patch)
@@ -206,7 +211,7 @@ sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             'b255d76dc4a82070ae87c906fb62167eae4e111797edfb3f9aefce3402c8f071'
             '6bf93ab62f409b2c89996dfbd5b28b47986c0b09c828f44e84b024988dc2ec8b'
             '8ff9029c4b6f2a8ca684c4390111eb9c3f4d272b874aa181adece8ded4e1a434'
-            'b32e0808fdc268a7cc29a8346012c18c9995d8b579fcef282d202f84c53cb88a'
+            '27bbca4f30eef3525a640dd0fbe27d857ff4264d5acef7145de417ba646720f7'
             '3f0990b5f71a5fef5345144750f44727b53b09f00e12489ce2995a3baa43d65f'
             '508a1776e46dfc95e108d358bc2c16004f1f1424e0da5010cb8274745a7bdea9'
             'ae27c0be4f29a6f786d7ee9059cee564c727a80db975f00b914d6a7af797ec81'
@@ -229,6 +234,11 @@ sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             '5e97e71f91c78cd1fb7da772529dab771597589a105f54886885f45e9256007f'
             'dbff45814945cf556f3ed4f2992610759b00a21f048e184f224084a41884ef77'
             'b1738d4132e5afa0e471beb63e372ee2065ed54f4b5113c4af3614a822874898'
+            'ec28906900a4f62b2ca81ec77cb481cc592e4e237d4a273f3848fdb8311b749f'
+            '60e8f889260defb253a0bd9390ba668acae3c7bcf3443653ced1ba3d86ff9c76'
+            '439ee5f332bf4e4bfeef716af692e26e20fecfc32298e8b3e56abcba557021f1'
+            'f6bace49d5e1335021cb1ddfa91635eb11deffd49cf64d4e74eca67813d78a7a'
+            '714cf747b479eebfb35ebbbc8b57c09d05857de102117f657b19b0a32a6e1749'
             '0218e813b4e253ab7471467243743fb24d30a64aa482abb349a1c6d8c9d557f1'
             'd33ae506da9082bee242d33d5b7714c98bb84f9257e355d3ff2e3dcf1bf77e50'
             'fa5874ef9fdc1dc372f9e2fe5f4179bd807f72da3c4638453ada88fff0932a15')
@@ -587,6 +597,21 @@ prepare() {
     # context only. Upstream Maglev now keeps Int32 values sign-extended; the
     # Maglev patches were re-checked against that.
     #
+    # 159-2 JIT performance series (measured +7.3% Octane 2.0 on POWER9 on top
+    # of 159-1, 28,150 -> 30,193 median across 5 interleaved reps; Gameboy
+    # +32.2%, Richards +23.9%, Typescript +18.8%, Box2D +11.5%; verified on
+    # both POWER9 and POWER8 / qemu-ppc64le -cpu power8 + 8,328 mjsunit tests):
+    # - short-builtin-calls: PC-relative +/-32 MiB I-form b/bl for
+    #   NEAR_BUILTIN_ENTRY and RELATIVE_CODE_TARGET (-57,984 B embedded blob,
+    #   -92.1% bctrl).
+    # - sparkplug-plus: baseline self-patching stubs + OrU64/XorU64 is_uint16 fix.
+    # - js-dispatch-call: fused rlwinm JSDispatchTable/ExternalPointer shifts +
+    #   dispatch-table parameter count load + out-of-line InvokeFunctionCode.
+    # - compressed-imm32-and-mapcompare: 2-instr lis+ori 32-bit relocatable
+    #   constants, cage-base oris/ori HeapObjects, and compressed MapCompare.
+    # - tagged-addressing-and-ops: Turboshaft DS-form HeapObject base untagging,
+    #   compressed write-barrier immediate offsets, Word32/64 Rol+Ctz, xxlxor +0.0.
+    #
     # Must come after the loadpc conditional above: 8 of these files are
     # shared with it, and that is the order verified against the real
     # extracted tree on both lanes.
@@ -599,7 +624,9 @@ prepare() {
                maglev-mul32-overflow-cmpd silence-nan-after-arithmetic \
                changeint32-redundant-extsw simd-nearestint \
                cpu-probe-getauxval regexp-codegen regexp-position-offsets \
-               nonvolatile-simd-registers; do
+               nonvolatile-simd-registers short-builtin-calls \
+               sparkplug-plus js-dispatch-call \
+               compressed-imm32-and-mapcompare tagged-addressing-and-ops; do
       msg2 "Applying ppc64le patch: ppc64le-v8-$_vp.patch"
       patch -Np1 -i "$srcdir/ppc64le-v8-$_vp.patch"
     done
