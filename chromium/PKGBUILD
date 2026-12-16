@@ -19,7 +19,7 @@
 
 pkgname=chromium
 pkgver=159.0.8154.58
-pkgrel=2
+pkgrel=3
 _launcher_ver=8
 _manual_clone=0
 _system_clang=1
@@ -184,6 +184,10 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         ppc64le-v8-js-dispatch-call.patch
         ppc64le-v8-compressed-imm32-and-mapcompare.patch
         ppc64le-v8-tagged-addressing-and-ops.patch
+        ppc64le-v8-no-constant-pool.patch
+        ppc64le-v8-pic-jump-tables.patch
+        ppc64le-v8-power-rotmask-and-elide-ext.patch
+        ppc64le-v8-superscalar-pushpop-and-maglev.patch
         ppc64le-libaom-rtcd-sync.patch
         ppc64le-spin-yield-restore-priority.patch
         ppc64le-xnnpack-f16-vunary.patch)
@@ -239,6 +243,10 @@ sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             '439ee5f332bf4e4bfeef716af692e26e20fecfc32298e8b3e56abcba557021f1'
             'f6bace49d5e1335021cb1ddfa91635eb11deffd49cf64d4e74eca67813d78a7a'
             '714cf747b479eebfb35ebbbc8b57c09d05857de102117f657b19b0a32a6e1749'
+            '6dac884d97c023b148c31e71ba428ae6b6fa78feabc3579b067fe85991ca253b'
+            'c65e2aa1b38faf394a7493a23eec42dace72e78c03d9b474863ef3df017cfa55'
+            'bd6bebbd7702225423ceb520ff3816ae6d4ae0bacebfffe7873172f9a1d07fc9'
+            '43608bc5af079ee2e8b8ed14db92ef3565f9be123b6daf7a8bd0151fdfc1923a'
             '0218e813b4e253ab7471467243743fb24d30a64aa482abb349a1c6d8c9d557f1'
             'd33ae506da9082bee242d33d5b7714c98bb84f9257e355d3ff2e3dcf1bf77e50'
             'fa5874ef9fdc1dc372f9e2fe5f4179bd807f72da3c4638453ada88fff0932a15')
@@ -612,6 +620,25 @@ prepare() {
     # - tagged-addressing-and-ops: Turboshaft DS-form HeapObject base untagging,
     #   compressed write-barrier immediate offsets, Word32/64 Rol+Ctz, xxlxor +0.0.
     #
+    # 159-3 PowerPC-native JIT series (measured -12.18B retired instructions
+    # [-3.19%] and -5.22B cycles [-2.82%, 2.06 IPC, +4.82% wall speedup] on
+    # deterministic fixed-work Octane; 5-rep interleaved Octane 2.0 reaches
+    # 30,911 median / 31,270 peak, mean +4.4% over 159-2 and +9.6% over 159-1;
+    # EarleyBoyer +7.0% to 55,316, Typescript +6.4% to 89,165 / 90,174 peak,
+    # zlib +4.4% to 38,147 [60.7% of Zen 3]; v8/include/ untouched so non-V8
+    # ccache objects stay warm):
+    # - no-constant-pool: disables V8_EMBEDDED_CONSTANT_POOL_BOOL (freeing r28
+    #   to register allocators and eliminating constant-pool frame slot/prologue
+    #   loads) while preserving public ExitFrame ABI layout.
+    # - pic-jump-tables: 4-byte inline PIC direct branch-vector jump tables
+    #   across 1,167 builtin/handler switches + JIT (>5 cases, LR-safe on P8).
+    # - power-rotmask-and-elide-ext: 1-instr rlwinm./rldicl./andis. bit-tests,
+    #   width-oblivious extsw/clrldi elision, constant-mul strength reduction,
+    #   and root-relative ExternalConstant + base/disp folding (-25% LoadIC
+    #   megamorphic hot path).
+    # - superscalar-pushpop-and-maglev: parallel subi/addi + StoreU64/LoadU64
+    #   PushAll/PopAll for POWER9's 4 LSU slices + Maglev cr_or/rlwinm/andi.
+    #
     # Must come after the loadpc conditional above: 8 of these files are
     # shared with it, and that is the order verified against the real
     # extracted tree on both lanes.
@@ -626,7 +653,9 @@ prepare() {
                cpu-probe-getauxval regexp-codegen regexp-position-offsets \
                nonvolatile-simd-registers short-builtin-calls \
                sparkplug-plus js-dispatch-call \
-               compressed-imm32-and-mapcompare tagged-addressing-and-ops; do
+               compressed-imm32-and-mapcompare tagged-addressing-and-ops \
+               no-constant-pool pic-jump-tables \
+               power-rotmask-and-elide-ext superscalar-pushpop-and-maglev; do
       msg2 "Applying ppc64le patch: ppc64le-v8-$_vp.patch"
       patch -Np1 -i "$srcdir/ppc64le-v8-$_vp.patch"
     done

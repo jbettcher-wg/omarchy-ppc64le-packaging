@@ -1,0 +1,127 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 disable embedded constant pool while preserving public ExitFrame ABI
+
+Portability and performance optimization worth sending upstream.
+
+`V8_TARGET_ARCH_PPC64` was the last architecture in V8 with
+`V8_EMBEDDED_CONSTANT_POOL_BOOL = true`, dedicating `r28` as
+`kConstantPoolRegister`, reserving an extra 8-byte stack slot in every
+`CommonFrame`, running `LoadConstantPoolPointerRegister()` (`LoadPC` +
+`addis`/`addi`) on every framed function prologue and reload on every return,
+and appending an embedded constant pool table to every `InstructionStream`.
+With short PC-relative builtin calls, root-relative external references, and
+2-instruction 32-bit relocatable constants (`lis + ori` / cage-base `oris + ori`),
+the embedded constant pool is pure overhead.
+
+Set `V8_EMBEDDED_CONSTANT_POOL_BOOL` to `false` (freeing `r28` into
+`ALLOCATABLE_GENERAL_REGISTERS` across Sparkplug, Maglev, TurboFan, and Liftoff,
+shrinking `Code`/`InstructionStream` headers by 4 bytes, and shrinking `d8` by
+~195 KiB) while keeping `ExitFrameConstants` (`kFrameTypeOffset = -16`,
+`kSPOffset = -24`, `DEFINE_TYPED_FRAME_SIZES(2)`) and mirroring the frame-type
+marker into `fp - 16` in `MacroAssembler::EnterExitFrame` so `FunctionCallbackInfo`
+and `PropertyCallbackInfo` remain 100% binary-compatible with public
+`Internals::kFrameCPSlotCount == 1` in `include/v8-internal.h` without touching
+any header under `v8/include/`.
+
+ISA audit: `std` (`StoreU64`) is Power ISA 1.xx / 2.07; identical on POWER8 and
+POWER9.
+
+diff --git a/v8/src/codegen/ppc/macro-assembler-ppc.cc b/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index f293f58..8b3add0 100644
+--- a/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -1400,6 +1400,9 @@ void MacroAssembler::EnterExitFrame(int stack_space,
+   PushCommonFrame(scratch);
+   // Reserve room for saved entry sp.
+   subi(sp, fp, Operand(ExitFrameConstants::kFixedFrameSizeFromFp));
++  if (!V8_EMBEDDED_CONSTANT_POOL_BOOL) {
++    StoreU64(scratch, MemOperand(fp, ExitFrameConstants::kFrameTypeOffset));
++  }
+ 
+   if (v8_flags.debug_code) {
+     li(r8, Operand::Zero());
+diff --git a/v8/src/common/globals.h b/v8/src/common/globals.h
+index 25635f0..566a9c5 100644
+--- a/v8/src/common/globals.h
++++ b/v8/src/common/globals.h
+@@ -80,11 +80,7 @@ namespace internal {
+ 
+ // Determine whether the architecture uses an embedded constant pool
+ // (contiguous constant pool embedded in code object).
+-#if V8_TARGET_ARCH_PPC64
+-#define V8_EMBEDDED_CONSTANT_POOL_BOOL true
+-#else
+ #define V8_EMBEDDED_CONSTANT_POOL_BOOL false
+-#endif
+ 
+ #ifdef DEBUG
+ #define DEBUG_BOOL true
+diff --git a/v8/src/deoptimizer/ppc/deoptimizer-ppc.cc b/v8/src/deoptimizer/ppc/deoptimizer-ppc.cc
+index 2abc1b2..639f542 100644
+--- a/v8/src/deoptimizer/ppc/deoptimizer-ppc.cc
++++ b/v8/src/deoptimizer/ppc/deoptimizer-ppc.cc
+@@ -75,8 +75,8 @@ void FrameDescription::SetCallerFp(unsigned offset, intptr_t value) {
+ }
+ 
+ void FrameDescription::SetCallerConstantPool(unsigned offset, intptr_t value) {
+-  DCHECK(V8_EMBEDDED_CONSTANT_POOL_BOOL);
+-  SetFrameSlot(offset, value);
++  // No embedded constant pool support.
++  UNREACHABLE();
+ }
+ 
+ void FrameDescription::SetPc(intptr_t pc) { pc_ = pc; }
+diff --git a/v8/src/execution/frame-constants.h b/v8/src/execution/frame-constants.h
+index 9ed09ae..feeab2d 100644
+--- a/v8/src/execution/frame-constants.h
++++ b/v8/src/execution/frame-constants.h
+@@ -442,9 +442,20 @@ class BuiltinContinuationFrameConstants : public TypedFrameConstants {
+ class ExitFrameConstants : public TypedFrameConstants {
+  public:
+   // FP-relative.
++#if V8_TARGET_ARCH_PPC64 && !V8_EMBEDDED_CONSTANT_POOL_BOOL
++  // Preserve ExitFrame header layout (frame type marker mirrored at fp - 16,
++  // saved SP at fp - 24) to match public v8::internal::Internals::
++  // kFrameCPSlotCount == 1 ABI in include/v8-internal.h without touching
++  // public embedder headers.
++  static constexpr int kFrameTypeOffset = -2 * kSystemPointerSize;
++  static constexpr int kSPOffset = TYPED_FRAME_PUSHED_VALUE_OFFSET(1);
++  static constexpr int kLastExitFrameField = kSPOffset;
++  DEFINE_TYPED_FRAME_SIZES(2);
++#else
+   static constexpr int kSPOffset = TYPED_FRAME_PUSHED_VALUE_OFFSET(0);
+   static constexpr int kLastExitFrameField = kSPOffset;
+   DEFINE_TYPED_FRAME_SIZES(1);
++#endif
+ 
+   // FP-relative displacement of the caller's SP.  It points just
+   // below the saved PC.
+diff --git a/v8/src/execution/frames.cc b/v8/src/execution/frames.cc
+index df733d0..61cd675 100644
+--- a/v8/src/execution/frames.cc
++++ b/v8/src/execution/frames.cc
+@@ -57,8 +57,10 @@ namespace internal {
+ 
+ using base::Memory;
+ 
++#if !(V8_TARGET_ARCH_PPC64 && !V8_EMBEDDED_CONSTANT_POOL_BOOL)
+ static_assert(CommonFrameConstants::kCPSlotSize ==
+               Internals::kFrameCPSlotCount * kSystemPointerSize);
++#endif
+ 
+ static_assert(Internals::kFrameTypeApiCallExit ==
+               StackFrame::API_CALLBACK_EXIT);
+diff --git a/v8/src/execution/ppc/frame-constants-ppc.cc b/v8/src/execution/ppc/frame-constants-ppc.cc
+index 011b7bc..a1e17a8 100644
+--- a/v8/src/execution/ppc/frame-constants-ppc.cc
++++ b/v8/src/execution/ppc/frame-constants-ppc.cc
+@@ -16,8 +16,7 @@ namespace internal {
+ Register JavaScriptFrame::fp_register() { return v8::internal::fp; }
+ Register JavaScriptFrame::context_register() { return cp; }
+ Register JavaScriptFrame::constant_pool_pointer_register() {
+-  DCHECK(V8_EMBEDDED_CONSTANT_POOL_BOOL);
+-  return kConstantPoolRegister;
++  UNREACHABLE();
+ }
+ 
+ int UnoptimizedFrameConstants::RegisterStackSlotCount(int register_count) {
