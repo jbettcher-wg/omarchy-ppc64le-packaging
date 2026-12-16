@@ -57,9 +57,9 @@
 # the substitution took.
 
 pkgname=solidcraft
-pkgver=0.56.0
+pkgver=0.66.0
 pkgrel=1
-_commit=9082bdfef0073346e35d19725976fed1b00f9495   # refs/tags/v0.56.0
+_commit=6cadd4bc4ecbb1de6221fe4bfca0c13580e90b8d   # refs/tags/v0.66.0
 _appid=io.tangencylabs.solidcraft
 pkgdesc='Parametric 3D CAD: sketch, constrain, extrude, and change a parameter to rebuild'
 arch=('powerpc64le')
@@ -123,11 +123,31 @@ build() {
   unset SOLIDCRAFT_VERSION
 
   # Upstream's default features for each binary, without usage-stats (see
-  # USAGE STATISTICS above). Package-qualified, so neither binary gains a
-  # feature its defaults lack.
+  # USAGE STATISTICS above; the app's list is docs/privacy.md's packager
+  # build). Package-qualified, so neither binary gains a feature its defaults
+  # lack. Between 0.56 and 0.66 both defaults gained solidcore (the kernel
+  # upstream ships; without it this is the `cargo xtask kernel-stub` build),
+  # cadir and mesh-convert, and a pinned list silently left them out. So
+  # refuse to build if upstream's defaults, minus usage-stats, ever differ
+  # from these lists: a new default feature gets reviewed, not dropped.
+  local _app=bundled-render-library,cadir,mesh-convert,profile,raytrace-cpu,solidcore
+  local _cli=cadir,mesh-convert,profile,raytrace-cpu,solidcore
+  local _crate _want _have
+  for _crate in solidcraft solidcraft-cli; do
+    [[ $_crate == solidcraft ]] && _want=$_app || _want=$_cli
+    _have=$(sed -n 's/^default = \[\(.*\)\]$/\1/p' "apps/$_crate/Cargo.toml" |
+      tr -d '" ' | tr ',' '\n' | grep -vx usage-stats | LC_ALL=C sort | paste -sd,)
+    if [[ $_have != "$_want" ]]; then
+      echo "ERROR: $_crate's default features minus usage-stats are now '$_have'; this recipe builds '$_want'" >&2
+      return 1
+    fi
+  done
+  # Upstream's packaging/linux/package.sh does the same: the release profile
+  # keeps line tables for Windows' .pdb, and the package is stripped anyway.
+  export CARGO_PROFILE_RELEASE_DEBUG=false
   cargo build --release --frozen -p solidcraft -p solidcraft-cli \
     --no-default-features \
-    --features solidcraft/raytrace-cpu,solidcraft/bundled-render-library,solidcraft/profile,solidcraft-cli/raytrace-cpu,solidcraft-cli/profile
+    --features "$(sed 's/[^,]*/solidcraft\/&/g' <<< "$_app"),$(sed 's/[^,]*/solidcraft-cli\/&/g' <<< "$_cli")"
 
   # upstream CI's check: the endpoint must not be anywhere in the binaries
   local _endpoint
