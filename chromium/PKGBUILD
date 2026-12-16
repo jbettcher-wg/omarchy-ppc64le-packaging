@@ -19,7 +19,7 @@
 
 pkgname=chromium
 pkgver=159.0.8154.58
-pkgrel=4
+pkgrel=5
 _launcher_ver=8
 _manual_clone=0
 _system_clang=1
@@ -241,7 +241,7 @@ sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             '8e323f8e9a02f4e9e3757a48a0dd12da97e2b44e0c8800635ea1139a9f8c9f40'
             '60e8f889260defb253a0bd9390ba668acae3c7bcf3443653ced1ba3d86ff9c76'
             '439ee5f332bf4e4bfeef716af692e26e20fecfc32298e8b3e56abcba557021f1'
-            'f6bace49d5e1335021cb1ddfa91635eb11deffd49cf64d4e74eca67813d78a7a'
+            '1cc4cce2e72ebe7a4212a6a7d3a47d37ca3d42c0f2a1c4fc456dd7815a995f24'
             '714cf747b479eebfb35ebbbc8b57c09d05857de102117f657b19b0a32a6e1749'
             '6dac884d97c023b148c31e71ba428ae6b6fa78feabc3579b067fe85991ca253b'
             'c65e2aa1b38faf394a7493a23eec42dace72e78c03d9b474863ef3df017cfa55'
@@ -622,6 +622,10 @@ prepare() {
     #   dispatch-table parameter count load + out-of-line InvokeFunctionCode.
     # - compressed-imm32-and-mapcompare: 2-instr lis+ori 32-bit relocatable
     #   constants, cage-base oris/ori HeapObjects, and compressed MapCompare.
+    #   Since 159-5 compressed heap constants add a clrldi (3 instr): lis
+    #   sign-extends, and V8's GC and deoptimizer on ppc64 take only values
+    #   <= 0xFFFFFFFF as compressed. 159-4 renderers faulted (SEGV, si_code 3,
+    #   0xFFFFFFFF'xxxxxxxx accumulator) once worker heaps passed 2 GiB.
     # - tagged-addressing-and-ops: Turboshaft DS-form HeapObject base untagging,
     #   compressed write-barrier immediate offsets, Word32/64 Rol+Ctz, xxlxor +0.0.
     #

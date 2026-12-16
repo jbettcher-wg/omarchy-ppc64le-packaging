@@ -14,6 +14,17 @@ decompressed `Map` pointers before comparing them in Maglev ICs.
    `WASM_CODE_POINTER_TABLE_ENTRY`, `WASM_CANONICAL_SIG_ID`), and update
    `uint32_constant_at` / `set_uint32_constant_at` (with 8-byte icache flush)
    plus `target_compressed_address_at` / `set_target_compressed_address_at`.
+   `COMPRESSED_EMBEDDED_OBJECT` adds `clrldi dst, dst, 32` (3 instructions):
+   `lis` sign-extends, and a compressed tagged value in a 64-bit register or
+   stack slot must stay zero-extended on ppc64. The GC (`VisitSpillSlot`) and
+   the deoptimizer (`DecompressIfNeeded`) take only values <= 0xFFFFFFFF as
+   compressed, and ppc64 has no loong64-style `is_int32` carve-out. Without
+   it, an object at or above 2 GiB in the cage (worker isolates on a page
+   running 352 workers) reached the interpreter accumulator as
+   0xFFFFFFFF'xxxxxxxx and a bytecode handler faulted on it (SEGV, si_code
+   3); it reproduced with Maglev as the top tier and not with Sparkplug.
+   JS dispatch handles are consumed through `rlwinm` and the wasm modes are
+   small indices, so those three keep 2 instructions.
 2. When `COMPRESS_POINTERS_BOOL && !V8_ENABLE_SANDBOX_BOOL &&
    !V8_EXTERNAL_CODE_SPACE_BOOL && root_array_available_`, materialize full
    64-bit `HeapObject` handles directly from the 4 GiB-aligned cage base `r27`
@@ -27,7 +38,7 @@ decompressed `Map` pointers before comparing them in Maglev ICs.
    idempotent `DecompressTagged` in `GetMap()` when subsequently reused as a
    full `Map*`).
 
-ISA audit: `lis`, `ori`, `oris`, `lwz`, `cmpw` are all Power ISA 2.07;
+ISA audit: `lis`, `ori`, `oris`, `rldicl`, `lwz`, `cmpw` are all Power ISA 2.07;
 identical on POWER8 and POWER9.
 
 diff --git a/v8/src/codegen/ppc/assembler-ppc-inl.h b/v8/src/codegen/ppc/assembler-ppc-inl.h
@@ -97,7 +108,7 @@ index 546be8f..9b47a00 100644
  }  // namespace internal
  }  // namespace v8
 diff --git a/v8/src/codegen/ppc/assembler-ppc.cc b/v8/src/codegen/ppc/assembler-ppc.cc
-index 30a4a98..d00ac28 100644
+index 30a4a98..4397100 100644
 --- a/v8/src/codegen/ppc/assembler-ppc.cc
 +++ b/v8/src/codegen/ppc/assembler-ppc.cc
 @@ -1272,8 +1272,22 @@ void Assembler::pstfd(const DoubleRegister src, const MemOperand& dst) {
@@ -118,7 +129,7 @@ index 30a4a98..d00ac28 100644
  int Assembler::instructions_required_for_mov(Register dst,
                                               const Operand& src) const {
 +  if (Is32BitRelocatableMode(src.rmode_)) {
-+    return 2;
++    return RelocInfo::IsCompressedEmbeddedObject(src.rmode_) ? 3 : 2;
 +  }
    bool canOptimize =
        !(src.must_output_reloc_info(this) || is_trampoline_pool_blocked());
@@ -133,7 +144,7 @@ index 30a4a98..d00ac28 100644
    if (!V8_EMBEDDED_CONSTANT_POOL_BOOL || !is_constant_pool_available()) {
      // If there is no constant pool available, we must use a mov
      // immediate sequence.
-@@ -1399,6 +1416,14 @@ void Assembler::mov(Register dst, const Operand& src) {
+@@ -1399,6 +1416,24 @@ void Assembler::mov(Register dst, const Operand& src) {
    }
  
    DCHECK(!canOptimize);
@@ -143,6 +154,16 @@ index 30a4a98..d00ac28 100644
 +      RecordRelocInfo(src.rmode_);
 +    }
 +    bitwise_mov32(dst, static_cast<int32_t>(value));
++    if (RelocInfo::IsCompressedEmbeddedObject(src.rmode_)) {
++      // lis sign-extends, so a compressed pointer at or above 2 GiB in the
++      // cage would read as 0xFFFFFFFF'xxxxxxxx. A compressed tagged value in
++      // a 64-bit register or stack slot must be zero-extended on ppc64: the
++      // GC (VisitSpillSlot) and the deoptimizer (DecompressIfNeeded) treat
++      // only values <= 0xFFFFFFFF as compressed, and ppc64 has no
++      // loong64-style is_int32 carve-out. Maglev's HeapConstant and
++      // Turboshaft's kCompressedHeapObject both reach here.
++      clrldi(dst, dst, Operand(32));
++    }
 +    return;
 +  }
    if (relocatable) {
