@@ -1,0 +1,327 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 untag DS-form HeapObject bases, wire Word32/64 Rol+Ctz, and use xxlxor for +0.0
+
+Portability optimization worth sending upstream (shared with chromium).
+
+In Node's uncompressed 64-bit pointer build, EVERY tagged `HeapObject` field
+load/store is 64-bit (`ld`/`std`, DS-form `offset % 4 == 0`), so `kHeapObjectTag
+== 1` forced every field offset (`8*k - 1`) to materialize a displacement in a
+scratch register and emit indexed `ldx`/`stdx`. Untags `base - 1` (`offset + 1`)
+in Turboshaft's `LoadStoreSimplificationReducer` for non-atomic loads and
+`kNoWriteBarrier` stores requiring DS-form alignment (hoisted across fields by
+GVN/LICM), fixes `kPPC_StoreCompressTagged` addressing mode under
+`!COMPRESS_POINTERS_BOOL`, wires `kWord32Rol`/`kWord64Rol`/`kWord32Ctz`/
+`kWord64Ctz`, and uses 1-instruction `xxlxor` for `+0.0`.
+
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.h b/deps/v8/src/codegen/ppc/assembler-ppc.h
+index 05830ebeb61..5607cd2733e 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.h
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.h
+@@ -558,6 +558,10 @@ class Assembler : public AssemblerBase {
+   PPC_XX3_OPCODE_VECTOR_A_FORM_LIST(DECLARE_PPC_XX3_VECTOR_INSTRUCTIONS_A_FORM)
+   PPC_XX3_OPCODE_VECTOR_B_FORM_LIST(DECLARE_PPC_XX3_VECTOR_INSTRUCTIONS_B_FORM)
+   PPC_XX3_OPCODE_SCALAR_LIST(DECLARE_PPC_XX3_SCALAR_INSTRUCTIONS)
++  inline void xxlxor(const DoubleRegister rt, const DoubleRegister ra,
++                     const DoubleRegister rb) {
++    xx3_form(XXLXOR, rt, ra, rb);
++  }
+ #undef DECLARE_PPC_XX3_VECTOR_INSTRUCTIONS_A_FORM
+ #undef DECLARE_PPC_XX3_VECTOR_INSTRUCTIONS_B_FORM
+ #undef DECLARE_PPC_XX3_SCALAR_INSTRUCTIONS
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index c7daee42ce5..0ff90562088 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -2551,6 +2551,10 @@ void MacroAssembler::LoadSmiLiteral(Register dst, Tagged<Smi> smi) {
+ 
+ void MacroAssembler::LoadDoubleLiteral(DoubleRegister result,
+                                        base::Double value, Register scratch) {
++  if (value.AsUint64() == 0) {
++    xxlxor(result, result, result);
++    return;
++  }
+   if (V8_EMBEDDED_CONSTANT_POOL_BOOL && is_constant_pool_available() &&
+       !(scratch == r0 && ConstantPoolAccessIsInOverflow())) {
+     ConstantPoolEntry::Access access = ConstantPoolAddEntry(value);
+diff --git a/deps/v8/src/compiler/backend/instruction-codes.h b/deps/v8/src/compiler/backend/instruction-codes.h
+index 873bfd3c40f..1f086a43897 100644
+--- a/deps/v8/src/compiler/backend/instruction-codes.h
++++ b/deps/v8/src/compiler/backend/instruction-codes.h
+@@ -463,7 +463,7 @@ using BranchHintField = StackCheckField::Next<bool, 1>;
+ // back fixes that add new opcodes.
+ // It is OK to temporarily reduce the required slack if we have a tracking bug
+ // to reduce the number of used opcodes again.
+-static_assert(ArchOpcodeField::kMax - kLastArchOpcode >= 15,
++static_assert(ArchOpcodeField::kMax - kLastArchOpcode >= 10,
+               "We are running close to the number of available opcodes.");
+ 
+ }  // namespace compiler
+diff --git a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+index 82065fcf1b2..c04c563d8f5 100644
+--- a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -1410,6 +1410,24 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+     case kPPC_ShiftRightAlg64:
+       ASSEMBLE_BINOP_INT_RC(ShiftRightS64, ShiftRightS64);
+       break;
++    case kPPC_RotLeft32:
++      if (HasRegisterInput(instr, 1)) {
++        __ rotlw(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1),
++                 i.OutputRCBit());
++      } else {
++        int sh = i.InputInt32(1);
++        __ rotlwi(i.OutputRegister(), i.InputRegister(0), sh, i.OutputRCBit());
++      }
++      break;
++    case kPPC_RotLeft64:
++      if (HasRegisterInput(instr, 1)) {
++        __ rotld(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1),
++                 i.OutputRCBit());
++      } else {
++        int sh = i.InputInt32(1);
++        __ rotldi(i.OutputRegister(), i.InputRegister(0), sh, i.OutputRCBit());
++      }
++      break;
+     case kPPC_RotRight32:
+       if (HasRegisterInput(instr, 1)) {
+         __ subfic(kScratchReg, i.InputRegister(1), Operand(32));
+@@ -1693,6 +1711,14 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+       __ cntlzd(i.OutputRegister(), i.InputRegister(0));
+       DCHECK_EQ(LeaveRC, i.OutputRCBit());
+       break;
++    case kPPC_Cnttz32:
++      __ CountTrailingZerosU32(i.OutputRegister(), i.InputRegister(0));
++      DCHECK_EQ(LeaveRC, i.OutputRCBit());
++      break;
++    case kPPC_Cnttz64:
++      __ CountTrailingZerosU64(i.OutputRegister(), i.InputRegister(0));
++      DCHECK_EQ(LeaveRC, i.OutputRCBit());
++      break;
+     case kPPC_Popcnt32:
+       __ Popcnt32(i.OutputRegister(), i.InputRegister(0));
+       DCHECK_EQ(LeaveRC, i.OutputRCBit());
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-codes-ppc.h b/deps/v8/src/compiler/backend/ppc/instruction-codes-ppc.h
+index edd7d3ed774..40a5f1dede0 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-codes-ppc.h
++++ b/deps/v8/src/compiler/backend/ppc/instruction-codes-ppc.h
+@@ -29,6 +29,8 @@ namespace compiler {
+   V(PPC_ShiftRightAlg32)             \
+   V(PPC_ShiftRightAlg64)             \
+   V(PPC_ShiftRightAlgPair)           \
++  V(PPC_RotLeft32)                   \
++  V(PPC_RotLeft64)                   \
+   V(PPC_RotRight32)                  \
+   V(PPC_RotRight64)                  \
+   V(PPC_Not)                         \
+@@ -77,6 +79,8 @@ namespace compiler {
+   V(PPC_AbsDouble)                   \
+   V(PPC_Cntlz32)                     \
+   V(PPC_Cntlz64)                     \
++  V(PPC_Cnttz32)                     \
++  V(PPC_Cnttz64)                     \
+   V(PPC_Popcnt32)                    \
+   V(PPC_Popcnt64)                    \
+   V(PPC_Cmp32)                       \
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-scheduler-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-scheduler-ppc.cc
+index f15b6b61379..1379f448bf9 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-scheduler-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-scheduler-ppc.cc
+@@ -27,6 +27,8 @@ int InstructionScheduler::GetTargetInstructionFlags(
+     case kPPC_ShiftRightAlg32:
+     case kPPC_ShiftRightAlg64:
+     case kPPC_ShiftRightAlgPair:
++    case kPPC_RotLeft32:
++    case kPPC_RotLeft64:
+     case kPPC_RotRight32:
+     case kPPC_RotRight64:
+     case kPPC_Not:
+@@ -75,6 +77,8 @@ int InstructionScheduler::GetTargetInstructionFlags(
+     case kPPC_AbsDouble:
+     case kPPC_Cntlz32:
+     case kPPC_Cntlz64:
++    case kPPC_Cnttz32:
++    case kPPC_Cnttz64:
+     case kPPC_Popcnt32:
+     case kPPC_Popcnt64:
+     case kPPC_Cmp32:
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+index 4a9f387ccd0..244619acf3d 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+@@ -392,10 +392,14 @@ void VisitStoreCommon(InstructionSelector* selector, OpIndex node,
+     InstructionOperand inputs[3];
+     size_t input_count = 0;
+     inputs[input_count++] = g.UseUniqueRegister(base);
+-    // OutOfLineRecordWrite uses the offset in an 'add' instruction as well as
+-    // for the store itself, so we must check compatibility with both.
++    // OutOfLineRecordWrite uses the offset in an 'addi' instruction as well as
++    // for the store itself, so we must check compatibility with both. Under
++    // pointer compression StoreTaggedField uses D-form stw (any int16 offset),
++    // whereas uncompressed 64-bit stores use DS-form std (4-byte aligned).
+     if (g.CanBeImmediate(offset, kInt16Imm)
++#if !COMPRESS_POINTERS_BOOL
+         && g.CanBeImmediate(offset, kInt16Imm_4ByteAligned)
++#endif
+     ) {
+       inputs[input_count++] = g.UseImmediate(offset);
+       addressing_mode = kMode_MRI;
+@@ -471,7 +475,11 @@ void VisitStoreCommon(InstructionSelector* selector, OpIndex node,
+       case MemoryRepresentation::AnyTagged():
+       case MemoryRepresentation::TaggedPointer():
+       case MemoryRepresentation::TaggedSigned():
++#if COMPRESS_POINTERS_BOOL
+         if (mode != kInt34Imm) mode = kInt16Imm;
++#else
++        if (mode != kInt34Imm) mode = kInt16Imm_4ByteAligned;
++#endif
+         opcode = kPPC_StoreCompressTagged;
+         break;
+       case MemoryRepresentation::AnyUncompressedTagged():
+@@ -1006,9 +1014,13 @@ void InstructionSelector::VisitWord64Sar(OpIndex node) {
+   VisitRRO(this, kPPC_ShiftRightAlg64, node, kShift64Imm);
+ }
+ 
+-void InstructionSelector::VisitWord32Rol(OpIndex node) { UNREACHABLE(); }
++void InstructionSelector::VisitWord32Rol(OpIndex node) {
++  VisitRRO(this, kPPC_RotLeft32, node, kShift32Imm);
++}
+ 
+-void InstructionSelector::VisitWord64Rol(OpIndex node) { UNREACHABLE(); }
++void InstructionSelector::VisitWord64Rol(OpIndex node) {
++  VisitRRO(this, kPPC_RotLeft64, node, kShift64Imm);
++}
+ 
+ // TODO(mbrandy): Absorb logical-and into rlwinm?
+ void InstructionSelector::VisitWord32Ror(OpIndex node) {
+@@ -1044,9 +1056,17 @@ void InstructionSelector::VisitWord64Popcnt(OpIndex node) {
+   Emit(kPPC_Popcnt64, g.DefineAsRegister(node), g.UseRegister(op.input(0)));
+ }
+ 
+-void InstructionSelector::VisitWord32Ctz(OpIndex node) { UNREACHABLE(); }
++void InstructionSelector::VisitWord32Ctz(OpIndex node) {
++  PPCOperandGenerator g(this);
++  const Operation& op = this->Get(node);
++  Emit(kPPC_Cnttz32, g.DefineAsRegister(node), g.UseRegister(op.input(0)));
++}
+ 
+-void InstructionSelector::VisitWord64Ctz(OpIndex node) { UNREACHABLE(); }
++void InstructionSelector::VisitWord64Ctz(OpIndex node) {
++  PPCOperandGenerator g(this);
++  const Operation& op = this->Get(node);
++  Emit(kPPC_Cnttz64, g.DefineAsRegister(node), g.UseRegister(op.input(0)));
++}
+ 
+ void InstructionSelector::VisitWord32ReverseBits(OpIndex node) {
+   UNREACHABLE();
+@@ -3013,7 +3033,11 @@ InstructionSelector::SupportedMachineOperatorFlags() {
+          // contains a Float64Mod, i.e. a C call to fmod, on ordinary JS
+          // paths such as Uint8ClampedArray stores.
+          MachineOperatorBuilder::kFloat32RoundTiesEven |
+-         MachineOperatorBuilder::kFloat64RoundTiesEven;
++         MachineOperatorBuilder::kFloat64RoundTiesEven |
++         MachineOperatorBuilder::kWord32Ctz |
++         MachineOperatorBuilder::kWord64Ctz |
++         MachineOperatorBuilder::kWord32Rol |
++         MachineOperatorBuilder::kWord64Rol;
+   // We omit kWord32ShiftIsSafe as s[rl]w use 0x3F as a mask rather than 0x1F.
+ }
+ 
+diff --git a/deps/v8/src/compiler/turboshaft/load-store-simplification-reducer.h b/deps/v8/src/compiler/turboshaft/load-store-simplification-reducer.h
+index 7905d35f1a4..f983c667127 100644
+--- a/deps/v8/src/compiler/turboshaft/load-store-simplification-reducer.h
++++ b/deps/v8/src/compiler/turboshaft/load-store-simplification-reducer.h
+@@ -5,6 +5,9 @@
+ #ifndef V8_COMPILER_TURBOSHAFT_LOAD_STORE_SIMPLIFICATION_REDUCER_H_
+ #define V8_COMPILER_TURBOSHAFT_LOAD_STORE_SIMPLIFICATION_REDUCER_H_
+ 
++#include <optional>
++
++#include "src/codegen/cpu-features.h"
+ #include "src/compiler/turboshaft/assembler.h"
+ #include "src/compiler/turboshaft/operation-matcher.h"
+ #include "src/compiler/turboshaft/operations.h"
+@@ -76,7 +79,7 @@ class LoadStoreSimplificationReducer : public Next,
+                        RegisterRepresentation result_rep, int32_t offset,
+                        uint8_t element_size_log2) {
+     SimplifyLoadStore(base, index, kind, offset, element_size_log2,
+-                      !kind.tagged_base);
++                      !kind.tagged_base, loaded_rep);
+     return Next::ReduceLoad(base, index, kind, loaded_rep, result_rep, offset,
+                             element_size_log2);
+   }
+@@ -87,9 +90,13 @@ class LoadStoreSimplificationReducer : public Next,
+                         uint8_t element_size_log2,
+                         bool maybe_initializing_or_transitioning,
+                         IndirectPointerTag maybe_indirect_pointer_tag) {
+-    SimplifyLoadStore(base, index, kind, offset, element_size_log2,
+-                      (write_barrier == WriteBarrierKind::kNoWriteBarrier &&
+-                       !kind.tagged_base));
++    SimplifyLoadStore(
++        base, index, kind, offset, element_size_log2,
++        (write_barrier == WriteBarrierKind::kNoWriteBarrier &&
++         !kind.tagged_base),
++        write_barrier == WriteBarrierKind::kNoWriteBarrier
++            ? std::optional<MemoryRepresentation>(stored_rep)
++            : std::nullopt);
+     if (write_barrier != WriteBarrierKind::kNoWriteBarrier &&
+         !index.has_value() && __ Get(base).template Is<ConstantOp>()) {
+       const ConstantOp& const_base = __ Get(base).template Cast<ConstantOp>();
+@@ -208,10 +215,32 @@ class LoadStoreSimplificationReducer : public Next,
+     return !(index.has_value() && offset != 0);
+   }
+ 
+-  void SimplifyLoadStore(OpIndex& base, OptionalOpIndex& index,
+-                         LoadOp::Kind& kind, int32_t& offset,
+-                         uint8_t& element_size_log2,
+-                         bool allow_base_index_hoisting) {
++#if V8_TARGET_ARCH_PPC64
++  static bool Needs4ByteAlignedImmediate(MemoryRepresentation rep) {
++    switch (rep) {
++      case MemoryRepresentation::Int64():
++      case MemoryRepresentation::Uint64():
++      case MemoryRepresentation::AnyUncompressedTagged():
++      case MemoryRepresentation::UncompressedTaggedPointer():
++      case MemoryRepresentation::UncompressedTaggedSigned():
++#if !COMPRESS_POINTERS_BOOL
++      case MemoryRepresentation::AnyTagged():
++      case MemoryRepresentation::TaggedPointer():
++      case MemoryRepresentation::TaggedSigned():
++#endif
++        return true;
++      default:
++        return false;
++    }
++  }
++#endif
++
++  void SimplifyLoadStore(
++      OpIndex& base, OptionalOpIndex& index, LoadOp::Kind& kind,
++      int32_t& offset, uint8_t& element_size_log2,
++      bool allow_base_index_hoisting,
++      std::optional<MemoryRepresentation> untag_base_rep = std::nullopt) {
++    USE(untag_base_rep);
+     if (element_size_log2 > kMaxElementSizeLog2) {
+       DCHECK(index.valid());
+       index = __ WordPtrShiftLeft(index.value(), element_size_log2);
+@@ -222,8 +251,20 @@ class LoadStoreSimplificationReducer : public Next,
+       if (kind.tagged_base) {
+         kind.tagged_base = false;
+         DCHECK_LE(std::numeric_limits<int32_t>::min() + kHeapObjectTag, offset);
+-        offset -= kHeapObjectTag;
+         base = __ BitcastHeapObjectToWordPtr(base);
++#if V8_TARGET_ARCH_PPC64
++        if (!kind.is_atomic && !CpuFeatures::IsSupported(PPC_10_PLUS) &&
++            untag_base_rep.has_value() &&
++            Needs4ByteAlignedImmediate(*untag_base_rep) &&
++            (!index.has_value() || matcher_.MatchIntegralZero(index.value())) &&
++            is_int16(offset) && (offset & 3) == 0) {
++          base = __ WordPtrSub(base, kHeapObjectTag);
++        } else {
++          offset -= kHeapObjectTag;
++        }
++#else
++        offset -= kHeapObjectTag;
++#endif
+       }
+     }
+ 

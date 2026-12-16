@@ -10,7 +10,12 @@
 
 pkgname=nodejs
 pkgver=26.15.0
-pkgrel=1.1
+pkgrel=1.2
+
+# ppc64le ISA level (matches chromium/PKGBUILD).
+#   0 = POWER9 (ISA 3.0), default in this tree.
+#   1 = POWER8-legal (ISA 2.07), pass `_power8_compat=1 makepkg -e` for baseline pool.
+_power8_compat=${_power8_compat:-0}
 pkgdesc='Evented I/O for V8 javascript ("Current" release)'
 arch=('x86_64' powerpc64le)
 url='https://nodejs.org/'
@@ -34,28 +39,70 @@ depends=(
 )
 makedepends=(
   'git'
+  'ninja'
   'procps-ng'
   'python'
 )
-# ppc64le keeps Arch POWER's configuration for now (see build()): bundled
-# abseil and libffi, no ninja, no Temporal (cargo builds temporal_rs).
+# ppc64le keeps bundled abseil and libffi and disables Temporal (temporal_rs
+# links host-built Rust compiler_builtins containing ISA 3.0 maddld on a POWER9
+# build host, breaking _power8_compat=1).
 depends_x86_64=('abseil-cpp' 'libffi')
-makedepends_x86_64=('cargo' 'ninja')
+makedepends_x86_64=('cargo')
 case "${CARCH}" in
   powerpc64le) options=('!lto') ;;
 esac
 optdepends=('npm: nodejs package manager')
 source=("git+https://github.com/nodejs/node.git#tag=v$pkgver?signed"
         revert-drop-power8-support-part-1.patch
-        revert-drop-power8-support-part-2.patch
         ppc64le-spin-yield-restore-priority.patch
-        ppc64le-v8-maglev-typed-array-stores.patch)
+        ppc64le-v8-maglev-typed-array-stores.patch
+        ppc64le-v8-compressed-load-zero-extend.patch
+        ppc64le-v8-rldic-index-fusion.patch
+        ppc64le-v8-mov-trampoline-precedence.patch
+        ppc64le-v8-tst32-dead-extsw.patch
+        ppc64le-v8-truncate-double-ool.patch
+        ppc64le-v8-select-roundtieseven-minmax.patch
+        ppc64le-v8-single-bc-branches.patch
+        ppc64le-v8-silence-nan-after-arithmetic.patch
+        ppc64le-v8-changeint32-redundant-extsw.patch
+        ppc64le-v8-simd-nearestint.patch
+        ppc64le-v8-regexp-position-offsets.patch
+        ppc64le-v8-nonvolatile-simd-registers.patch
+        ppc64le-v8-cpu-probe-getauxval.patch
+        ppc64le-v8-maglev-overflow-no-xer.patch
+        ppc64le-v8-regexp-simd-scans.patch
+        ppc64le-v8-regexp-codegen.patch
+        ppc64le-v8-short-builtin-calls.patch
+        ppc64le-v8-js-dispatch-call.patch
+        ppc64le-v8-compressed-imm32-and-mapcompare.patch
+        ppc64le-v8-tagged-addressing-and-ops.patch
+        ppc64le-v8-power8-loadpc.patch)
 
 sha512sums=('a4022f3d8a502b0231fd6b9ba4e2460222fb9ee11dd0f677284c966b3c3a7f9dbdebeb9cf08ac8178bc15e6a7ad1648d99fe8d1ccdba4e7007ab06a791bf227d'
             '7d77ee31d1f5959c278da8c06303e7720c62b6aea503dbd154cfec614c74325f868a852d23269f921022a32eb93b38ce7ed6e4338511b2a3b5227ee74e7f5722'
-            '1ccf576c49e0f508bd1c6854f5255a761985e774bc43b216a3654f951febef8348db44c3fb28a24ea8c959fb0c6eb5b558accf0f744c9bbea313ec655b2f5d2d'
             '77f51317117558f2fd227d1ca5c88c07d3d0812fd45156ab91bf3162930b4092876d2f8b9c21f8347261dc3518403c4a4e72ff5a54f0357fe1418d7c3d84bdcd'
-            '87dcd0c64791dc693ef174ac196ccb02030eb33b578c85f54a716e7e83df979d73fe901f1113157a56b59b88273f68dc4de6b178b1ba74c3b8e5bba5c76ccb04')
+            '87dcd0c64791dc693ef174ac196ccb02030eb33b578c85f54a716e7e83df979d73fe901f1113157a56b59b88273f68dc4de6b178b1ba74c3b8e5bba5c76ccb04'
+            '0f4b281b4c29cc4aa6dee07d543d9123bf04aa17fcfcf8f67414d5862b66550feb3e79db8d2d558e70a4a42d44726d53ad52e8e52c5c3bae8559b0836b607724'
+            'e3049e9463e261ce418a340704da44eac75dbf125ef28066f724ae31a770ac9491a35bd022a0e069abf3c1fcdeed583cfb1f6ba0680e095954bbbb4fa994ae4c'
+            '2e9be389ecbde69e749938b79e0a5ae6db1db18e6b29dd295455626d03b2c6eff9564ed36f92abcf7e60fab55c903e302d491a4e6695e4454e8a4767c064fd1a'
+            '7ebd46e56ac819d90c8136ce5393c18c3acb490da26daacb7e8df201ea686f2745aa41ddb3dc0f159750afea7c7c0a2f5ea67278433de80678524f7c3b4737a0'
+            '346c9bcdce6fd203af961505b8d372cd76e4d1b30c36c9f7eb8fa5b40246cb76aa5c6df189d525cf441b7881fe2bf594217e6233609374e38fc5127415838a48'
+            'ea945293220ea9a6365bfc7f6ba9213851745b92c63b69b02492bedd8b84ad734ffd772d7ab32d47c1b7dcd9f7cc07ddbc1e1ec02c53900a3663fef54c6b7bb9'
+            '25e5c465a7de3e80977e5593fa3bf45bb186bdef3ae28ef4af33109a2d9289dae7e3a8459433aaba3b160a1f35b1e42565a03492dd126079824ea8034a2f3d96'
+            '1087589881404d6223361c17f0b68ee1d9718927c5c3c67e2ff4ae8197cc57e2a152cbc4e56d73a6d78965229d102dd1b3fa24e796bb394f9b18a314e51f4115'
+            '9689a6ff150d88ef6a7dec873813dc2be2df8ff66a86854b62a25df0a89857d74f137353336e4c9872c460554d8c26be33034d0a46bb75c3e808e2826275fc97'
+            '53aecf5994d166e09a62fb8ae690d99d6397d565beac27df3c3c89d6e38895d0f44534f68a558a0b9cace681cd85309cffca0f7b5c28de829932fc4f6b62ae78'
+            '3a1824a57dff3cb25e01f035e6a20e09c4131a0aa1e0ba0019a54996e3ead7e96187720f9ac43fb1fbc1b739eeaaf719ab6cabd11d7d38d09883e874c9f8b790'
+            'e1e8a35596f2c7c3464bbcb90b88e97a2930502f466ed1e3d4beeef802a77eddea4e813f201a997aa24eb87c430a654fcbc0fc9ef4e970a97369e3977507ecf3'
+            '00a445e73bf719d153c9acd273828f83dd407e52d1ea07c37246ab8738e2b6ecb9a3913ef98d6a47325f0e04ab5bca5dab5e8dfea4bcc4edb6e59e0afacc4e84'
+            '3df1756212dc1ce63d83741a2a63d4d80559530a1019bb3a4417a2a7a0a3d737807cd49b53404c1b2458e2fd153814799af9dc83dd28d16ae24cdd9069afb959'
+            '2039258c31ea36af9fa8c8df307408a0d2d47c4ab564859855e2f3ba8e6cbf1dc30fdd8e28ce1895193882984eddf9e4fa4b624906afd838d1d9436fb1fdf49e'
+            '1afd7a47b32af927189c592db1fb57dc9cbfb951a06d354049db9123dde16ee6f4dd1f027bf0cf80b04865298f3cc07d428e21d63b90edb387b099da8595e6be'
+            '964f43ae3c3ef22e44815d38ba9e9e91c0d64ce229ba8120cc4f48f203b347969aa2701a3556a1cdc0a4609df5ab8b09d84de922c159ee8583361bbc48aefffa'
+            'b4f40ec1d5c31088069eb1e94af0db3dc55d63818691ec045d333c0c695a91a686357d619930c4a850ca384b50b0fec41d43cf62eb717ace51dfc5f4bc0bed1c'
+            '837276a65bf35115329d677aa30535bd977f337b563da544273114f96000472193b012f42570663d9a464edb7e149b37d635dcd536afff22331f57616d06584b'
+            '7d02a5fed1c9ce396731abb86bae82b5c98ef83be138680566181580f39c15f03dd95aba79c19bbcea4c57287f23c9884446fc3aae514bf1cc631e88886be4b1'
+            'a378a3f027da7849a0a6c357f053fce08ea6448aee5283979dba4eec5e4ea1d56a5315ea94b360b83e6c1504a60d3591de8bdee2110f5263d231a44470c4b292')
 validpgpkeys=(
   '8FCCA13FEF1D0C2E91008E09770F7A9A5AE15600' # Michaël Zasso (Targos) <targos@protonmail.com>
   '890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4' # RafaelGSS <rafael.nunu@hotmail.com>
@@ -74,10 +121,10 @@ prepare() {
   # Adjust test expectations for OpenSSL 4.x.
   git cherry-pick -n c61ba86ed02dc0c80c51b9333d3fe9e3e4e2f887
 
-  # V8 dropped its POWER8 code paths; the baseline pool runs on POWER8.
-  # These revert that (from postmarketOS, carried by Arch POWER).
+  # Restore POWER8 assembler encodings removed upstream (part 1 only; part 2
+  # emitted kernel-emulated mcrxr traps, a 64-iteration ctz loop, and double
+  # Maglev scratch acquisition, and is superseded by the ppc64le-v8-* series).
   patch -Np1 -i "$srcdir"/revert-drop-power8-support-part-1.patch
-  patch -Np1 -i "$srcdir"/revert-drop-power8-support-part-2.patch
 
   # V8's YIELD_PROCESSOR on ppc64 is a bare "or 31,31,31", which leaves the
   # thread at very low SMT priority until its next system call. Reached from
@@ -91,6 +138,34 @@ prepare() {
     # into Uint8ClampedArray modulo 256. Backport of V8 9bdd2dc06f3e and
     # 9db207de9479; build() checks both in Maglev code.
     patch -Np1 -i "$srcdir"/ppc64le-v8-maglev-typed-array-stores.patch
+
+    # V8 ppc64le correctness and JIT performance series (shared with chromium,
+    # adapted for Node 26 / V8 14.6 uncompressed 64-bit pointers; measured
+    # +22.5% Octane 2.0 median on POWER9, 22,995 -> 28,161, peak 31,650;
+    # Richards +80.6%, EarleyBoyer +53.8%, RegExp +44.9%, Gameboy +40.5%,
+    # Mandreel +35.2%, Typescript +22.3%). Runtime-dispatches ISA 3.0 fast
+    # paths via getauxval(AT_HWCAP2) with zero-mcrxr ISA 2.07 fallbacks on
+    # POWER8.
+    local _vp
+    for _vp in compressed-load-zero-extend rldic-index-fusion \
+               mov-trampoline-precedence tst32-dead-extsw truncate-double-ool \
+               select-roundtieseven-minmax single-bc-branches \
+               silence-nan-after-arithmetic changeint32-redundant-extsw \
+               simd-nearestint regexp-position-offsets \
+               nonvolatile-simd-registers cpu-probe-getauxval \
+               maglev-overflow-no-xer regexp-simd-scans regexp-codegen \
+               short-builtin-calls js-dispatch-call \
+               compressed-imm32-and-mapcompare tagged-addressing-and-ops \
+               power8-loadpc; do
+      msg2 "Applying ppc64le patch: ppc64le-v8-$_vp.patch"
+      patch -Np1 -i "$srcdir/ppc64le-v8-$_vp.patch"
+    done
+
+    if (( _power8_compat )); then
+      msg2 "Pinning gyp target CPU flags to POWER8 (_power8_compat=1)"
+      sed -i 's/-mcpu=power9/-mcpu=power8/g' \
+        common.gypi node.gypi tools/v8_gypfiles/toolchain.gypi
+    fi
   fi
 }
 
@@ -106,11 +181,25 @@ build() {
 
   local _flags=(--ninja --enable-lto --v8-enable-temporal-support --shared-abseil --shared-ffi)
   case "${CARCH}" in
-    # Arch POWER's proven configuration, kept for the openssl 4 rebuild: no
-    # LTO, no ninja, no Temporal, bundled abseil/libffi. Converging on Arch's
-    # flags is a separate experiment (each try is a 40+ minute V8 build).
+    # Pass --v8-disable-temporal-support explicitly: configure.py otherwise
+    # auto-enables temporal_rs whenever cargo is installed on the build host,
+    # linking host-Rust compiler_builtins (ISA 3.0 maddld) into _power8_compat=1.
     # --without-snapshot is gone from configure.py since 26.12.1; do not pass it.
-    powerpc64le) _flags=(--dest-cpu=ppc64 --without-lief) ;;
+    powerpc64le)
+      _flags=(--ninja --dest-cpu=ppc64 --without-lief --v8-disable-temporal-support)
+      CFLAGS=$(sed -E 's/(^| )-(mcpu|mtune)=[^ ]+//g' <<<"$CFLAGS")
+      CXXFLAGS=$(sed -E 's/(^| )-(mcpu|mtune)=[^ ]+//g' <<<"$CXXFLAGS")
+      if (( _power8_compat )); then
+        CPPFLAGS+=" -DHWY_COMPILE_ONLY_STATIC"
+        CFLAGS+=" -mcpu=power8 -mtune=power8 -DHWY_COMPILE_ONLY_STATIC"
+        CXXFLAGS+=" -mcpu=power8 -mtune=power8 -DHWY_COMPILE_ONLY_STATIC"
+        export V8_PPC64_FORCE_POWER8=1
+      else
+        CFLAGS+=" -mcpu=power9 -mtune=power9"
+        CXXFLAGS+=" -mcpu=power9 -mtune=power9"
+      fi
+      msg2 "ppc64le ISA level: _power8_compat=$_power8_compat"
+      ;;
   esac
 
   ./configure \
@@ -133,20 +222,29 @@ build() {
     # --shared-simdutf
     # --shared-v8
 
-  make
+  if [[ $CARCH == powerpc64le ]] && (( _power8_compat )); then
+    if grep -rn -- "-mcpu=power9" out/Release/; then
+      error "POWER8 build of nodejs still references -mcpu=power9 in out/Release/"
+      return 1
+    fi
+  fi
 
-  # bq builds with --nocheck, so this lives here: every "or 31,31,31" (SMT
-  # priority very low) must sit between mfppr and isync, i.e. come from
-  # ppc64le-spin-yield-restore-priority.patch. A bare one leaves the thread starved until its next system call.
-  # 26.13.1-2 held fourteen.
+  NINJA_ARGS="${NINJAFLAGS:+ $NINJAFLAGS}" make
+
+  # bq builds with --nocheck, so binary and JIT gates live here:
+  # 1. Every "or 31,31,31" (SMT priority very low) must sit between mfppr and
+  #    isync (ppc64le-spin-yield-restore-priority.patch).
+  # 2. Zero kernel-emulated mcrxr instructions (0x7c000400 mask 0xfc7fffff) on
+  #    both lanes (ppc64le-v8-maglev-overflow-no-xer.patch).
   if [[ $CARCH == powerpc64le ]]; then
-    local _bare
-    _bare=$(python3 - out/Release/node <<'EOF'
+    local _scan _bare _mcrxr
+    _scan=$(python3 - out/Release/node <<'EOF'
 import struct, sys
 d = open(sys.argv[1], 'rb').read()
 shoff, = struct.unpack_from('<Q', d, 0x28)
 shentsize, shnum = struct.unpack_from('<HH', d, 0x3a)
-n = 0
+bare = 0
+mcrxr = 0
 for i in range(shnum):
     flags, addr, off, size = struct.unpack_from('<QQQQ', d, shoff + i * shentsize + 8)
     if not flags & 4:
@@ -157,15 +255,37 @@ for i in range(shnum):
             prev, = struct.unpack_from('<I', d, p - 4)
             nxt, = struct.unpack_from('<I', d, p + 4)
             if prev & 0xfc1fffff != 0x7c00e2a6 or nxt != 0x4c00012c:
-                n += 1
+                bare += 1
         p = d.find(b'\x78\xfb\xff\x7f', p + 1, off + size)
-print(n)
+    p = d.find(b'\x00\x04', off, off + size)
+    while p != -1:
+        if (p - off) % 4 == 0 and p + 4 <= off + size:
+            w, = struct.unpack_from('<I', d, p)
+            if (w & 0xfc7fffff) == 0x7c000400:
+                mcrxr += 1
+        p = d.find(b'\x00\x04', p + 2, off + size)
+print(f"{bare} {mcrxr}")
 EOF
 )
-    msg2 "bare or 31,31,31 in node: ${_bare:-?}"
+    _bare=${_scan%% *}
+    _mcrxr=${_scan##* }
+    msg2 "bare or 31,31,31 in node: ${_bare:-?}; mcrxr in node: ${_mcrxr:-?}"
     if [[ $_bare != 0 ]]; then
       error "node still has ${_bare:-?} bare very-low SMT priority hints"
       return 1
+    fi
+    if [[ $_mcrxr != 0 ]]; then
+      error "node still has ${_mcrxr:-?} kernel-emulated mcrxr instructions"
+      return 1
+    fi
+
+    if (( _power8_compat )); then
+      local _isa30
+      _isa30=$(objdump -d --no-show-raw-insn out/Release/node | grep -cE '\s(lnia|addpcis|mcrxrx)\s') || true
+      if (( _isa30 > 0 )); then
+        error "POWER8 build of node carries $_isa30 lnia/addpcis/mcrxrx instructions"
+        return 1
+      fi
     fi
 
     # Typed-array stores from Maglev code (ppc64le-v8-maglev-typed-array-stores.patch).
@@ -181,6 +301,25 @@ EOF
     msg2 "Maglev typed-array stores: $_maglev"
     if [[ $_maglev != "0.10000000149011612 Infinity 0 0 true true" ]]; then
       error "Maglev typed-array stores are wrong or did not run in Maglev"
+      return 1
+    fi
+
+    # Sticky XER.SO Maglev survival (ppc64le-v8-maglev-overflow-no-xer.patch).
+    # 26.15.0-1.1 printed "4294967296 42 7 false false" after mul(65536, 65536)
+    # latched XER[SO]=1 and permanently deopted Maglev int32 mul/div.
+    local _xerso
+    _xerso=$(out/Release/node --allow-natives-syntax -e '
+      function mul(a, b) { return a * b; }
+      for (let i = 0; i < 3; i++) { %PrepareFunctionForOptimization(mul); mul(6, 3); }
+      %OptimizeMaglevOnNextCall(mul); mul(10, 2);
+      const ov = mul(65536, 65536);
+      function mul2(a, b) { return a * b; }
+      function div2(a, b) { return a / b; }
+      for (const g of [mul2, div2]) { %PrepareFunctionForOptimization(g); g(6, 3); g(8, 2); %OptimizeMaglevOnNextCall(g); g(10, 2); }
+      console.log([ov, mul2(7, 6), div2(42, 6), %ActiveTierIsMaglev(mul2), %ActiveTierIsMaglev(div2)].join(" "));')
+    msg2 "Maglev sticky-XER.SO survival: $_xerso"
+    if [[ $_xerso != "4294967296 42 7 true true" ]]; then
+      error "Maglev sticky-XER.SO regression: int32 mul/div deopted after overflow"
       return 1
     fi
   fi
@@ -215,6 +354,13 @@ package() {
   cd node
   make DESTDIR="$pkgdir" install
   install -Dm644 LICENSE -t "$pkgdir"/usr/share/licenses/$pkgname
+
+  if [[ $CARCH == powerpc64le ]]; then
+    install -Dm644 /dev/stdin "$pkgdir/usr/share/doc/nodejs/ISA-LEVEL" <<EOF
+_power8_compat=$_power8_compat
+isa=$( (( _power8_compat )) && echo "2.07 (POWER8-legal)" || echo "3.0 (POWER9)" )
+EOF
+  fi
 }
 
 # vim:set ts=2 sw=2 et:

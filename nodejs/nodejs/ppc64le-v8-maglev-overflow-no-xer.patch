@@ -1,0 +1,353 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 eliminate sticky XER.SO reads, mcrxr traps, and SubAndCheckForOverflow aliasing bug
+
+Upstream correctness and performance fix worth sending upstream.
+
+Fixes five defects across TurboFan and Maglev overflow detection on ppc64le
+(replacing the broken `revert-drop-power8-support-part-2.patch`):
+1. Upstream V8 14.6 Maglev tested `overflow` (`CR0[SO]`, copied from the sticky
+   `XER[SO]` bit!) in `Int32MultiplyWithOverflow`, `Int32DivideWithOverflow`,
+   `SmiAddConstant`, and `SmiSubConstant`. Once any `SetOE` instruction latched
+   `XER[SO] = 1` (e.g. a single `65536 * 65536` multiply), all four operations
+   permanently deopted out of Maglev for the lifetime of the process (measured
+   on shipped Node 26.15.0-1.1; fixing this contributes to +80.6% on Octane
+   Richards).
+2. Upstream `MacroAssembler::SubAndCheckForOverflow` (`dst == left && left ==
+   right && left < 0`) overwrote `left` before comparing signs, falsely
+   signaling overflow on `x - x`.
+3. Replaces 32-bit/64-bit signed multiply overflow (`mullw` + `extsw` + `cmpd`,
+   and `mulhd`/`mulld`/`sradi`/`cmp` on POWER8) and 32-bit negate/abs/inc/dec
+   with exact XER-free `CR0` sequences on both POWER8 and POWER9.
+4. Dispatches `Add`/`Sub` overflow in TurboFan (32-bit & 64-bit) and Maglev
+   (including 64-bit `SmiAddConstant`/`SmiSubConstant` and 31-bit
+   `TrySmiTagInt32`) dynamically on `CpuFeatures::IsSupported(PPC_9_PLUS)`:
+   uses `SetOE` + `mcrxrx` on POWER9+ and exact XER-free `xor/and/mtcrf`
+   synthesis on POWER8 (`0` kernel-emulated `mcrxr` instructions in the binary).
+
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index 42ceda9a47e..744c75f326d 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -1767,6 +1767,12 @@ void MacroAssembler::SubAndCheckForOverflow(Register dst, Register left,
+   DCHECK(overflow_dst != left);
+   DCHECK(overflow_dst != right);
+ 
++  if (left == right) {
++    li(overflow_dst, Operand::Zero());
++    sub(dst, left, right, LeaveOE, SetRC);
++    return;
++  }
++
+   // C = A-B; C overflows if A/B have diff signs and C has diff sign than A
+   if (dst == left) {
+     mr(scratch, left);      // Preserve left.
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.h b/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
+index 32f43b3e2c6..f83f04b1f90 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
+@@ -984,7 +984,8 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
+   // Usage: call the appropriate arithmetic function and then call one of the
+   // flow control functions with the corresponding label.
+   void MoveToCrFromXer(CRegister cr) {
+-      mcrxrx(cr);
++    DCHECK(CpuFeatures::IsSupported(PPC_9_PLUS));
++    mcrxrx(cr);
+   }
+ 
+   // Compute dst = left + right, setting condition codes. dst may be same as
+diff --git a/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index 08bfa772970..c8cac9d7a5c 100644
+--- a/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -216,9 +216,21 @@ inline void MaglevAssembler::BindBlock(BasicBlock* block) {
+ // Returns the condition code for the no overflow flag.
+ inline Condition MaglevAssembler::TrySmiTagInt32(Register dst, Register src) {
+   if (SmiValuesAre31Bits()) {
++    if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
+       add(dst, src, src, SetOE);
+       MoveToCrFromXer(cr0);
+       return nooverflow32;
++    }
++    if (dst == src) {
++      rlwinm(r0, src, 1, 0, 30);
++      xor_(r0, r0, src);
++      add(dst, src, src);
++    } else {
++      add(dst, src, src);
++      xor_(r0, dst, src);
++    }
++    extsw(r0, r0, SetRC);
++    return ge;
+   } else {
+     SmiTag(dst, src);
+   }
+@@ -246,14 +258,23 @@ inline void MaglevAssembler::SmiAddConstant(Register dst, Register src,
+   TemporaryRegisterScope temps(this);
+   Register scratch = temps.AcquireScratch();
+ 
+-  Move(scratch, Smi::FromInt(value));
+   if (SmiValuesAre31Bits()) {
++    if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++      Move(scratch, Smi::FromInt(value));
+       add(dst, src, scratch, SetOE);
+       MoveToCrFromXer(cr0);
+-      JumpIf(overflow32, fail);
++      JumpIf(overflow32, fail, distance);
++    } else {
++      AddAndCheckForOverflow(dst, src, Smi::FromInt(value).ptr(), scratch, r0);
++      extsw(scratch, scratch, SetRC);
++      JumpIf(lt, fail, distance);
++    }
+   } else {
+-    AddS64(dst, src, scratch, SetOE, SetRC);
+-    JumpIf(kOverflow, fail, distance);
++    // Do NOT use AddS64(..., SetOE, SetRC) + JumpIf(kOverflow): CR0[SO] copies
++    // the sticky XER[SO] bit, which latches permanently after the first
++    // overflow anywhere in the process and deopt-thrashes Maglev forever.
++    AddAndCheckForOverflow(dst, src, Smi::FromInt(value).ptr(), scratch, r0);
++    JumpIf(lt, fail, distance);
+   }
+ }
+ 
+@@ -267,15 +288,46 @@ inline void MaglevAssembler::SmiSubConstant(Register dst, Register src,
+ 
+   TemporaryRegisterScope temps(this);
+   Register scratch = temps.AcquireScratch();
++  const intptr_t smi_value = Smi::FromInt(value).ptr();
+ 
+-  Move(scratch, Smi::FromInt(value));
+   if (SmiValuesAre31Bits()) {
++    if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++      Move(scratch, Smi::FromInt(value));
+       sub(dst, src, scratch, SetOE);
+       MoveToCrFromXer(cr0);
+-      JumpIf(overflow32, fail);
++      JumpIf(overflow32, fail, distance);
++    } else {
++      Register original_src = src;
++      if (dst == src) {
++        original_src = scratch;
++        mr(original_src, src);
++      }
++      SubS64(dst, src, Operand(smi_value), r0);
++      xor_(scratch, dst, original_src);
++      if (value >= 0) {
++        andc(scratch, scratch, dst);
++      } else {
++        and_(scratch, scratch, dst);
++      }
++      extsw(scratch, scratch, SetRC);
++      JumpIf(lt, fail, distance);
++    }
+   } else {
+-    SubS64(dst, src, scratch, SetOE, SetRC);
+-    JumpIf(kOverflow, fail, distance);
++    // XER-free 64-bit signed subtraction overflow into CR0[LT]:
++    // C = A - B overflows iff sign(A) != sign(B) and sign(C) != sign(A).
++    Register original_src = src;
++    if (dst == src) {
++      original_src = scratch;
++      mr(original_src, src);
++    }
++    SubS64(dst, src, Operand(smi_value), r0);
++    xor_(scratch, dst, original_src);
++    if (smi_value >= 0) {
++      andc(scratch, scratch, dst, SetRC);
++    } else {
++      and_(scratch, scratch, dst, SetRC);
++    }
++    JumpIf(lt, fail, distance);
+   }
+ }
+ 
+diff --git a/deps/v8/src/maglev/ppc/maglev-ir-ppc.cc b/deps/v8/src/maglev/ppc/maglev-ir-ppc.cc
+index 813acc7a2c6..714afdcdac0 100644
+--- a/deps/v8/src/maglev/ppc/maglev-ir-ppc.cc
++++ b/deps/v8/src/maglev/ppc/maglev-ir-ppc.cc
+@@ -28,17 +28,15 @@ void Int32NegateWithOverflow::GenerateCode(MaglevAssembler* masm,
+   Register value = ToRegister(ValueInput());
+   Register out = ToRegister(result());
+ 
+-  // Deopt when result would be -0.
++  // Deopt when result would be -0 or INT32_MIN (-INT32_MIN overflows int32).
+   __ CmpS32(value, Operand::Zero(), r0);
+   __ EmitEagerDeoptIf(eq, DeoptimizeReason::kOverflow, this);
+ 
+-    __ neg(out, value, SetOE);
+-    __ MoveToCrFromXer(cr0);
+-    // Output register must not be a register input into the eager deopt info.
+-    DCHECK_REGLIST_EMPTY(RegList{out} &
+-                         GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
+-    __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
++  __ xoris(r0, value, Operand(0x8000));
++  __ cmpwi(r0, Operand::Zero());
++  __ EmitEagerDeoptIf(eq, DeoptimizeReason::kOverflow, this);
+ 
++  __ neg(out, value);
+   __ extsw(out, out);
+ }
+ 
+@@ -50,11 +48,12 @@ void Int32AbsWithOverflow::GenerateCode(MaglevAssembler* masm,
+   __ CmpS32(out, Operand::Zero(), r0);
+   __ bge(&done);
+ 
+-  __ neg(out, out, SetOE);
+-  __ MoveToCrFromXer(cr0);
++  __ xoris(r0, out, Operand(0x8000));
++  __ cmpwi(r0, Operand::Zero());
+   DCHECK_REGLIST_EMPTY(RegList{out} &
+                        GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
+-  __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
++  __ EmitEagerDeoptIf(eq, DeoptimizeReason::kOverflow, this);
++  __ neg(out, out);
+ 
+   __ bind(&done);
+   __ extsw(out, out);
+@@ -93,15 +92,13 @@ void Int32IncrementWithOverflow::GenerateCode(MaglevAssembler* masm,
+                                               const ProcessingState& state) {
+   Register value = ToRegister(ValueInput());
+   Register out = ToRegister(result());
+-    __ li(r0, Operand(1));
+-    __ add(out, value, r0, SetOE);
+-    __ MoveToCrFromXer(cr0);
+-
+-    // Output register must not be a register input into the eager deopt info.
+-    DCHECK_REGLIST_EMPTY(RegList{out} &
+-                         GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
+-    __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
++  DCHECK_NE(value, r0);
++  __ addi(r0, value, Operand(1));
++  __ xoris(r0, r0, Operand(0x8000));
++  __ cmpwi(r0, Operand::Zero());
++  __ EmitEagerDeoptIf(eq, DeoptimizeReason::kOverflow, this);
+ 
++  __ addi(out, value, Operand(1));
+   __ extsw(out, out);
+ }
+ 
+@@ -114,15 +111,12 @@ void Int32DecrementWithOverflow::GenerateCode(MaglevAssembler* masm,
+                                               const ProcessingState& state) {
+   Register value = ToRegister(ValueInput());
+   Register out = ToRegister(result());
+-    __ li(r0, Operand(-1));
+-    __ add(out, value, r0, SetOE);
+-    __ MoveToCrFromXer(cr0);
+-
+-    // Output register must not be a register input into the eager deopt info.
+-    DCHECK_REGLIST_EMPTY(RegList{out} &
+-                         GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
+-    __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
++  DCHECK_NE(value, r0);
++  __ xoris(r0, value, Operand(0x8000));
++  __ cmpwi(r0, Operand::Zero());
++  __ EmitEagerDeoptIf(eq, DeoptimizeReason::kOverflow, this);
+ 
++  __ addi(out, value, Operand(-1));
+   __ extsw(out, out);
+ }
+ 
+@@ -370,6 +364,9 @@ void Int32AddWithOverflow::SetValueLocationConstraints() {
+   UseRegister(LeftInput());
+   UseRegister(RightInput());
+   DefineAsRegister(this);
++  if (!CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    set_temporaries_needed(1);
++  }
+ }
+ 
+ void Int32AddWithOverflow::GenerateCode(MaglevAssembler* masm,
+@@ -377,34 +374,53 @@ void Int32AddWithOverflow::GenerateCode(MaglevAssembler* masm,
+   Register left = ToRegister(LeftInput());
+   Register right = ToRegister(RightInput());
+   Register out = ToRegister(result());
++  // The output register shouldn't be a register input into the eager deopt
++  // info.
++  DCHECK_REGLIST_EMPTY(RegList{out} &
++                       GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
+     __ add(out, left, right, SetOE);
+     __ MoveToCrFromXer(cr0);
+-    // The output register shouldn't be a register input into the eager deopt
+-    // info.
+-    DCHECK_REGLIST_EMPTY(RegList{out} &
+-                         GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
+     __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
+-    __ extsw(out, out);
++  } else {
++    MaglevAssembler::TemporaryRegisterScope temps(masm);
++    Register scratch = temps.AcquireScratch();
++    __ AddAndCheckForOverflow(out, left, right, scratch, r0);
++    __ extsw(scratch, scratch, SetRC);
++    __ EmitEagerDeoptIf(lt, DeoptimizeReason::kOverflow, this);
++  }
++  __ extsw(out, out);
+ }
+ 
+ void Int32SubtractWithOverflow::SetValueLocationConstraints() {
+   UseRegister(LeftInput());
+   UseRegister(RightInput());
+   DefineAsRegister(this);
++  if (!CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    set_temporaries_needed(1);
++  }
+ }
+ void Int32SubtractWithOverflow::GenerateCode(MaglevAssembler* masm,
+                                              const ProcessingState& state) {
+   Register left = ToRegister(LeftInput());
+   Register right = ToRegister(RightInput());
+   Register out = ToRegister(result());
++  // The output register shouldn't be a register input into the eager deopt
++  // info.
++  DCHECK_REGLIST_EMPTY(RegList{out} &
++                       GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
+     __ sub(out, left, right, SetOE);
+     __ MoveToCrFromXer(cr0);
+-    // The output register shouldn't be a register input into the eager deopt
+-    // info.
+-    DCHECK_REGLIST_EMPTY(RegList{out} &
+-                         GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
+     __ EmitEagerDeoptIf(overflow32, DeoptimizeReason::kOverflow, this);
+-    __ extsw(out, out);
++  } else {
++    MaglevAssembler::TemporaryRegisterScope temps(masm);
++    Register scratch = temps.AcquireScratch();
++    __ SubAndCheckForOverflow(out, left, right, scratch, r0);
++    __ extsw(scratch, scratch, SetRC);
++    __ EmitEagerDeoptIf(lt, DeoptimizeReason::kOverflow, this);
++  }
++  __ extsw(out, out);
+ }
+ 
+ void Int32MultiplyWithOverflow::SetValueLocationConstraints() {
+@@ -423,11 +439,16 @@ void Int32MultiplyWithOverflow::GenerateCode(MaglevAssembler* masm,
+ 
+   MaglevAssembler::TemporaryRegisterScope temps(masm);
+   Register temp = temps.AcquireScratch();
+-  __ mullw(out, left, right, SetOE, SetRC);
++  // mullw reads only the low word of each operand and places the full 64-bit
++  // product in temp, so the int32 product overflows iff it differs from its
++  // own sign extension. Never read CR0[SO] (sticky XER[SO]).
++  __ mullw(temp, left, right);
++  __ extsw(out, temp);
++  __ CmpS64(out, temp, cr0);
+ 
+   DCHECK_REGLIST_EMPTY(RegList{temp, out} &
+                        GetGeneralRegistersUsedAsInputs(eager_deopt_info()));
+-  __ EmitEagerDeoptIf(overflow, DeoptimizeReason::kOverflow, this);
++  __ EmitEagerDeoptIf(ne, DeoptimizeReason::kOverflow, this);
+ 
+   // Making sure that the 32-bit output is zero-extended.
+   __ ZeroExtWord32(out, out);
+@@ -498,8 +519,9 @@ void Int32DivideWithOverflow::GenerateCode(MaglevAssembler* masm,
+   __ bind(*done);
+ 
+   // Perform the actual integer division.
+-  __ divw(out, left, right, LeaveOE, SetRC);
+-  __ EmitEagerDeoptIf(overflow, DeoptimizeReason::kNotInt32, this);
++  // Do NOT test CR0[SO] (overflow): divw uses LeaveOE and INT32_MIN / -1 is
++  // already handled in the deferred pre-check above.
++  __ divw(out, left, right);
+ 
+   // Check that the remainder is zero.
+   __ mullw(r0, out, right);

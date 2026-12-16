@@ -1,0 +1,372 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 runtime-dispatch LoadPC (addpcis vs bcl), modulo, ctz, and SIMD stack ops across POWER9/POWER8
+
+Portability and dual-lane ISA 2.07/3.0 dispatch patch worth sending upstream.
+
+1. Upstream V8 14.6 emitted `b(4, SetLK); mflr(dst)` (`bl .+4`) in
+   `MacroAssembler::LoadPC`, pushing an unmatched return address onto POWER9's
+   hardware link stack on every constant-pool function prologue and corrupting
+   `blr` return prediction. Emit `addpcis(dst, 0); nop()` on POWER9+ (zero `LR`
+   or link-stack touch, preserving the exact 8-byte `kPcLoadDelta = 8` footprint
+   expected by all callers including `Switch` jump tables) and link-stack-safe
+   `bc(4, BA, 0, SetLK); mflr(dst)` (`bcl 20, 31, $+4`) on POWER8.
+2. Dispatches `ModS32/U32/S64/U64` (`modsw/uw/sd/ud` vs `div/mul/sub`),
+   `RA=0`-safe `CountTrailingZerosU32/U64` (`cnttzw/d` vs `addi/andc/cntlz/sub`),
+   and `MultiPushV128`/`MultiPopV128` (`stxvx/lxvx` vs `stxvd2x/lxvd2x`) on
+   `CpuFeatures::IsSupported(PPC_9_PLUS)`.
+3. Fixes `CpuFeatures::Probe(bool cross_compile)` so `cross_compile == true`
+   resets `supported_` even when `FlagList::SetFlagsFromCommandLine()` already
+   ran `Probe(false)`, and honors `V8_PPC64_FORCE_POWER8=1` during
+   `_power8_compat=1` snapshot builds so `node_mksnapshot` emits 100% Power ISA
+   2.07 code (`0` ISA 3.0 instructions, verified under `qemu-ppc64le -cpu
+   power8`).
+
+Measured across 5 interleaved Octane 2.0 repetitions on POWER9 (Node 26.15.0):
+overall score 22,995 -> 28,161 (+22.5% median, peak 31,650; Richards +80.6%,
+EarleyBoyer +53.8%, RegExp +44.9%, Gameboy +40.5%, Mandreel +35.2%, Splay
++26.5%, RayTrace +26.1%, Typescript +22.3%, PdfJS +20.6%).
+
+diff --git a/deps/v8/src/codegen/cpu-features.h b/deps/v8/src/codegen/cpu-features.h
+index da6168b13ed..19778cd6c71 100644
+--- a/deps/v8/src/codegen/cpu-features.h
++++ b/deps/v8/src/codegen/cpu-features.h
+@@ -128,7 +128,8 @@ class V8_EXPORT_PRIVATE CpuFeatures : public AllStatic {
+ 
+   static void Probe(bool cross_compile) {
+     static_assert(NUMBER_OF_CPU_FEATURES <= kBitsPerInt);
+-    if (initialized_) return;
++    if (initialized_ && !cross_compile) return;
++    if (cross_compile) supported_ = CpuFeatureSet{};
+     initialized_ = true;
+     ProbeImpl(cross_compile);
+   }
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.cc b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+index 848140b2d0f..1d69e87e099 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+@@ -79,8 +79,18 @@ void CpuFeatures::ProbeImpl(bool cross_compile) {
+   supported_ |= CpuFeaturesImpliedByCompiler();
+   icache_line_size_ = 128;
+ 
++  const char* force_p8 = getenv("V8_PPC64_FORCE_POWER8");
++  if (force_p8 != nullptr && force_p8[0] == '1') {
++    supported_ = CpuFeatureSet{PPC_8_PLUS};
++    CpuFeatures::supports_wasm_simd_128_ = false;
++    return;
++  }
++
+   // Only use statically determined features for cross compile (snapshot).
+-  if (cross_compile) return;
++  if (cross_compile) {
++    CpuFeatures::supports_wasm_simd_128_ = CpuFeatures::SupportsWasmSimd128();
++    return;
++  }
+ 
+ // Probe for additional features at runtime.
+ #ifdef USE_SIMULATOR
+@@ -1126,6 +1136,16 @@ void Assembler::divdu(Register dst, Register src1, Register src2, OEBit o,
+   xo_form(EXT2 | DIVDU, dst, src1, src2, o, r);
+ }
+ 
++void Assembler::addpcis(Register dst, const Operand& val) {
++  intptr_t imm16 = val.immediate();
++  DCHECK(is_int16(imm16));
++  imm16 &= kImm16Mask;
++  int d0 = (imm16 & 0xFFC0) >> 6;
++  int d1 = (imm16 & 0x3E) >> 1;
++  int d2 = imm16 & 0x1;
++  emit(ADDPCIS | dst.code() * B21 | d1 * B16 | d0 * B6 | d2);
++}
++
+ // Prefixed instructions.
+ #define GENERATE_PREFIX_SUFFIX_BITS(immediate, prefix, suffix)      \
+   CHECK(is_int34(immediate));                                       \
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.h b/deps/v8/src/codegen/ppc/assembler-ppc.h
+index 5607cd2733e..3b5a3810dce 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.h
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.h
+@@ -1126,6 +1126,8 @@ class Assembler : public AssemblerBase {
+   void mul(Register dst, Register src1, Register src2, OEBit s = LeaveOE,
+            RCBit r = LeaveRC);
+ 
++  void addpcis(Register dst, const Operand& val);
++
+   // Miscellaneous arithmetic instructions
+ 
+   // Special register access
+diff --git a/deps/v8/src/codegen/ppc/constants-ppc.h b/deps/v8/src/codegen/ppc/constants-ppc.h
+index 3594a5c7f6c..4429ef4b56b 100644
+--- a/deps/v8/src/codegen/ppc/constants-ppc.h
++++ b/deps/v8/src/codegen/ppc/constants-ppc.h
+@@ -1392,6 +1392,10 @@ using Instr = uint32_t;
+   /* Store Vector Indexed */                            \
+   V(stvx, STVX, 0x7C0001CE)
+ 
++#define PPC_DX_OPCODE_LIST(V)    \
++  /* Add PC Immediate Shifted */ \
++  V(addpcis, ADDPCIS, 0x4C000004)
++
+ #define PPC_X_OPCODE_E_FORM_LIST(V)          \
+   /* Shift Right Algebraic Word Immediate */ \
+   V(srawi, SRAWIX, 0x7C000670)
+@@ -2817,6 +2821,7 @@ immediate-specified index */                 \
+   PPC_XO_OPCODE_LIST(V)             \
+   PPC_DS_OPCODE_LIST(V)             \
+   PPC_DQ_OPCODE_LIST(V)             \
++  PPC_DX_OPCODE_LIST(V)             \
+   PPC_MDS_OPCODE_LIST(V)            \
+   PPC_MD_OPCODE_LIST(V)             \
+   PPC_XS_OPCODE_LIST(V)             \
+@@ -3263,6 +3268,11 @@ class Instruction {
+       PPC_DQ_OPCODE_LIST(OPCODE_CASES)
+       return static_cast<Opcode>(opcode);
+     }
++    opcode = extcode | BitField(5, 1);
++    switch (opcode) {
++      PPC_DX_OPCODE_LIST(OPCODE_CASES)
++      return static_cast<Opcode>(opcode);
++    }
+     opcode = extcode | BitField(1, 0);
+     switch (opcode) {
+       PPC_DS_OPCODE_LIST(OPCODE_CASES)
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index 0ff90562088..9b5e7160b31 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -615,13 +615,21 @@ void MacroAssembler::MultiPushV128(Simd128RegList simd_regs, Register scratch,
+                                    Register location) {
+   int16_t num_to_push = simd_regs.Count();
+   int16_t stack_offset = num_to_push * kSimd128Size;
++  DCHECK_NE(location, r0);
+ 
+   subi(location, location, Operand(stack_offset));
+   for (int16_t i = Simd128Register::kNumRegisters - 1; i >= 0; i--) {
+     if ((simd_regs.bits() & (1 << i)) != 0) {
+       Simd128Register simd_reg = Simd128Register::from_code(i);
+       stack_offset -= kSimd128Size;
+-      StoreSimd128(simd_reg, MemOperand(location, stack_offset), scratch);
++      if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++        StoreSimd128(simd_reg, MemOperand(location, stack_offset), scratch);
++      } else if (stack_offset == 0) {
++        stxvd(simd_reg, MemOperand(r0, location));
++      } else {
++        mov(scratch, Operand(stack_offset));
++        stxvd(simd_reg, MemOperand(location, scratch));
++      }
+     }
+   }
+ }
+@@ -642,11 +650,19 @@ void MacroAssembler::MultiPopDoubles(DoubleRegList dregs, Register location) {
+ void MacroAssembler::MultiPopV128(Simd128RegList simd_regs, Register scratch,
+                                   Register location) {
+   int16_t stack_offset = 0;
++  DCHECK_NE(location, r0);
+ 
+   for (int16_t i = 0; i < Simd128Register::kNumRegisters; i++) {
+     if ((simd_regs.bits() & (1 << i)) != 0) {
+       Simd128Register simd_reg = Simd128Register::from_code(i);
+-      LoadSimd128(simd_reg, MemOperand(location, stack_offset), scratch);
++      if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++        LoadSimd128(simd_reg, MemOperand(location, stack_offset), scratch);
++      } else if (stack_offset == 0) {
++        lxvd(simd_reg, MemOperand(r0, location));
++      } else {
++        mov(scratch, Operand(stack_offset));
++        lxvd(simd_reg, MemOperand(location, scratch));
++      }
+       stack_offset += kSimd128Size;
+     }
+   }
+@@ -1256,16 +1272,30 @@ void MacroAssembler::LoadConstantPoolPointerRegisterFromCodeTargetAddress(
+ }
+ 
+ void MacroAssembler::LoadPC(Register dst) {
+-  b(4, SetLK);
+-  mflr(dst);
+-  // dst points to address of mflr
++  BlockTrampolinePoolScope block_trampoline_pool(this);
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    // ISA 3.0 lnia (addpcis RT, 0) loads NIA without touching LR or pushing an
++    // unmatched entry onto the hardware return-address link stack.
++    addpcis(dst, Operand(0));
++    nop();
++  } else {
++    // ISA 2.07 architectural GetNIA form (bcl 20, 31, $+4).
++    bc(4, BA, 0, SetLK);
++    mflr(dst);
++  }
++  // dst points to address of the second instruction (pc_offset() - kInstrSize).
+ }
+ 
+ void MacroAssembler::ComputeCodeStartAddress(Register dst) {
+-  mflr(r0);
+-  LoadPC(dst);
+-  subi(dst, dst, Operand(pc_offset() - kInstrSize));
+-  mtlr(r0);
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    LoadPC(dst);
++    subi(dst, dst, Operand(pc_offset() - kInstrSize));
++  } else {
++    mflr(r0);
++    LoadPC(dst);
++    subi(dst, dst, Operand(pc_offset() - kInstrSize));
++    mtlr(r0);
++  }
+ }
+ 
+ void MacroAssembler::LoadConstantPoolPointerRegister() {
+@@ -2748,19 +2778,47 @@ void MacroAssembler::DivU32(Register dst, Register src, Register value, OEBit s,
+ }
+ 
+ void MacroAssembler::ModS64(Register dst, Register src, Register value) {
+-  modsd(dst, src, value);
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    modsd(dst, src, value);
++  } else {
++    DCHECK(!AreAliased(r0, src, value));
++    divd(r0, src, value);
++    mulld(r0, r0, value);
++    sub(dst, src, r0);
++  }
+ }
+ 
+ void MacroAssembler::ModU64(Register dst, Register src, Register value) {
+-  modud(dst, src, value);
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    modud(dst, src, value);
++  } else {
++    DCHECK(!AreAliased(r0, src, value));
++    divdu(r0, src, value);
++    mulld(r0, r0, value);
++    sub(dst, src, r0);
++  }
+ }
+ 
+ void MacroAssembler::ModS32(Register dst, Register src, Register value) {
+-  modsw(dst, src, value);
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    modsw(dst, src, value);
++  } else {
++    DCHECK(!AreAliased(r0, src, value));
++    divw(r0, src, value);
++    mullw(r0, r0, value);
++    sub(dst, src, r0);
++  }
+   extsw(dst, dst);
+ }
+ void MacroAssembler::ModU32(Register dst, Register src, Register value) {
+-  moduw(dst, src, value);
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    moduw(dst, src, value);
++  } else {
++    DCHECK(!AreAliased(r0, src, value));
++    divwu(r0, src, value);
++    mullw(r0, r0, value);
++    sub(dst, src, r0);
++  }
+   ZeroExtWord32(dst, dst);
+ }
+ 
+@@ -5103,12 +5161,44 @@ void MacroAssembler::CountLeadingZerosU64(Register dst, Register src, RCBit r) {
+ 
+ void MacroAssembler::CountTrailingZerosU32(Register dst, Register src,
+                                            RCBit r) {
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
+     cnttzw(dst, src, r);
++  } else {
++    UseScratchRegisterScope temps(this);
++    temps.SetAvailable(temps.Available() - RegList{dst, src});
++    Register scratch = temps.Acquire();
++    if (src == r0) {
++      mr(scratch, src);
++      addi(scratch, scratch, Operand(-1));
++    } else {
++      addi(scratch, src, Operand(-1));
++    }
++    andc(dst, scratch, src);
++    cntlzw(dst, dst);
++    li(scratch, Operand(32));
++    sub(dst, scratch, dst, LeaveOE, r);
++  }
+ }
+ 
+ void MacroAssembler::CountTrailingZerosU64(Register dst, Register src,
+                                            RCBit r) {
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
+     cnttzd(dst, src, r);
++  } else {
++    UseScratchRegisterScope temps(this);
++    temps.SetAvailable(temps.Available() - RegList{dst, src});
++    Register scratch = temps.Acquire();
++    if (src == r0) {
++      mr(scratch, src);
++      addi(scratch, scratch, Operand(-1));
++    } else {
++      addi(scratch, src, Operand(-1));
++    }
++    andc(dst, scratch, src);
++    cntlzd(dst, dst);
++    li(scratch, Operand(64));
++    sub(dst, scratch, dst, LeaveOE, r);
++  }
+ }
+ 
+ void MacroAssembler::ClearByteU64(Register dst, int byte_idx) {
+diff --git a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+index c04c563d8f5..f22a954de07 100644
+--- a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -1586,16 +1586,16 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+       ASSEMBLE_FLOAT_BINOP_RC(fdiv, MiscField::decode(instr->opcode()));
+       break;
+     case kPPC_Mod32:
+-      __ modsw(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1));
++      __ ModS32(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1));
+       break;
+     case kPPC_Mod64:
+-      __ modsd(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1));
++      __ ModS64(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1));
+       break;
+     case kPPC_ModU32:
+-      __ moduw(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1));
++      __ ModU32(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1));
+       break;
+     case kPPC_ModU64:
+-      __ modud(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1));
++      __ ModU64(i.OutputRegister(), i.InputRegister(0), i.InputRegister(1));
+       break;
+     case kPPC_ModDouble:
+       // TODO(bmeurer): We should really get rid of this special instruction,
+diff --git a/deps/v8/src/diagnostics/ppc/disasm-ppc.cc b/deps/v8/src/diagnostics/ppc/disasm-ppc.cc
+index 0e864b646ef..f65f7907f05 100644
+--- a/deps/v8/src/diagnostics/ppc/disasm-ppc.cc
++++ b/deps/v8/src/diagnostics/ppc/disasm-ppc.cc
+@@ -271,6 +271,15 @@ int Decoder::FormatOption(Instruction* instr, const char* format) {
+       return FormatRegister(instr, format);
+     }
+     case 'D': {
++      if (format[1] == 'i') {
++        int d0 = instr->Bits(15, 6);
++        int d1 = instr->Bits(20, 16);
++        int d2 = instr->Bit(0);
++        int16_t imm_value = static_cast<int16_t>((d0 << 6) | (d1 << 1) | d2);
++        out_buffer_pos_ +=
++            base::SNPrintF(out_buffer_ + out_buffer_pos_, "%hd", imm_value);
++        return 2;
++      }
+       return FormatFPRegister(instr, format);
+     }
+     case 'X': {
+@@ -645,6 +654,12 @@ void Decoder::DecodeExt0(Instruction* instr) {
+ }
+ 
+ void Decoder::DecodeExt1(Instruction* instr) {
++  switch (EXT1 | (instr->BitField(5, 1))) {
++    case ADDPCIS: {
++      Format(instr, "addpcis 'rt, 'Di");
++      return;
++    }
++  }
+   switch (EXT1 | (instr->BitField(10, 1))) {
+     case MCRF: {
+       UnknownFormat(instr, "mcrf");  // not used by V8

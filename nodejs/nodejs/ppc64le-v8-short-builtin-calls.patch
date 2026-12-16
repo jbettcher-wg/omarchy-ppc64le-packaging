@@ -1,0 +1,403 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 enable short PC-relative builtin and code-target calls in Node
+
+Portability optimization worth sending upstream (shared with chromium).
+
+Enables `v8_enable_short_builtin_calls` for `ppc64` in `configure.py` and sets
+`kMaxPCRelativeCodeRangeInMB = 32` (`kMinimumCodeRangeSize = 32 * MB`,
+`kMaximalCodeRangeSize = 128 * MB`), re-embedding V8's builtins into the
+contiguous CodeRange and emitting direct 1-instruction I-form `b`/`bl` (+/-32
+MiB) transfers for `NEAR_BUILTIN_ENTRY` and `RELATIVE_CODE_TARGET` relocations.
+ISA 2.07; identical on POWER8 and POWER9.
+
+diff --git a/configure.py b/configure.py
+index ecd325186ac..e3bccba84c4 100755
+--- a/configure.py
++++ b/configure.py
+@@ -2365,7 +2365,7 @@ def configure_v8(o, configs):
+   if flavor != 'linux' and options.v8_enable_hugepage:
+     raise Exception('--v8-enable-hugepage is supported only on linux.')
+   o['variables']['v8_enable_hugepage'] = 1 if options.v8_enable_hugepage else 0
+-  if options.v8_enable_short_builtin_calls or o['variables']['target_arch'] == 'x64':
++  if options.v8_enable_short_builtin_calls or o['variables']['target_arch'] in ('x64', 'ppc64'):
+     o['variables']['v8_enable_short_builtin_calls'] = 1
+   if options.v8_enable_snapshot_compression:
+     o['variables']['v8_enable_snapshot_compression'] = 1
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc-inl.h b/deps/v8/src/codegen/ppc/assembler-ppc-inl.h
+index c308eae8f9c..b3c0da77db0 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc-inl.h
++++ b/deps/v8/src/codegen/ppc/assembler-ppc-inl.h
+@@ -57,6 +57,8 @@ void WritableRelocInfo::apply(intptr_t delta) {
+     // Jump table entry
+     Address target = Memory<Address>(pc_);
+     jit_allocation_.WriteValue(pc_, target + delta);
++  } else if (IsRelativeCodeTarget(rmode_) || IsNearBuiltinEntry(rmode_)) {
++    Assembler::RelocateRelativeReference(rmode_, pc_, delta, &jit_allocation_);
+   } else {
+     // mov sequence
+     DCHECK(IsInternalReferenceEncoded(rmode_));
+@@ -83,7 +85,8 @@ Address RelocInfo::target_internal_reference_address() {
+ }
+ 
+ Address RelocInfo::target_address() {
+-  DCHECK(IsCodeTarget(rmode_) || IsWasmCall(rmode_) || IsWasmStubCall(rmode_));
++  DCHECK(IsCodeTargetMode(rmode_) || IsNearBuiltinEntry(rmode_) ||
++         IsWasmCall(rmode_) || IsWasmStubCall(rmode_));
+   return Assembler::target_address_at(pc_, constant_pool_);
+ }
+ 
+@@ -167,10 +170,12 @@ Handle<HeapObject> Assembler::compressed_embedded_object_handle_at(
+ }
+ 
+ DirectHandle<HeapObject> RelocInfo::target_object_handle(Assembler* origin) {
+-  DCHECK(IsCodeTarget(rmode_) || IsEmbeddedObjectMode(rmode_));
++  DCHECK(IsCodeTargetMode(rmode_) || IsEmbeddedObjectMode(rmode_));
+   if (IsCodeTarget(rmode_)) {
+     return Cast<HeapObject>(
+         origin->code_target_object_handle_at(pc_, constant_pool_));
++  } else if (IsRelativeCodeTarget(rmode_)) {
++    return Cast<HeapObject>(origin->relative_code_target_object_handle_at(pc_));
+   } else {
+     if (IsCompressedEmbeddedObject(rmode_)) {
+       return origin->compressed_embedded_object_handle_at(pc_, constant_pool_);
+@@ -224,7 +229,48 @@ JSDispatchHandle RelocInfo::js_dispatch_handle() {
+   return JSDispatchHandle(Assembler::uint32_constant_at(pc_, constant_pool_));
+ }
+ 
+-Builtin RelocInfo::target_builtin_at(Assembler* origin) { UNREACHABLE(); }
++Handle<Code> Assembler::relative_code_target_object_handle_at(
++    Address pc) const {
++  Instr instr = instr_at(pc);
++  DCHECK(((instr & kOpcodeMask) == BX) && ((instr & kAAMask) == 0));
++  int32_t code_target_index =
++      SIGN_EXT_IMM26(instr & (kImm26Mask & ~(kAAMask | kLKMask))) / kInstrSize;
++  return Cast<Code>(GetCodeTarget(code_target_index));
++}
++
++Builtin Assembler::target_builtin_at(Address pc) {
++  Instr instr = instr_at(pc);
++  DCHECK(((instr & kOpcodeMask) == BX) && ((instr & kAAMask) == 0));
++  int32_t offset = SIGN_EXT_IMM26(instr & (kImm26Mask & ~(kAAMask | kLKMask)));
++  int builtin_id = offset / kInstrSize;
++  DCHECK(Builtins::IsBuiltinId(builtin_id));
++  return static_cast<Builtin>(builtin_id);
++}
++
++void Assembler::RelocateRelativeReference(
++    RelocInfo::Mode rmode, Address pc, intptr_t pc_delta,
++    WritableJitAllocation* jit_allocation) {
++  DCHECK(RelocInfo::IsRelativeCodeTarget(rmode) ||
++         RelocInfo::IsNearBuiltinEntry(rmode));
++  Instr instr = instr_at(pc);
++  DCHECK(((instr & kOpcodeMask) == BX) && ((instr & kAAMask) == 0));
++  intptr_t offset =
++      SIGN_EXT_IMM26(instr & (kImm26Mask & ~(kAAMask | kLKMask))) - pc_delta;
++  CHECK(is_int26(offset) && (offset & (kAAMask | kLKMask)) == 0);
++  Instr new_instr =
++      (instr & ((~kImm26Mask) | kAAMask | kLKMask)) |
++      (static_cast<int32_t>(offset) & (kImm26Mask & ~(kAAMask | kLKMask)));
++  if (jit_allocation) {
++    jit_allocation->WriteValue<Instr>(pc, new_instr);
++  } else {
++    instr_at_put(pc, new_instr);
++  }
++}
++
++Builtin RelocInfo::target_builtin_at(Assembler* origin) {
++  DCHECK(IsNearBuiltinEntry(rmode_));
++  return Assembler::target_builtin_at(pc_);
++}
+ 
+ Address RelocInfo::target_off_heap_target() {
+   DCHECK(IsOffHeapTarget(rmode_));
+@@ -245,8 +291,15 @@ void Assembler::UntrackBranch() {
+   }
+ }
+ 
+-// Fetch the 32bit value from the FIXED_SEQUENCE lis/ori
++// Fetch the 32bit value from the FIXED_SEQUENCE lis/ori or 26-bit I-form b/bl
+ Address Assembler::target_address_at(Address pc, Address constant_pool) {
++  Instr instr1 = instr_at(pc);
++  if (((instr1 & kOpcodeMask) == BX) && ((instr1 & kAAMask) == 0)) {
++    int32_t offset =
++        SIGN_EXT_IMM26(instr1 & (kImm26Mask & ~(kAAMask | kLKMask)));
++    return pc + offset;
++  }
++
+   if (V8_EMBEDDED_CONSTANT_POOL_BOOL && constant_pool) {
+     ConstantPoolEntry::Access access;
+     if (IsConstantPoolLoadStart(pc, &access))
+@@ -254,7 +307,6 @@ Address Assembler::target_address_at(Address pc, Address constant_pool) {
+           pc, constant_pool, access, ConstantPoolEntry::INTPTR));
+   }
+ 
+-  Instr instr1 = instr_at(pc);
+   Instr instr2 = instr_at(pc + kInstrSize);
+   // Interpret 2 instructions generated by lis/ori
+   if (IsLis(instr1) && IsOri(instr2)) {
+@@ -286,12 +338,10 @@ bool Assembler::IsConstantPoolLoadStart(Address pc,
+   uint32_t opcode = instr & kOpcodeMask;
+   if (GetRA(instr) != kConstantPoolRegister) return false;
+   bool overflowed = (opcode == ADDIS);
+-#ifdef DEBUG
+   if (overflowed) {
+     opcode = instr_at(pc + kInstrSize) & kOpcodeMask;
+   }
+-  DCHECK(opcode == kLoadIntptrOpcode || opcode == LFD);
+-#endif
++  if (!(opcode == kLoadIntptrOpcode || opcode == LFD)) return false;
+   if (access) {
+     *access = (overflowed ? ConstantPoolEntry::OVERFLOWED
+                           : ConstantPoolEntry::REGULAR);
+@@ -399,11 +449,29 @@ void Assembler::deserialization_set_target_internal_reference_at(
+   }
+ }
+ 
+-// This code assumes the FIXED_SEQUENCE of lis/ori
++// This code assumes the FIXED_SEQUENCE of lis/ori or 26-bit I-form b/bl
+ void Assembler::set_target_address_at(Address pc, Address constant_pool,
+                                       Address target,
+                                       WritableJitAllocation* jit_allocation,
+                                       ICacheFlushMode icache_flush_mode) {
++  Instr instr1 = instr_at(pc);
++  if (((instr1 & kOpcodeMask) == BX) && ((instr1 & kAAMask) == 0)) {
++    intptr_t offset = static_cast<intptr_t>(target - pc);
++    CHECK(is_int26(offset) && (offset & (kAAMask | kLKMask)) == 0);
++    Instr new_instr =
++        (instr1 & ((~kImm26Mask) | kAAMask | kLKMask)) |
++        (static_cast<int32_t>(offset) & (kImm26Mask & ~(kAAMask | kLKMask)));
++    if (jit_allocation) {
++      jit_allocation->WriteValue<Instr>(pc, new_instr);
++    } else {
++      instr_at_put(pc, new_instr);
++    }
++    if (icache_flush_mode != SKIP_ICACHE_FLUSH) {
++      FlushInstructionCache(pc, kInstrSize);
++    }
++    return;
++  }
++
+   if (V8_EMBEDDED_CONSTANT_POOL_BOOL && constant_pool) {
+     ConstantPoolEntry::Access access;
+     if (IsConstantPoolLoadStart(pc, &access)) {
+@@ -420,7 +488,6 @@ void Assembler::set_target_address_at(Address pc, Address constant_pool,
+     }
+   }
+ 
+-  Instr instr1 = instr_at(pc);
+   Instr instr2 = instr_at(pc + kInstrSize);
+   // Interpret 2 instructions generated by lis/ori
+   if (IsLis(instr1) && IsOri(instr2)) {
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.cc b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+index f7f83dc5f0b..f712b4a4f13 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+@@ -155,6 +155,8 @@ Register ToRegister(int num) {
+ // Implementation of RelocInfo
+ 
+ const int RelocInfo::kApplyMask =
++    RelocInfo::ModeMask(RelocInfo::NEAR_BUILTIN_ENTRY) |
++    RelocInfo::ModeMask(RelocInfo::RELATIVE_CODE_TARGET) |
+     RelocInfo::ModeMask(RelocInfo::INTERNAL_REFERENCE) |
+     RelocInfo::ModeMask(RelocInfo::INTERNAL_REFERENCE_ENCODED);
+ 
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.h b/deps/v8/src/codegen/ppc/assembler-ppc.h
+index 827715838f3..05830ebeb61 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.h
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.h
+@@ -313,9 +313,18 @@ class Assembler : public AssemblerBase {
+ 
+   inline Handle<Object> code_target_object_handle_at(Address pc,
+                                                      Address constant_pool);
++  inline Handle<Code> relative_code_target_object_handle_at(Address pc) const;
++  inline static Builtin target_builtin_at(Address pc);
++  inline static void RelocateRelativeReference(
++      RelocInfo::Mode rmode, Address pc, intptr_t pc_delta,
++      WritableJitAllocation* jit_allocation);
+   inline Handle<HeapObject> compressed_embedded_object_handle_at(
+       Address pc, Address constant_pool);
+ 
++  // Distance between the instruction address of a direct bl call and the
++  // return address pushed to LR.
++  static constexpr int kCallTargetAddressOffset = 4;
++
+   // Get the size of the special target encoded at 'instruction_payload'.
+   inline static int deserialization_special_target_size(
+       Address instruction_payload);
+diff --git a/deps/v8/src/codegen/ppc/constants-ppc.h b/deps/v8/src/codegen/ppc/constants-ppc.h
+index 6d6d7324ecc..3594a5c7f6c 100644
+--- a/deps/v8/src/codegen/ppc/constants-ppc.h
++++ b/deps/v8/src/codegen/ppc/constants-ppc.h
+@@ -58,8 +58,8 @@
+ namespace v8 {
+ namespace internal {
+ 
+-// TODO(sigurds): Change this value once we use relative jumps.
+-constexpr size_t kMaxPCRelativeCodeRangeInMB = 0;
++// Unconditional I-form b/bl has a signed 26-bit byte displacement (+-32 MiB).
++constexpr size_t kMaxPCRelativeCodeRangeInMB = 32;
+ 
+ // Used to encode a boolean value when emitting 32 bit
+ // opcodes which will indicate the presence of function descriptors
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index 744c75f326d..3dd2352cc9d 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -317,8 +317,18 @@ void MacroAssembler::CallBuiltin(Builtin builtin, Condition cond) {
+       bind(&skip);
+       break;
+     }
+-    case BuiltinCallJumpMode::kPCRelative:
+-      UNREACHABLE();
++    case BuiltinCallJumpMode::kPCRelative: {
++      Label skip;
++      if (cond != al) b(NegateCondition(cond), &skip);
++      {
++        BlockTrampolinePoolScope block_trampoline_pool(this);
++        RecordRelocInfo(RelocInfo::NEAR_BUILTIN_ENTRY);
++        b(static_cast<int>(builtin) * kInstrSize, SetLK);
++        RecordPcForSafepoint();
++      }
++      bind(&skip);
++      break;
++    }
+     case BuiltinCallJumpMode::kIndirect: {
+       Label skip;
+       LoadU64(ip, EntryFromBuiltinAsOperand(builtin), r0);
+@@ -329,10 +339,17 @@ void MacroAssembler::CallBuiltin(Builtin builtin, Condition cond) {
+     }
+     case BuiltinCallJumpMode::kForMksnapshot: {
+       if (options().use_pc_relative_calls_and_jumps_for_mksnapshot) {
+-        Handle<Code> code = isolate()->builtins()->code_handle(builtin);
+-        int32_t code_target_index = AddCodeTarget(code);
+-        Call(static_cast<Address>(code_target_index), RelocInfo::CODE_TARGET,
+-             cond);
++        Label skip;
++        if (cond != al) b(NegateCondition(cond), &skip);
++        {
++          BlockTrampolinePoolScope block_trampoline_pool(this);
++          Handle<Code> code = isolate()->builtins()->code_handle(builtin);
++          int32_t code_target_index = AddCodeTarget(code);
++          RecordRelocInfo(RelocInfo::RELATIVE_CODE_TARGET);
++          b(code_target_index * kInstrSize, SetLK);
++          RecordPcForSafepoint();
++        }
++        bind(&skip);
+       } else {
+         Label skip;
+         LoadU64(ip, EntryFromBuiltinAsOperand(builtin), r0);
+@@ -360,8 +377,17 @@ void MacroAssembler::TailCallBuiltin(Builtin builtin, Condition cond,
+       bind(&skip);
+       break;
+     }
+-    case BuiltinCallJumpMode::kPCRelative:
+-      UNREACHABLE();
++    case BuiltinCallJumpMode::kPCRelative: {
++      Label skip;
++      if (cond != al) b(NegateCondition(cond), &skip, cr);
++      {
++        BlockTrampolinePoolScope block_trampoline_pool(this);
++        RecordRelocInfo(RelocInfo::NEAR_BUILTIN_ENTRY);
++        b(static_cast<int>(builtin) * kInstrSize, LeaveLK);
++      }
++      bind(&skip);
++      break;
++    }
+     case BuiltinCallJumpMode::kIndirect: {
+       Label skip;
+       LoadU64(ip, EntryFromBuiltinAsOperand(builtin), r0);
+@@ -372,10 +398,16 @@ void MacroAssembler::TailCallBuiltin(Builtin builtin, Condition cond,
+     }
+     case BuiltinCallJumpMode::kForMksnapshot: {
+       if (options().use_pc_relative_calls_and_jumps_for_mksnapshot) {
+-        Handle<Code> code = isolate()->builtins()->code_handle(builtin);
+-        int32_t code_target_index = AddCodeTarget(code);
+-        Jump(static_cast<intptr_t>(code_target_index), RelocInfo::CODE_TARGET,
+-             cond, cr);
++        Label skip;
++        if (cond != al) b(NegateCondition(cond), &skip, cr);
++        {
++          BlockTrampolinePoolScope block_trampoline_pool(this);
++          Handle<Code> code = isolate()->builtins()->code_handle(builtin);
++          int32_t code_target_index = AddCodeTarget(code);
++          RecordRelocInfo(RelocInfo::RELATIVE_CODE_TARGET);
++          b(code_target_index * kInstrSize, LeaveLK);
++        }
++        bind(&skip);
+       } else {
+         Label skip;
+         LoadU64(ip, EntryFromBuiltinAsOperand(builtin), r0);
+diff --git a/deps/v8/src/common/globals.h b/deps/v8/src/common/globals.h
+index 0e0cfcb30ea..9a986815383 100644
+--- a/deps/v8/src/common/globals.h
++++ b/deps/v8/src/common/globals.h
+@@ -495,7 +495,9 @@ constexpr intptr_t kIntptrSignBit =
+     static_cast<intptr_t>(uintptr_t{0x8000000000000000});
+ constexpr bool kPlatformRequiresCodeRange = true;
+ #if V8_HOST_ARCH_PPC64 && V8_TARGET_ARCH_PPC64 && V8_OS_LINUX
+-constexpr size_t kMaximalCodeRangeSize = 512 * MB;
++constexpr size_t kMaximalCodeRangeSize =
++    (COMPRESS_POINTERS_BOOL && !V8_EXTERNAL_CODE_SPACE_BOOL) ? 128 * MB
++                                                             : 512 * MB;
+ constexpr size_t kMinExpectedOSPageSize = 64 * KB;  // OS page on PPC Linux
+ #elif V8_TARGET_ARCH_ARM64 || V8_TARGET_ARCH_LOONG64 || V8_TARGET_ARCH_RISCV64
+ constexpr size_t kMaximalCodeRangeSize =
+@@ -511,7 +513,11 @@ constexpr size_t kMinExpectedOSPageSize = 4 * KB;  // OS page.
+ constexpr size_t kMaximalCodeRangeSize = 128 * MB;
+ constexpr size_t kMinExpectedOSPageSize = 4 * KB;  // OS page.
+ #endif
++#if V8_TARGET_ARCH_PPC64 && !V8_EXTERNAL_CODE_SPACE_BOOL
++constexpr size_t kMinimumCodeRangeSize = 32 * MB;
++#else
+ constexpr size_t kMinimumCodeRangeSize = 64 * MB;
++#endif
+ #if V8_OS_WIN
+ constexpr size_t kReservedCodeRangePages = 1;
+ #else
+@@ -787,7 +793,11 @@ constexpr size_t kContiguousReadOnlyReservationSize =
+ // Bound the worst case consumption of contiguous RO space across the various
+ // cages/regions.
+ static_assert(kMinimumTrustedRangeSize >= 512 * MB);
+-static_assert(!kPlatformRequiresCodeRange || kMinimumCodeRangeSize >= 64 * MB);
++static_assert(!kPlatformRequiresCodeRange ||
++              kMinimumCodeRangeSize >=
++                  ((V8_TARGET_ARCH_PPC64 && !V8_EXTERNAL_CODE_SPACE_BOOL)
++                       ? 32 * MB
++                       : 64 * MB));
+ 
+ // In this configuration we only allocate RO objects in the first
+ // `kContiguousReadOnlyReservationSize` of the shared data cage. We also create
+diff --git a/deps/v8/src/objects/code.cc b/deps/v8/src/objects/code.cc
+index a035b69aeb5..7d5d244599b 100644
+--- a/deps/v8/src/objects/code.cc
++++ b/deps/v8/src/objects/code.cc
+@@ -129,12 +129,13 @@ bool Code::IsIsolateIndependent(Isolate* isolate) {
+                  RelocInfo::ModeMask(RelocInfo::WASM_CALL) |
+                  RelocInfo::ModeMask(RelocInfo::WASM_STUB_CALL)));
+ 
+-#if defined(V8_TARGET_ARCH_PPC64) || defined(V8_TARGET_ARCH_MIPS64)
++#if defined(V8_TARGET_ARCH_MIPS64)
+   return RelocIterator(*this, kModeMask).done();
+ #elif defined(V8_TARGET_ARCH_X64) || defined(V8_TARGET_ARCH_ARM64) ||  \
+     defined(V8_TARGET_ARCH_ARM) || defined(V8_TARGET_ARCH_S390X) ||    \
+     defined(V8_TARGET_ARCH_IA32) || defined(V8_TARGET_ARCH_RISCV64) || \
+-    defined(V8_TARGET_ARCH_LOONG64) || defined(V8_TARGET_ARCH_RISCV32)
++    defined(V8_TARGET_ARCH_LOONG64) || defined(V8_TARGET_ARCH_RISCV32) || \
++    defined(V8_TARGET_ARCH_PPC64)
+   for (RelocIterator it(*this, kModeMask); !it.done(); it.next()) {
+     // On these platforms we emit relative builtin-to-builtin
+     // jumps for isolate independent builtins in the snapshot. They are later
+diff --git a/deps/v8/src/snapshot/embedded/embedded-data.cc b/deps/v8/src/snapshot/embedded/embedded-data.cc
+index 6323ee49825..f89a8f13abf 100644
+--- a/deps/v8/src/snapshot/embedded/embedded-data.cc
++++ b/deps/v8/src/snapshot/embedded/embedded-data.cc
+@@ -189,7 +189,8 @@ void FinalizeEmbeddedCodeTargets(Isolate* isolate, EmbeddedData* blob) {
+ #if defined(V8_TARGET_ARCH_X64) || defined(V8_TARGET_ARCH_ARM64) ||     \
+     defined(V8_TARGET_ARCH_ARM) || defined(V8_TARGET_ARCH_IA32) ||      \
+     defined(V8_TARGET_ARCH_S390X) || defined(V8_TARGET_ARCH_RISCV64) || \
+-    defined(V8_TARGET_ARCH_LOONG64) || defined(V8_TARGET_ARCH_RISCV32)
++    defined(V8_TARGET_ARCH_LOONG64) || defined(V8_TARGET_ARCH_RISCV32) || \
++    defined(V8_TARGET_ARCH_PPC64)
+     // On these platforms we emit relative builtin-to-builtin
+     // jumps for isolate independent builtins in the snapshot. This fixes up the
+     // relative jumps to the right offsets in the snapshot.

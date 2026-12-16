@@ -1,0 +1,44 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 handle >=16 Ki-char lookbehind offsets in RegExp CheckPosition
+
+Upstream bug fix worth sending upstream (shared with chromium/electron44).
+
+Two-byte lookbehind assertions >= 16,384 characters overflowed the signed 16-bit
+`addi` immediate in `RegExpMacroAssemblerPPC::CheckPosition`; route through
+`AddS64` so large offsets materialize cleanly. ISA 2.07; identical on both lanes.
+
+diff --git a/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc b/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc
+index 47f5799828b..03dcff50395 100644
+--- a/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc
++++ b/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc
+@@ -208,8 +208,8 @@ void RegExpMacroAssemblerPPC::CheckCharacterGT(base::uc16 limit,
+ 
+ void RegExpMacroAssemblerPPC::CheckAtStart(int cp_offset, Label* on_at_start) {
+   __ LoadU64(r4, MemOperand(frame_pointer(), kStringStartMinusOneOffset));
+-  __ addi(r3, current_input_offset(),
+-          Operand(-char_size() + cp_offset * char_size()));
++  __ AddS64(r3, current_input_offset(),
++            Operand(-char_size() + cp_offset * char_size()));
+   __ CmpS64(r3, r4);
+   BranchOrBacktrack(eq, on_at_start);
+ }
+@@ -217,8 +217,8 @@ void RegExpMacroAssemblerPPC::CheckAtStart(int cp_offset, Label* on_at_start) {
+ void RegExpMacroAssemblerPPC::CheckNotAtStart(int cp_offset,
+                                               Label* on_not_at_start) {
+   __ LoadU64(r4, MemOperand(frame_pointer(), kStringStartMinusOneOffset));
+-  __ addi(r3, current_input_offset(),
+-          Operand(-char_size() + cp_offset * char_size()));
++  __ AddS64(r3, current_input_offset(),
++            Operand(-char_size() + cp_offset * char_size()));
+   __ CmpS64(r3, r4);
+   BranchOrBacktrack(ne, on_not_at_start);
+ }
+@@ -1343,7 +1343,7 @@ void RegExpMacroAssemblerPPC::CheckPosition(int cp_offset,
+     BranchOrBacktrack(ge, on_outside_input);
+   } else {
+     __ LoadU64(r4, MemOperand(frame_pointer(), kStringStartMinusOneOffset));
+-    __ addi(r3, current_input_offset(), Operand(cp_offset * char_size()));
++    __ AddS64(r3, current_input_offset(), Operand(cp_offset * char_size()));
+     __ CmpS64(r3, r4);
+     BranchOrBacktrack(le, on_outside_input);
+   }

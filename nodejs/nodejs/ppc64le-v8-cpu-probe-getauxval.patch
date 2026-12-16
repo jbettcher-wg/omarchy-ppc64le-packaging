@@ -1,0 +1,113 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 probe CPU features via getauxval(AT_HWCAP2) and gate Wasm SIMD128 at runtime
+
+Portability fix worth sending upstream (shared with chromium/electron44).
+
+Queries `getauxval(AT_HWCAP2)` (`PPC_FEATURE2_ARCH_3_00` /
+`PPC_FEATURE2_ARCH_3_1`) and `AT_ICACHEBSIZE`/`AT_DCACHEBSIZE` instead of
+`fopen("/proc/self/auxv")`, teaches `CpuFeaturesImpliedByCompiler()` about
+`_ARCH_PWR9`/`_ARCH_PWR10`, and returns `CpuFeatures::IsSupported(PPC_9_PLUS)`
+from `SupportsWasmSimd128()` instead of crashing with `DCHECK` on POWER8.
+
+diff --git a/deps/v8/src/base/cpu.cc b/deps/v8/src/base/cpu.cc
+index 519fdba5c14..8966c8a3c3b 100644
+--- a/deps/v8/src/base/cpu.cc
++++ b/deps/v8/src/base/cpu.cc
+@@ -988,42 +988,37 @@ CPU::CPU()
+ 
+ #ifndef USE_SIMULATOR
+ #if V8_OS_LINUX
+-  // Read processor info from /proc/self/auxv.
+-  char* auxv_cpu_type = nullptr;
+-  FILE* fp = base::Fopen("/proc/self/auxv", "r");
+-  if (fp != nullptr) {
+-    Elf64_auxv_t entry;
+-    for (;;) {
+-      size_t n = fread(&entry, sizeof(entry), 1, fp);
+-      if (n == 0 || entry.a_type == AT_NULL) {
+-        break;
+-      }
+-      switch (entry.a_type) {
+-        case AT_PLATFORM:
+-          auxv_cpu_type = reinterpret_cast<char*>(entry.a_un.a_val);
+-          break;
+-        case AT_ICACHEBSIZE:
+-          icache_line_size_ = entry.a_un.a_val;
+-          break;
+-        case AT_DCACHEBSIZE:
+-          dcache_line_size_ = entry.a_un.a_val;
+-          break;
+-      }
+-    }
+-    base::Fclose(fp);
+-  }
++#ifndef PPC_FEATURE2_ARCH_2_07
++#define PPC_FEATURE2_ARCH_2_07 0x80000000
++#endif
++#ifndef PPC_FEATURE2_ARCH_3_00
++#define PPC_FEATURE2_ARCH_3_00 0x00800000
++#endif
++#ifndef PPC_FEATURE2_ARCH_3_1
++#define PPC_FEATURE2_ARCH_3_1 0x00040000
++#endif
++  // Query the in-process auxiliary vector via getauxval() rather than opening
++  // /proc/self/auxv, which fails inside chrooted or seccomp sandboxes and
++  // leaves V8 with zero detected CPU features.
++  const unsigned long hwcap2 = getauxval(AT_HWCAP2);
++  const char* auxv_cpu_type =
++      reinterpret_cast<const char*>(getauxval(AT_PLATFORM));
++  const unsigned long icache = getauxval(AT_ICACHEBSIZE);
++  const unsigned long dcache = getauxval(AT_DCACHEBSIZE);
++  if (icache != 0) icache_line_size_ = static_cast<int>(icache);
++  if (dcache != 0) dcache_line_size_ = static_cast<int>(dcache);
+ 
+   part_ = -1;
+-  if (auxv_cpu_type) {
+-    if (strcmp(auxv_cpu_type, "power11") == 0) {
++  if ((hwcap2 & PPC_FEATURE2_ARCH_3_1) != 0) {
++    if (auxv_cpu_type != nullptr && strcmp(auxv_cpu_type, "power11") == 0) {
+       part_ = kPPCPower11;
+-    } else if (strcmp(auxv_cpu_type, "power10") == 0) {
++    } else {
+       part_ = kPPCPower10;
+-    } else if (strcmp(auxv_cpu_type, "power9") == 0) {
+-      part_ = kPPCPower9;
+-    } else if (strcmp(auxv_cpu_type, "power8") == 0) {
+-      part_ = kPPCPower8;
+     }
++  } else if ((hwcap2 & PPC_FEATURE2_ARCH_3_00) != 0) {
++    part_ = kPPCPower9;
++  } else if ((hwcap2 & PPC_FEATURE2_ARCH_2_07) != 0) {
++    part_ = kPPCPower8;
+   }
+ 
+ #elif V8_OS_AIX
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.cc b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+index 81b1db4b4a2..f7f83dc5f0b 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+@@ -54,13 +54,22 @@ namespace internal {
+ // Get the CPU features enabled by the build.
+ static CpuFeatureSet CpuFeaturesImpliedByCompiler() {
+   CpuFeatureSet answer;
++#if defined(_ARCH_PWR10)
++  answer.Add(PPC_10_PLUS);
++  answer.Add(PPC_9_PLUS);
++  answer.Add(PPC_8_PLUS);
++#elif defined(_ARCH_PWR9)
++  answer.Add(PPC_9_PLUS);
++  answer.Add(PPC_8_PLUS);
++#elif defined(_ARCH_PWR8)
++  answer.Add(PPC_8_PLUS);
++#endif
+   return answer;
+ }
+ 
+ bool CpuFeatures::SupportsWasmSimd128() {
+ #if V8_ENABLE_WEBASSEMBLY
+-  DCHECK(CpuFeatures::IsSupported(PPC_9_PLUS));
+-  return true;
++  return CpuFeatures::IsSupported(PPC_9_PLUS);
+ #else
+   return false;
+ #endif  // V8_ENABLE_WEBASSEMBLY

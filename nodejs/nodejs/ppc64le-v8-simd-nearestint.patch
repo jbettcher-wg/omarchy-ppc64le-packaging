@@ -1,0 +1,177 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 implement Wasm SIMD F32x4NearestInt and F64x2NearestInt (xvrspic/xvrdpic)
+
+Upstream bug fix worth sending upstream (shared with chromium/electron44).
+
+Enabling `kFloat32RoundTiesEven` / `kFloat64RoundTiesEven` routes Wasm
+`f32x4.nearest` and `f64x2.nearest` onto `kPPC_F32x4NearestInt` and
+`kPPC_F64x2NearestInt`, which were previously unimplemented (`UNREACHABLE()`).
+Implements both via Power ISA 2.06/2.07 VSX `xvrspic` and `xvrdpic`.
+
+diff --git a/deps/v8/src/codegen/ppc/constants-ppc.h b/deps/v8/src/codegen/ppc/constants-ppc.h
+index 3cdcf5b2001..6d6d7324ecc 100644
+--- a/deps/v8/src/codegen/ppc/constants-ppc.h
++++ b/deps/v8/src/codegen/ppc/constants-ppc.h
+@@ -524,6 +524,9 @@ using Instr = uint32_t;
+   V(xvrdpiz, XVRDPIZ, 0xF0000364)                                            \
+   /* VSX Vector Round to Double-Precision Integer */                         \
+   V(xvrdpi, XVRDPI, 0xF0000324)                                              \
++  /* VSX Vector Round to Double-Precision Integer using Current rounding */  \
++  /* mode. Ties-to-even under the default FPSCR, like xsrdpic. */            \
++  V(xvrdpic, XVRDPIC, 0xF00003AC)                                            \
+   /* VSX Vector Round to Single-Precision Integer toward +Infinity */        \
+   V(xvrspip, XVRSPIP, 0xF00002A4)                                            \
+   /* VSX Vector Round to Single-Precision Integer toward -Infinity */        \
+@@ -532,6 +535,9 @@ using Instr = uint32_t;
+   V(xvrspiz, XVRSPIZ, 0xF0000264)                                            \
+   /* VSX Vector Round to Single-Precision Integer */                         \
+   V(xvrspi, XVRSPI, 0xF0000224)                                              \
++  /* VSX Vector Round to Single-Precision Integer using Current rounding */  \
++  /* mode. Ties-to-even under the default FPSCR, like xsrdpic. */            \
++  V(xvrspic, XVRSPIC, 0xF00002AC)                                            \
+   /* VSX Vector Convert Signed Fixed-Point Doubleword to Double-Precision */ \
+   V(xvcvsxddp, XVCVSXDDP, 0xF00007E0)                                        \
+   /* VSX Vector Convert Unsigned Fixed-Point Doubleword to Double- */        \
+@@ -650,12 +656,6 @@ using Instr = uint32_t;
+   V(xvnabsdp, XVNABSDP, 0xF00007A4)                                          \
+   /* VSX Vector Negative Absolute Value Single-Precision */                  \
+   V(xvnabssp, XVNABSSP, 0xF00006A4)                                          \
+-  /* VSX Vector Round to Double-Precision Integer using Current rounding */  \
+-  /* mode */                                                                 \
+-  V(xvrdpic, XVRDPIC, 0xF00003AC)                                            \
+-  /* VSX Vector Round to Single-Precision Integer using Current rounding */  \
+-  /* mode */                                                                 \
+-  V(xvrspic, XVRSPIC, 0xF00002AC)                                            \
+   /* VSX Vector Reciprocal Square Root Estimate Double-Precision */          \
+   V(xvrsqrtedp, XVRSQRTEDP, 0xF0000328)                                      \
+   /* VSX Vector Test for software Square Root Double-Precision */            \
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index 5a668dfc1dd..42ceda9a47e 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -3446,12 +3446,14 @@ SIMD_SHIFT_LIST(EMIT_SIMD_SHIFT)
+   V(F64x2Ceil, xvrdpip)              \
+   V(F64x2Floor, xvrdpim)             \
+   V(F64x2Trunc, xvrdpiz)             \
++  V(F64x2NearestInt, xvrdpic)        \
+   V(F32x4Abs, xvabssp)               \
+   V(F32x4Neg, xvnegsp)               \
+   V(F32x4Sqrt, xvsqrtsp)             \
+   V(F32x4Ceil, xvrspip)              \
+   V(F32x4Floor, xvrspim)             \
+   V(F32x4Trunc, xvrspiz)             \
++  V(F32x4NearestInt, xvrspic)        \
+   V(F32x4SConvertI32x4, xvcvsxwsp)   \
+   V(F32x4UConvertI32x4, xvcvuxwsp)   \
+   V(I64x2Neg, vnegd)                 \
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.h b/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
+index 37c12e02f4e..32f43b3e2c6 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
+@@ -1310,6 +1310,7 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
+   V(F64x2Ceil)              \
+   V(F64x2Floor)             \
+   V(F64x2Trunc)             \
++  V(F64x2NearestInt)        \
+   V(F64x2PromoteLowF32x4)   \
+   V(F32x4Abs)               \
+   V(F32x4Neg)               \
+@@ -1317,6 +1318,7 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
+   V(F32x4Ceil)              \
+   V(F32x4Floor)             \
+   V(F32x4Trunc)             \
++  V(F32x4NearestInt)        \
+   V(F32x4SConvertI32x4)     \
+   V(F32x4UConvertI32x4)     \
+   V(I64x2Neg)               \
+diff --git a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+index 885d0a11dc3..d489c31d3cc 100644
+--- a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -2446,6 +2446,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+   V(F64x2Ceil)              \
+   V(F64x2Floor)             \
+   V(F64x2Trunc)             \
++  V(F64x2NearestInt)        \
+   V(F64x2PromoteLowF32x4)   \
+   V(F32x4Abs)               \
+   V(F32x4Neg)               \
+@@ -2457,6 +2458,7 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+   V(F32x4Ceil)              \
+   V(F32x4Floor)             \
+   V(F32x4Trunc)             \
++  V(F32x4NearestInt)        \
+   V(F64x2ConvertLowI32x4S)  \
+   V(I64x2SConvertI32x4Low)  \
+   V(I64x2SConvertI32x4High) \
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-codes-ppc.h b/deps/v8/src/compiler/backend/ppc/instruction-codes-ppc.h
+index e75f75b2e99..edd7d3ed774 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-codes-ppc.h
++++ b/deps/v8/src/compiler/backend/ppc/instruction-codes-ppc.h
+@@ -209,6 +209,7 @@ namespace compiler {
+   V(PPC_F64x2Ceil)                   \
+   V(PPC_F64x2Floor)                  \
+   V(PPC_F64x2Trunc)                  \
++  V(PPC_F64x2NearestInt)             \
+   V(PPC_F64x2Pmin)                   \
+   V(PPC_F64x2Pmax)                   \
+   V(PPC_F64x2ConvertLowI32x4S)       \
+@@ -232,6 +233,7 @@ namespace compiler {
+   V(PPC_F32x4Ceil)                   \
+   V(PPC_F32x4Floor)                  \
+   V(PPC_F32x4Trunc)                  \
++  V(PPC_F32x4NearestInt)             \
+   V(PPC_F32x4Pmin)                   \
+   V(PPC_F32x4Pmax)                   \
+   V(PPC_F32x4Qfma)                   \
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-scheduler-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-scheduler-ppc.cc
+index 240087ca0e7..f15b6b61379 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-scheduler-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-scheduler-ppc.cc
+@@ -134,6 +134,7 @@ int InstructionScheduler::GetTargetInstructionFlags(
+     case kPPC_F64x2Ceil:
+     case kPPC_F64x2Floor:
+     case kPPC_F64x2Trunc:
++    case kPPC_F64x2NearestInt:
+     case kPPC_F64x2Pmin:
+     case kPPC_F64x2Pmax:
+     case kPPC_F64x2ConvertLowI32x4S:
+@@ -159,6 +160,7 @@ int InstructionScheduler::GetTargetInstructionFlags(
+     case kPPC_F32x4Ceil:
+     case kPPC_F32x4Floor:
+     case kPPC_F32x4Trunc:
++    case kPPC_F32x4NearestInt:
+     case kPPC_F32x4Pmin:
+     case kPPC_F32x4Pmax:
+     case kPPC_F32x4DemoteF64x2Zero:
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+index b65a3858f35..4a9f387ccd0 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+@@ -2542,6 +2542,7 @@ void InstructionSelector::VisitInt64AbsWithOverflow(OpIndex node) {
+   V(F64x2Ceil)                 \
+   V(F64x2Floor)                \
+   V(F64x2Trunc)                \
++  V(F64x2NearestInt)           \
+   V(F64x2ConvertLowI32x4S)     \
+   V(F64x2ConvertLowI32x4U)     \
+   V(F64x2PromoteLowF32x4)      \
+@@ -2553,6 +2554,7 @@ void InstructionSelector::VisitInt64AbsWithOverflow(OpIndex node) {
+   V(F32x4Ceil)                 \
+   V(F32x4Floor)                \
+   V(F32x4Trunc)                \
++  V(F32x4NearestInt)           \
+   V(F32x4DemoteF64x2Zero)      \
+   V(I64x2Abs)                  \
+   V(I64x2Neg)                  \
+@@ -2992,10 +2994,6 @@ void InstructionSelector::VisitFloat64RoundTiesEven(OpIndex node) {
+   VisitRR(this, kPPC_RoundDoubleTiesEven, node);
+ }
+ 
+-void InstructionSelector::VisitF64x2NearestInt(OpIndex node) { UNREACHABLE(); }
+-
+-void InstructionSelector::VisitF32x4NearestInt(OpIndex node) { UNREACHABLE(); }
+-
+ MachineOperatorBuilder::Flags
+ InstructionSelector::SupportedMachineOperatorFlags() {
+   return MachineOperatorBuilder::kFloat32RoundDown |

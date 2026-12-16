@@ -1,0 +1,403 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 fuse JSDispatchTable/ExternalPointer rlwinm shifts and streamline InvokeFunctionCode
+
+Portability optimization worth sending upstream (shared with chromium).
+
+Fuses `(handle >> 8) << 4` in `JSDispatchTable` and `ExternalPointer` table
+lookups into single-cycle `rlwinm(off, handle, 28, 4, 27)`, loads formal
+parameter count directly from the already-addressed `JSDispatchTable` entry
+across `InvokeFunction*` call sites (preserving the explicit
+`expected_parameter_count` overload for `RestartFrameTrampoline`'s
+`kDontAdaptArgumentsSentinel`), and moves `InvokeFunctionCode` debug-hook and
+underapplication paths out of line. ISA 2.07; identical on POWER8 and POWER9.
+
+diff --git a/deps/v8/src/builtins/ppc/builtins-ppc.cc b/deps/v8/src/builtins/ppc/builtins-ppc.cc
+index a973be6707a..0615766e6b2 100644
+--- a/deps/v8/src/builtins/ppc/builtins-ppc.cc
++++ b/deps/v8/src/builtins/ppc/builtins-ppc.cc
+@@ -2666,8 +2666,6 @@ void Builtins::Generate_CallFunction(MacroAssembler* masm,
+         __ Pop(r3, r4);
+         __ SmiUntag(r3);
+       }
+-      __ LoadTaggedField(
+-          r5, FieldMemOperand(r4, JSFunction::kSharedFunctionInfoOffset), r0);
+       __ bind(&convert_receiver);
+     }
+     __ StoreReceiver(r6);
+@@ -2677,13 +2675,10 @@ void Builtins::Generate_CallFunction(MacroAssembler* masm,
+   // ----------- S t a t e -------------
+   //  -- r3 : the number of arguments
+   //  -- r4 : the function to call (checked to be a JSFunction)
+-  //  -- r5 : the shared function info.
+   //  -- cp : the function context.
+   // -----------------------------------
+ 
+-  __ LoadU16(
+-      r5, FieldMemOperand(r5, SharedFunctionInfo::kFormalParameterCountOffset));
+-  __ InvokeFunctionCode(r4, no_reg, r5, r3, InvokeType::kJump);
++  __ InvokeFunctionCode(r4, no_reg, no_reg, r3, InvokeType::kJump);
+ }
+ 
+ namespace {
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index 3dd2352cc9d..a3efaf32323 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -1461,117 +1461,6 @@ void MacroAssembler::StackOverflowCheck(Register num_args, Register scratch,
+   ble(stack_overflow);  // Signed comparison.
+ }
+ 
+-void MacroAssembler::InvokePrologue(Register expected_parameter_count,
+-                                    Register actual_parameter_count,
+-                                    InvokeType type) {
+-  Label regular_invoke;
+-
+-  //  r3: actual arguments count
+-  //  r4: function (passed through to callee)
+-  //  r5: expected arguments count
+-
+-  DCHECK_EQ(actual_parameter_count, r3);
+-  DCHECK_EQ(expected_parameter_count, r5);
+-
+-  // If overapplication or if the actual argument count is equal to the
+-  // formal parameter count, no need to push extra undefined values.
+-  sub(expected_parameter_count, expected_parameter_count,
+-      actual_parameter_count, LeaveOE, SetRC);
+-  ble(&regular_invoke, cr0);
+-
+-  Label stack_overflow;
+-  Register scratch = r7;
+-  StackOverflowCheck(expected_parameter_count, scratch, &stack_overflow);
+-
+-  // Underapplication. Move the arguments already in the stack, including the
+-  // receiver and the return address.
+-  {
+-    Label copy, skip;
+-    Register src = r9, dest = r8;
+-    addi(src, sp, Operand(-kSystemPointerSize));
+-    ShiftLeftU64(r0, expected_parameter_count, Operand(kSystemPointerSizeLog2));
+-    sub(sp, sp, r0);
+-    // Update stack pointer.
+-    addi(dest, sp, Operand(-kSystemPointerSize));
+-    mr(r0, actual_parameter_count);
+-    cmpi(r0, Operand::Zero());
+-    ble(&skip);
+-    mtctr(r0);
+-
+-    bind(&copy);
+-    LoadU64WithUpdate(r0, MemOperand(src, kSystemPointerSize));
+-    StoreU64WithUpdate(r0, MemOperand(dest, kSystemPointerSize));
+-    bdnz(&copy);
+-    bind(&skip);
+-  }
+-
+-  // Fill remaining expected arguments with undefined values.
+-  LoadRoot(scratch, RootIndex::kUndefinedValue);
+-  {
+-    mtctr(expected_parameter_count);
+-
+-    Label loop;
+-    bind(&loop);
+-    StoreU64WithUpdate(scratch, MemOperand(r8, kSystemPointerSize));
+-    bdnz(&loop);
+-  }
+-  b(&regular_invoke);
+-
+-  bind(&stack_overflow);
+-  {
+-    FrameScope frame(
+-        this, has_frame() ? StackFrame::NO_FRAME_TYPE : StackFrame::INTERNAL);
+-    CallRuntime(Runtime::kThrowStackOverflow);
+-    bkpt(0);
+-  }
+-
+-  bind(&regular_invoke);
+-}
+-
+-void MacroAssembler::CheckDebugHook(Register fun, Register new_target,
+-                                    Register expected_parameter_count,
+-                                    Register actual_parameter_count) {
+-  Label skip_hook;
+-
+-  ExternalReference debug_hook_active =
+-      ExternalReference::debug_hook_on_function_call_address(isolate());
+-  Move(r7, debug_hook_active);
+-  LoadU8(r7, MemOperand(r7), r0);
+-  extsb(r7, r7);
+-  CmpSmiLiteral(r7, Smi::zero(), r0);
+-  beq(&skip_hook);
+-
+-  {
+-    // Load receiver to pass it later to DebugOnFunctionCall hook.
+-    LoadReceiver(r7);
+-    FrameScope frame(
+-        this, has_frame() ? StackFrame::NO_FRAME_TYPE : StackFrame::INTERNAL);
+-
+-    SmiTag(expected_parameter_count);
+-    Push(expected_parameter_count);
+-
+-    SmiTag(actual_parameter_count);
+-    Push(actual_parameter_count);
+-
+-    if (new_target.is_valid()) {
+-      Push(new_target);
+-    }
+-    Push(fun, fun, r7);
+-    CallRuntime(Runtime::kDebugOnFunctionCall);
+-    Pop(fun);
+-    if (new_target.is_valid()) {
+-      Pop(new_target);
+-    }
+-
+-    Pop(actual_parameter_count);
+-    SmiUntag(actual_parameter_count);
+-
+-    Pop(expected_parameter_count);
+-    SmiUntag(expected_parameter_count);
+-  }
+-  bind(&skip_hook);
+-}
+-
+ void MacroAssembler::InvokeFunctionCode(Register function, Register new_target,
+                                         Register expected_parameter_count,
+                                         Register actual_parameter_count,
+@@ -1579,30 +1468,123 @@ void MacroAssembler::InvokeFunctionCode(Register function, Register new_target,
+   // You can't call a function without a valid frame.
+   DCHECK_IMPLIES(type == InvokeType::kCall, has_frame());
+   DCHECK_EQ(function, r4);
++  DCHECK_EQ(actual_parameter_count, r3);
+   DCHECK_IMPLIES(new_target.is_valid(), new_target == r6);
++  DCHECK_IMPLIES(expected_parameter_count.is_valid(),
++                 expected_parameter_count == r5);
+ 
+-  // On function call, call into the debugger if necessary.
+-  CheckDebugHook(function, new_target, expected_parameter_count,
+-                 actual_parameter_count);
++  Label debug_hook, continue_after_hook, underapplication, regular_invoke, done;
++
++  // Check debug hook flag via kRootRegister and keep runtime hook out of line
++  // so the common JS call path takes zero branches.
++  ExternalReference debug_hook_active =
++      ExternalReference::debug_hook_on_function_call_address(isolate());
++  LoadU8(r7, ExternalReferenceAsOperand(debug_hook_active, r7));
++  cmpi(r7, Operand::Zero());
++  bne(&debug_hook);
++  bind(&continue_after_hook);
+ 
+-  // Clear the new.target register if not given.
+   if (!new_target.is_valid()) {
+     LoadRoot(r6, RootIndex::kUndefinedValue);
+   }
+ 
+-  InvokePrologue(expected_parameter_count, actual_parameter_count, type);
+-  // We call indirectly through the code field in the function to
+-  // allow recompilation to take effect without changing any of the
+-  // call sites.
+-  constexpr int unused_argument_count = 0;
++  static_assert(kJavaScriptCallCodeStartRegister == r5);
++  LoadU32(r8, FieldMemOperand(function, JSFunction::kDispatchHandleOffset));
++  if (expected_parameter_count.is_valid()) {
++    sub(r7, expected_parameter_count, actual_parameter_count, LeaveOE, SetRC);
++    LoadEntrypointFromJSDispatchTable(kJavaScriptCallCodeStartRegister, r8, ip);
++  } else {
++    LoadEntrypointAndParameterCountFromJSDispatchTable(
++        kJavaScriptCallCodeStartRegister, r7, r8, ip);
++    sub(r7, r7, actual_parameter_count, LeaveOE, SetRC);
++  }
++  bgt(&underapplication, cr0);
++  bind(&regular_invoke);
++
+   switch (type) {
+     case InvokeType::kCall:
+-      CallJSFunction(function, unused_argument_count);
++      Call(kJavaScriptCallCodeStartRegister);
++      b(&done);
+       break;
+     case InvokeType::kJump:
+-      JumpJSFunction(function, r0);
++      Jump(kJavaScriptCallCodeStartRegister);
+       break;
+   }
++
++  // Deferred underapplication path: r7 = extra_count (> 0), r5 (code start),
++  // r4 (function), r6 (new_target), r3 (actual_argc), and cp are all live.
++  bind(&underapplication);
++  {
++    Label stack_overflow, copy, skip, loop;
++    Register src = r9, dest = r8, scratch = r10;
++    StackOverflowCheck(r7, scratch, &stack_overflow);
++
++    addi(src, sp, Operand(-kSystemPointerSize));
++    ShiftLeftU64(scratch, r7, Operand(kSystemPointerSizeLog2));
++    sub(sp, sp, scratch);
++    addi(dest, sp, Operand(-kSystemPointerSize));
++    cmpi(actual_parameter_count, Operand::Zero());
++    ble(&skip);
++    mtctr(actual_parameter_count);
++
++    bind(&copy);
++    LoadU64WithUpdate(scratch, MemOperand(src, kSystemPointerSize));
++    StoreU64WithUpdate(scratch, MemOperand(dest, kSystemPointerSize));
++    bdnz(&copy);
++    bind(&skip);
++
++    LoadRoot(scratch, RootIndex::kUndefinedValue);
++    mtctr(r7);
++    bind(&loop);
++    StoreU64WithUpdate(scratch, MemOperand(dest, kSystemPointerSize));
++    bdnz(&loop);
++    b(&regular_invoke);
++
++    bind(&stack_overflow);
++    {
++      FrameScope frame(
++          this, has_frame() ? StackFrame::NO_FRAME_TYPE : StackFrame::INTERNAL);
++      CallRuntime(Runtime::kThrowStackOverflow);
++      bkpt(0);
++    }
++  }
++
++  // Deferred debug hook path.
++  bind(&debug_hook);
++  {
++    LoadReceiver(r7);
++    FrameScope frame(
++        this, has_frame() ? StackFrame::NO_FRAME_TYPE : StackFrame::INTERNAL);
++
++    if (expected_parameter_count.is_valid()) {
++      SmiTag(expected_parameter_count);
++      Push(expected_parameter_count);
++    }
++
++    SmiTag(actual_parameter_count);
++    Push(actual_parameter_count);
++
++    if (new_target.is_valid()) {
++      Push(new_target);
++    }
++    Push(function, function, r7);
++    CallRuntime(Runtime::kDebugOnFunctionCall);
++    Pop(function);
++    if (new_target.is_valid()) {
++      Pop(new_target);
++    }
++
++    Pop(actual_parameter_count);
++    SmiUntag(actual_parameter_count);
++
++    if (expected_parameter_count.is_valid()) {
++      Pop(expected_parameter_count);
++      SmiUntag(expected_parameter_count);
++    }
++    b(&continue_after_hook);
++  }
++
++  bind(&done);
+ }
+ 
+ void MacroAssembler::InvokeFunctionWithNewTarget(
+@@ -1614,18 +1596,9 @@ void MacroAssembler::InvokeFunctionWithNewTarget(
+   // Contract with called JS functions requires that function is passed in r4.
+   DCHECK_EQ(fun, r4);
+ 
+-  Register expected_reg = r5;
+-  Register temp_reg = r7;
+-
+-  LoadTaggedField(
+-      temp_reg, FieldMemOperand(r4, JSFunction::kSharedFunctionInfoOffset), r0);
+   LoadTaggedField(cp, FieldMemOperand(r4, JSFunction::kContextOffset), r0);
+-  LoadU16(expected_reg,
+-          FieldMemOperand(temp_reg,
+-                          SharedFunctionInfo::kFormalParameterCountOffset));
+ 
+-  InvokeFunctionCode(fun, new_target, expected_reg, actual_parameter_count,
+-                     type);
++  InvokeFunctionCode(fun, new_target, no_reg, actual_parameter_count, type);
+ }
+ 
+ void MacroAssembler::InvokeFunction(Register function,
+@@ -4877,12 +4850,37 @@ void MacroAssembler::LoadEntrypointFromJSDispatchTable(Register destination,
+ 
+   Register index = destination;
+   CHECK(root_array_available());
++  static_assert(kJSDispatchHandleShift >= kJSDispatchTableEntrySizeLog2);
++  static_assert(JSDispatchEntry::kEntrypointOffset == 0);
++  constexpr int kShift =
++      kJSDispatchHandleShift - kJSDispatchTableEntrySizeLog2;
+   LoadU64(scratch,
+           ExternalReferenceAsOperand(IsolateFieldId::kJSDispatchTable));
+-  ShiftRightU64(index, dispatch_handle, Operand(kJSDispatchHandleShift));
+-  ShiftLeftU64(index, index, Operand(kJSDispatchTableEntrySizeLog2));
+-  AddS64(scratch, scratch, index);
+-  LoadU64(destination, MemOperand(scratch, JSDispatchEntry::kEntrypointOffset));
++  rlwinm(index, dispatch_handle, (32 - kShift) & 31, kShift,
++         31 - kJSDispatchTableEntrySizeLog2);
++  LoadU64(destination, MemOperand(scratch, index));
++}
++
++void MacroAssembler::LoadEntrypointAndParameterCountFromJSDispatchTable(
++    Register entrypoint, Register parameter_count, Register dispatch_handle,
++    Register scratch) {
++  DCHECK(!AreAliased(entrypoint, parameter_count, dispatch_handle, scratch));
++  ASM_CODE_COMMENT(this);
++
++  Register index = parameter_count;
++  CHECK(root_array_available());
++  static_assert(kJSDispatchHandleShift >= kJSDispatchTableEntrySizeLog2);
++  static_assert(JSDispatchEntry::kParameterCountMask == 0xffff);
++  constexpr int kShift =
++      kJSDispatchHandleShift - kJSDispatchTableEntrySizeLog2;
++  LoadU64(scratch,
++          ExternalReferenceAsOperand(IsolateFieldId::kJSDispatchTable));
++  rlwinm(index, dispatch_handle, (32 - kShift) & 31, kShift,
++         31 - kJSDispatchTableEntrySizeLog2);
++  add(scratch, scratch, index);
++  LoadU64(entrypoint, MemOperand(scratch, JSDispatchEntry::kEntrypointOffset));
++  LoadU16(parameter_count,
++          MemOperand(scratch, JSDispatchEntry::kParameterCountOffset));
+ }
+ 
+ 
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.h b/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
+index f83f04b1f90..3be221be4c3 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.h
+@@ -746,6 +746,9 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
+   void LoadEntrypointFromJSDispatchTable(Register destination,
+                                          Register dispatch_handle,
+                                          Register scratch);
++  void LoadEntrypointAndParameterCountFromJSDispatchTable(
++      Register entrypoint, Register parameter_count, Register dispatch_handle,
++      Register scratch);
+ 
+   // Load the code entry point from the Code object.
+   void LoadCodeInstructionStart(Register destination, Register code_object,
+@@ -1614,15 +1617,12 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
+   // is trashed.
+ 
+   // Invoke the JavaScript function code by either calling or jumping.
++  // If expected_parameter_count == no_reg, formal parameter count is loaded
++  // directly from the JSDispatchTable entry alongside the entrypoint.
+   void InvokeFunctionCode(Register function, Register new_target,
+                           Register expected_parameter_count,
+                           Register actual_parameter_count, InvokeType type);
+ 
+-  // On function call, call into the debugger if necessary.
+-  void CheckDebugHook(Register fun, Register new_target,
+-                      Register expected_parameter_count,
+-                      Register actual_parameter_count);
+-
+   // Invoke the JavaScript function in the given register. Changes the
+   // current context to the context in the function before invoking.
+   void InvokeFunctionWithNewTarget(Register function, Register new_target,
+@@ -1863,10 +1863,6 @@ class V8_EXPORT_PRIVATE MacroAssembler : public MacroAssemblerBase {
+   int CalculateStackPassedWords(int num_reg_arguments,
+                                 int num_double_arguments);
+ 
+-  // Helper functions for generating invokes.
+-  void InvokePrologue(Register expected_parameter_count,
+-                      Register actual_parameter_count, InvokeType type);
+-
+   DISALLOW_IMPLICIT_CONSTRUCTORS(MacroAssembler);
+ };
+ 

@@ -1,0 +1,31 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 do not allocate ELFv2 nonvolatile vector registers v20-v31
+
+Upstream ABI bug fix worth sending upstream (shared with chromium/electron44).
+
+ELFv2 makes `v20-v31` callee-saved across all 128 bits, whereas V8's `JSEntry`
+trampolines only save `r14-r31` and `f14-f31` (low 64 bits of VSR 14..31, zero
+bits of VR `v20-v31` = VSR 52..63). Exclude `v20-v31` from
+`ALLOCATABLE_SIMD128_REGISTERS` so TurboFan Wasm SIMD never clobbers host C++
+callee-saved vector state. ISA-neutral.
+
+diff --git a/deps/v8/src/codegen/ppc/register-ppc.h b/deps/v8/src/codegen/ppc/register-ppc.h
+index 44f0bf9eede..c976873d7ae 100644
+--- a/deps/v8/src/codegen/ppc/register-ppc.h
++++ b/deps/v8/src/codegen/ppc/register-ppc.h
+@@ -64,11 +64,13 @@ namespace internal {
+   V(v16) V(v17) V(v18) V(v19) V(v20) V(v21) V(v22) V(v23) \
+   V(v24) V(v25) V(v26) V(v27) V(v28) V(v29) V(v30) V(v31)
+ 
++// v20-v31 are nonvolatile in the PPC64 ABIs, and JSEntry and the other C++
++// entries into generated code save only r14-r31 and d14-d31, so v20-v31 must
++// stay out of this list.
+ #define ALLOCATABLE_SIMD128_REGISTERS(V)                  \
+   V(v0)  V(v1)  V(v2)  V(v3)  V(v4)  V(v5)  V(v6)  V(v7)  \
+   V(v8)  V(v9)  V(v10) V(v11) V(v12)                      \
+-  V(v16) V(v17) V(v18) V(v19) V(v20) V(v21) V(v22) V(v23) \
+-  V(v24) V(v25) V(v26) V(v27) V(v28) V(v29) V(v30) V(v31)
++  V(v16) V(v17) V(v18) V(v19)
+ 
+ #define C_REGISTERS(V)                                            \
+   V(cr0)  V(cr1)  V(cr2)  V(cr3)  V(cr4)  V(cr5)  V(cr6)  V(cr7)  \

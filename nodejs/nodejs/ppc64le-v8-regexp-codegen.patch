@@ -1,0 +1,300 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 optimize Irregexp character loads, immediate masks, and shared backtrack stub
+
+Portability fix and optimization worth sending upstream (shared with chromium/electron44).
+
+Excludes `kRegExpCalleeSaved` (`r25..r31`) from `UseScratchRegisterScope`
+inside Irregexp codegen, shares a single out-of-line `EmitBacktrack` stub, uses
+indexed `lbzx`/`lhzx`/`lwzx` for `LoadCurrentCharacterUnchecked`, immediate
+`andi.`/`subi` for character mask/range checks, and runtime-gated `mtvsrdd` /
+`cnttzd` fast paths on POWER9+ with ISA 2.07 fallbacks on POWER8.
+
+diff --git a/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc b/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc
+index df0794eadd2..86d245ca65d 100644
+--- a/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc
++++ b/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.cc
+@@ -117,6 +117,9 @@ RegExpMacroAssemblerPPC::RegExpMacroAssemblerPPC(Isolate* isolate, Zone* zone,
+       internal_failure_label_() {
+   DCHECK_EQ(0, registers_to_save % 2);
+ 
++  // DefaultTmpList() contains {ip, r25, r26, r11}; r25 and r26 (code_pointer)
++  // belong to kRegExpCalleeSaved and must never be handed out as scratches.
++  masm_->GetScratchRegisterList()->clear(kRegExpCalleeSaved);
+ 
+   __ b(&entry_label_);  // We'll write the entry code later.
+   // If the code gets too big or corrupted, an internal exception will be
+@@ -158,14 +161,22 @@ void RegExpMacroAssemblerPPC::AdvanceRegister(int reg, int by) {
+   DCHECK_GT(num_registers_, reg);
+   if (by != 0) {
+     __ LoadU64(r3, register_location(reg), r0);
+-    __ mov(r0, Operand(by));
+-    __ add(r3, r3, r0);
++    if (is_int16(by)) {
++      __ addi(r3, r3, Operand(by));
++    } else {
++      __ mov(r0, Operand(by));
++      __ add(r3, r3, r0);
++    }
+     __ StoreU64(r3, register_location(reg), r0);
+   }
+ }
+ 
+ 
+ void RegExpMacroAssemblerPPC::Backtrack() {
++  __ b(&backtrack_label_);
++}
++
++void RegExpMacroAssemblerPPC::EmitBacktrack() {
+   CheckPreemption();
+   if (has_backtrack_limit()) {
+     Label next;
+@@ -458,12 +469,19 @@ void RegExpMacroAssemblerPPC::CheckNotCharacter(unsigned c,
+ 
+ void RegExpMacroAssemblerPPC::CheckCharacterAfterAnd(uint32_t c, uint32_t mask,
+                                                      Label* on_equal) {
+-  __ mov(r0, Operand(mask));
+-  if (c == 0) {
+-    __ and_(r3, current_character(), r0, SetRC);
++  if (is_uint16(mask)) {
++    __ andi(r3, current_character(), Operand(mask));
++    if (c != 0) {
++      __ CmpU64(r3, Operand(c), r0, cr0);
++    }
+   } else {
+-    __ and_(r3, current_character(), r0);
+-    __ CmpU64(r3, Operand(c), r0, cr0);
++    __ mov(r0, Operand(mask));
++    if (c == 0) {
++      __ and_(r3, current_character(), r0, SetRC);
++    } else {
++      __ and_(r3, current_character(), r0);
++      __ CmpU64(r3, Operand(c), r0, cr0);
++    }
+   }
+   BranchOrBacktrack(eq, on_equal, cr0);
+ }
+@@ -472,12 +490,19 @@ void RegExpMacroAssemblerPPC::CheckCharacterAfterAnd(uint32_t c, uint32_t mask,
+ void RegExpMacroAssemblerPPC::CheckNotCharacterAfterAnd(unsigned c,
+                                                         unsigned mask,
+                                                         Label* on_not_equal) {
+-  __ mov(r0, Operand(mask));
+-  if (c == 0) {
+-    __ and_(r3, current_character(), r0, SetRC);
++  if (is_uint16(mask)) {
++    __ andi(r3, current_character(), Operand(mask));
++    if (c != 0) {
++      __ CmpU64(r3, Operand(c), r0, cr0);
++    }
+   } else {
+-    __ and_(r3, current_character(), r0);
+-    __ CmpU64(r3, Operand(c), r0, cr0);
++    __ mov(r0, Operand(mask));
++    if (c == 0) {
++      __ and_(r3, current_character(), r0, SetRC);
++    } else {
++      __ and_(r3, current_character(), r0);
++      __ CmpU64(r3, Operand(c), r0, cr0);
++    }
+   }
+   BranchOrBacktrack(ne, on_not_equal, cr0);
+ }
+@@ -485,18 +510,28 @@ void RegExpMacroAssemblerPPC::CheckNotCharacterAfterAnd(unsigned c,
+ void RegExpMacroAssemblerPPC::CheckNotCharacterAfterMinusAnd(
+     base::uc16 c, base::uc16 minus, base::uc16 mask, Label* on_not_equal) {
+   DCHECK_GT(String::kMaxUtf16CodeUnit, minus);
+-  __ subi(r3, current_character(), Operand(minus));
+-  __ mov(r0, Operand(mask));
+-  __ and_(r3, r3, r0);
+-  __ CmpU64(r3, Operand(c), r0);
+-  BranchOrBacktrack(ne, on_not_equal);
++  if (is_int16(-static_cast<int>(minus))) {
++    __ subi(r3, current_character(), Operand(minus));
++  } else {
++    __ mov(r0, Operand(minus));
++    __ sub(r3, current_character(), r0);
++  }
++  __ andi(r3, r3, Operand(mask));
++  if (c != 0) {
++    __ CmpU64(r3, Operand(c), r0, cr0);
++  }
++  BranchOrBacktrack(ne, on_not_equal, cr0);
+ }
+ 
+ void RegExpMacroAssemblerPPC::CheckCharacterInRange(base::uc16 from,
+                                                     base::uc16 to,
+                                                     Label* on_in_range) {
+-  __ mov(r0, Operand(from));
+-  __ sub(r3, current_character(), r0);
++  if (is_int16(-static_cast<int>(from))) {
++    __ subi(r3, current_character(), Operand(from));
++  } else {
++    __ mov(r0, Operand(from));
++    __ sub(r3, current_character(), r0);
++  }
+   __ CmpU64(r3, Operand(to - from), r0);
+   BranchOrBacktrack(le, on_in_range);  // Unsigned lower-or-same condition.
+ }
+@@ -504,8 +539,12 @@ void RegExpMacroAssemblerPPC::CheckCharacterInRange(base::uc16 from,
+ void RegExpMacroAssemblerPPC::CheckCharacterNotInRange(base::uc16 from,
+                                                        base::uc16 to,
+                                                        Label* on_not_in_range) {
+-  __ mov(r0, Operand(from));
+-  __ sub(r3, current_character(), r0);
++  if (is_int16(-static_cast<int>(from))) {
++    __ subi(r3, current_character(), Operand(from));
++  } else {
++    __ mov(r0, Operand(from));
++    __ sub(r3, current_character(), r0);
++  }
+   __ CmpU64(r3, Operand(to - from), r0);
+   BranchOrBacktrack(gt, on_not_in_range);  // Unsigned higher condition.
+ }
+@@ -663,11 +702,16 @@ void RegExpMacroAssemblerPPC::LoadConst128(Simd128Register dst, uint64_t high,
+                                            uint64_t low, Register scratch1,
+                                            Register scratch2,
+                                            Simd128Register scratch_vec) {
++  DCHECK_NE(scratch1, r0);
+   __ mov(scratch1, Operand(static_cast<intptr_t>(high)));
+   __ mov(scratch2, Operand(static_cast<intptr_t>(low)));
+-  __ mtvsrd(dst, scratch1);
+-  __ mtvsrd(scratch_vec, scratch2);
+-  __ xxpermdi(dst, dst, scratch_vec);
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    __ mtvsrdd(dst, scratch1, scratch2);
++  } else {
++    __ mtvsrd(dst, scratch1);
++    __ mtvsrd(scratch_vec, scratch2);
++    __ xxpermdi(dst, dst, scratch_vec);
++  }
+ }
+ 
+ void RegExpMacroAssemblerPPC::LoadMovemaskControl(Simd128Register dst,
+@@ -687,9 +731,13 @@ void RegExpMacroAssemblerPPC::EmitMovemask(Register dst, Simd128Register cmp,
+ 
+ void RegExpMacroAssemblerPPC::CountTrailingZeros(Register dst, Register src,
+                                                  Register scratch) {
+-  __ addi(scratch, src, Operand(-1));
+-  __ andc(scratch, scratch, src);
+-  __ popcntd(dst, scratch);
++  if (CpuFeatures::IsSupported(PPC_9_PLUS)) {
++    __ cnttzd(dst, src);
++  } else {
++    __ addi(scratch, src, Operand(-1));
++    __ andc(scratch, scratch, src);
++    __ popcntd(dst, scratch);
++  }
+ }
+ 
+ void RegExpMacroAssemblerPPC::EmitSkipUntilBitInTableSimdHelper(
+@@ -1429,10 +1477,10 @@ DirectHandle<HeapObject> RegExpMacroAssemblerPPC::GetCode(
+     __ mtlr(r0);
+     __ blr();
+ 
+-    // Backtrack code (branch target for conditional backtracks).
++    // Backtrack code (shared target for conditional and unconditional backtracks).
+     if (backtrack_label_.is_linked()) {
+       __ bind(&backtrack_label_);
+-      Backtrack();
++      EmitBacktrack();
+     }
+ 
+     Label exit_with_exception;
+@@ -1627,6 +1675,9 @@ void RegExpMacroAssemblerPPC::WriteCurrentPositionToRegister(int reg,
+                                                              int cp_offset) {
+   if (cp_offset == 0) {
+     __ StoreU64(current_input_offset(), register_location(reg), r0);
++  } else if (is_int16(cp_offset * char_size())) {
++    __ addi(r3, current_input_offset(), Operand(cp_offset * char_size()));
++    __ StoreU64(r3, register_location(reg), r0);
+   } else {
+     __ mov(r0, Operand(cp_offset * char_size()));
+     __ add(r3, current_input_offset(), r0);
+@@ -1867,6 +1918,42 @@ void RegExpMacroAssemblerPPC::AssertAboveStackLimitMinusSlack() {
+ 
+ void RegExpMacroAssemblerPPC::LoadCurrentCharacterUnchecked(int cp_offset,
+                                                             int characters) {
++#if V8_TARGET_LITTLE_ENDIAN
++  const int byte_offset = cp_offset * char_size();
++  const int load_bytes = characters * char_size();
++  DCHECK(load_bytes == 1 || load_bytes == 2 || load_bytes == 4);
++  if (byte_offset == 0) {
++    MemOperand src(end_of_input_address(), current_input_offset());
++    if (load_bytes == 4) {
++      __ lwzx(current_character(), src);
++    } else if (load_bytes == 2) {
++      __ lhzx(current_character(), src);
++    } else {
++      __ lbzx(current_character(), src);
++    }
++  } else if (is_int16(byte_offset)) {
++    __ add(current_character(), end_of_input_address(), current_input_offset());
++    MemOperand src(current_character(), byte_offset);
++    if (load_bytes == 4) {
++      __ lwz(current_character(), src);
++    } else if (load_bytes == 2) {
++      __ lhz(current_character(), src);
++    } else {
++      __ lbz(current_character(), src);
++    }
++  } else {
++    __ mov(current_character(), Operand(byte_offset));
++    __ add(current_character(), current_character(), current_input_offset());
++    MemOperand src(end_of_input_address(), current_character());
++    if (load_bytes == 4) {
++      __ lwzx(current_character(), src);
++    } else if (load_bytes == 2) {
++      __ lhzx(current_character(), src);
++    } else {
++      __ lbzx(current_character(), src);
++    }
++  }
++#else
+   Register offset = current_input_offset();
+   if (cp_offset != 0) {
+     // r25 is not being used to store the capture start index at this point.
+@@ -1878,32 +1965,7 @@ void RegExpMacroAssemblerPPC::LoadCurrentCharacterUnchecked(int cp_offset,
+     }
+     offset = r25;
+   }
+-  // The lwz, stw, lhz, sth instructions can do unaligned accesses, if the CPU
+-  // and the operating system running on the target allow it.
+-  // We assume we don't want to do unaligned loads on PPC, so this function
+-  // must only be used to load a single character at a time.
+-
+   __ add(current_character(), end_of_input_address(), offset);
+-#if V8_TARGET_LITTLE_ENDIAN
+-  if (mode() == LATIN1) {
+-    if (characters == 4) {
+-      __ lwz(current_character(), MemOperand(current_character()));
+-    } else if (characters == 2) {
+-      __ lhz(current_character(), MemOperand(current_character()));
+-    } else {
+-      DCHECK_EQ(1, characters);
+-      __ lbz(current_character(), MemOperand(current_character()));
+-    }
+-  } else {
+-    DCHECK(mode() == UC16);
+-    if (characters == 2) {
+-      __ lwz(current_character(), MemOperand(current_character()));
+-    } else {
+-      DCHECK_EQ(1, characters);
+-      __ lhz(current_character(), MemOperand(current_character()));
+-    }
+-  }
+-#else
+   if (mode() == LATIN1) {
+     if (characters == 4) {
+       __ lwbrx(current_character(), MemOperand(r0, current_character()));
+diff --git a/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.h b/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.h
+index 8d693201b4e..0525176aead 100644
+--- a/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.h
++++ b/deps/v8/src/regexp/ppc/regexp-macro-assembler-ppc.h
+@@ -235,6 +235,8 @@ class V8_EXPORT_PRIVATE RegExpMacroAssemblerPPC
+   // Register holding pointer to the current code object.
+   static constexpr Register code_pointer() { return r26; }
+ 
++  void EmitBacktrack();
++
+   // Equivalent to a conditional branch to the label, unless the label
+   // is nullptr, in which case it is a conditional Backtrack.
+   void BranchOrBacktrack(Condition condition, Label* to, CRegister cr = cr0);

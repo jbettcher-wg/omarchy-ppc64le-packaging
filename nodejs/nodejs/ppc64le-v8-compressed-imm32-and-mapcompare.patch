@@ -1,0 +1,298 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 emit 2-instr 32-bit relocatable constants (JSDispatchHandle / Wasm) and fast root moves
+
+Portability optimization worth sending upstream (shared with chromium).
+
+Emits 2-instruction `bitwise_mov32` (`lis + ori`, 8 bytes) instead of
+5-instruction 64-bit `mov` (20 bytes) for 32-bit relocatable operands —
+including `JS_DISPATCH_HANDLE`, `WASM_CODE_POINTER_TABLE_ENTRY`,
+`WASM_CANONICAL_SIG_ID`, and `COMPRESSED_EMBEDDED_OBJECT` — with matching
+`uint32_constant_at` / `set_uint32_constant_at` relocation accessors and fast
+root-table `MoveTagged` loads in Maglev. ISA 2.07; identical on POWER8 and
+POWER9.
+
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc-inl.h b/deps/v8/src/codegen/ppc/assembler-ppc-inl.h
+index b3c0da77db0..fc54beb68c2 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc-inl.h
++++ b/deps/v8/src/codegen/ppc/assembler-ppc-inl.h
+@@ -127,9 +127,9 @@ Address RelocInfo::constant_pool_entry_address() {
+ void Assembler::set_target_compressed_address_at(
+     Address pc, Address constant_pool, Tagged_t target,
+     WritableJitAllocation* jit_allocation, ICacheFlushMode icache_flush_mode) {
+-  Assembler::set_target_address_at(pc, constant_pool,
+-                                   static_cast<Address>(target), jit_allocation,
+-                                   icache_flush_mode);
++  Assembler::set_uint32_constant_at(pc, constant_pool,
++                                    static_cast<uint32_t>(target),
++                                    jit_allocation, icache_flush_mode);
+ }
+ 
+ int RelocInfo::target_address_size() {
+@@ -142,7 +142,7 @@ int RelocInfo::target_address_size() {
+ 
+ Tagged_t Assembler::target_compressed_address_at(Address pc,
+                                                  Address constant_pool) {
+-  return static_cast<Tagged_t>(target_address_at(pc, constant_pool));
++  return static_cast<Tagged_t>(uint32_constant_at(pc, constant_pool));
+ }
+ 
+ Handle<Object> Assembler::code_target_object_handle_at(Address pc,
+@@ -537,16 +537,35 @@ void Assembler::set_target_address_at(Address pc, Address constant_pool,
+ }
+ 
+ uint32_t Assembler::uint32_constant_at(Address pc, Address constant_pool) {
+-  return static_cast<uint32_t>(Assembler::target_address_at(pc, constant_pool));
++  USE(constant_pool);
++  Instr instr1 = instr_at(pc);
++  Instr instr2 = instr_at(pc + kInstrSize);
++  CHECK((IsLis(instr1) || ((instr1 & kOpcodeMask) == ORIS)) && IsOri(instr2));
++  return (static_cast<uint32_t>(instr1 & kImm16Mask) << 16) |
++         static_cast<uint32_t>(instr2 & kImm16Mask);
+ }
+ 
+ void Assembler::set_uint32_constant_at(Address pc, Address constant_pool,
+                                        uint32_t new_constant,
+                                        WritableJitAllocation* jit_allocation,
+                                        ICacheFlushMode icache_flush_mode) {
+-  Assembler::set_target_address_at(pc, constant_pool,
+-                                   static_cast<Address>(new_constant),
+-                                   jit_allocation, icache_flush_mode);
++  USE(constant_pool);
++  Instr instr1 = instr_at(pc);
++  Instr instr2 = instr_at(pc + kInstrSize);
++  CHECK((IsLis(instr1) || ((instr1 & kOpcodeMask) == ORIS)) && IsOri(instr2));
++  uint32_t* p = reinterpret_cast<uint32_t*>(pc);
++  instr1 = (instr1 & ~kImm16Mask) | ((new_constant >> 16) & kImm16Mask);
++  instr2 = (instr2 & ~kImm16Mask) | (new_constant & kImm16Mask);
++  if (jit_allocation) {
++    jit_allocation->WriteValue(reinterpret_cast<Address>(&p[0]), instr1);
++    jit_allocation->WriteValue(reinterpret_cast<Address>(&p[1]), instr2);
++  } else {
++    p[0] = instr1;
++    p[1] = instr2;
++  }
++  if (icache_flush_mode != SKIP_ICACHE_FLUSH) {
++    FlushInstructionCache(pc, 2 * kInstrSize);
++  }
+ }
+ }  // namespace internal
+ }  // namespace v8
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.cc b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+index f712b4a4f13..848140b2d0f 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+@@ -1284,8 +1284,22 @@ void Assembler::pstfd(const DoubleRegister src, const MemOperand& dst) {
+ }
+ #undef GENERATE_PREFIX_SUFFIX_BITS
+ 
++namespace {
++
++inline bool Is32BitRelocatableMode(RelocInfo::Mode rmode) {
++  return RelocInfo::IsCompressedEmbeddedObject(rmode) ||
++         RelocInfo::IsJSDispatchHandle(rmode) ||
++         RelocInfo::IsWasmCodePointerTableEntry(rmode) ||
++         RelocInfo::IsWasmCanonicalSigId(rmode);
++}
++
++}  // namespace
++
+ int Assembler::instructions_required_for_mov(Register dst,
+                                              const Operand& src) const {
++  if (Is32BitRelocatableMode(src.rmode_)) {
++    return 2;
++  }
+   bool canOptimize =
+       !(src.must_output_reloc_info(this) || is_trampoline_pool_blocked());
+   if (use_constant_pool_for_mov(dst, src, canOptimize)) {
+@@ -1300,6 +1314,9 @@ int Assembler::instructions_required_for_mov(Register dst,
+ 
+ bool Assembler::use_constant_pool_for_mov(Register dst, const Operand& src,
+                                           bool canOptimize) const {
++  if (Is32BitRelocatableMode(src.rmode_)) {
++    return false;
++  }
+   if (!V8_EMBEDDED_CONSTANT_POOL_BOOL || !is_constant_pool_available()) {
+     // If there is no constant pool available, we must use a mov
+     // immediate sequence.
+@@ -1411,6 +1428,14 @@ void Assembler::mov(Register dst, const Operand& src) {
+   }
+ 
+   DCHECK(!canOptimize);
++  if (Is32BitRelocatableMode(src.rmode_)) {
++    BlockTrampolinePoolScope block_trampoline_pool(this);
++    if (relocatable) {
++      RecordRelocInfo(src.rmode_);
++    }
++    bitwise_mov32(dst, static_cast<int32_t>(value));
++    return;
++  }
+   if (relocatable) {
+     RecordRelocInfo(src.rmode_);
+   }
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index a3efaf32323..c7daee42ce5 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -518,6 +518,20 @@ void MacroAssembler::Move(Register dst, Handle<HeapObject> value,
+     mov(dst, Operand(static_cast<int>(index), rmode));
+   } else {
+     DCHECK(RelocInfo::IsFullEmbeddedObject(rmode));
++#if COMPRESS_POINTERS_BOOL && !V8_ENABLE_SANDBOX_BOOL && \
++    !V8_EXTERNAL_CODE_SPACE_BOOL
++    if (root_array_available_) {
++      static_assert(kPtrComprCageBaseAlignment == (1ULL << 32));
++      BlockTrampolinePoolScope block_trampoline_pool(this);
++      EmbeddedObjectIndex index = AddEmbeddedObject(value);
++      DCHECK(is_uint32(index));
++      uint32_t idx32 = static_cast<uint32_t>(index);
++      RecordRelocInfo(RelocInfo::COMPRESSED_EMBEDDED_OBJECT);
++      oris(dst, kPtrComprCageBaseRegister, Operand((idx32 >> 16) & 0xFFFF));
++      ori(dst, dst, Operand(idx32 & 0xFFFF));
++      return;
++    }
++#endif
+     mov(dst, Operand(value.address(), rmode));
+   }
+ }
+@@ -745,6 +759,17 @@ void MacroAssembler::LoadTaggedRoot(Register destination, RootIndex index) {
+     mov(destination, Operand(ReadOnlyRootPtr(index), RelocInfo::Mode::NO_INFO));
+     return;
+   }
++  if (COMPRESS_POINTERS_BOOL) {
++#if V8_TARGET_LITTLE_ENDIAN
++    LoadU32(destination,
++            MemOperand(kRootRegister, RootRegisterOffsetForRootIndex(index)));
++#else
++    LoadU32(destination,
++            MemOperand(kRootRegister, RootRegisterOffsetForRootIndex(index) +
++                                          kTaggedSize));
++#endif
++    return;
++  }
+   LoadRoot(destination, index);
+ }
+ 
+@@ -840,8 +865,20 @@ void MacroAssembler::DecompressTagged(Register destination,
+ void MacroAssembler::DecompressTagged(const Register& destination,
+                                       Tagged_t immediate) {
+   ASM_CODE_COMMENT(this);
+-  AddS64(destination, kPtrComprCageBaseRegister,
+-         Operand(immediate, RelocInfo::Mode::NO_INFO));
++#ifdef V8_COMPRESS_POINTERS
++  static_assert(kPtrComprCageBaseAlignment == (1ULL << 32));
++#endif
++  uint32_t imm = static_cast<uint32_t>(immediate);
++  uint16_t hi = static_cast<uint16_t>(imm >> 16);
++  uint16_t lo = static_cast<uint16_t>(imm & 0xFFFF);
++  if (hi == 0) {
++    ori(destination, kPtrComprCageBaseRegister, Operand(lo));
++  } else {
++    oris(destination, kPtrComprCageBaseRegister, Operand(hi));
++    if (lo != 0) {
++      ori(destination, destination, Operand(lo));
++    }
++  }
+ }
+ 
+ void MacroAssembler::LoadTaggedSignedField(Register destination,
+@@ -1689,7 +1726,7 @@ void MacroAssembler::CompareTaggedRoot(const Register& obj, RootIndex index) {
+   // Some smi roots contain system pointer size values like stack limits.
+   DCHECK(base::IsInRange(index, RootIndex::kFirstStrongOrReadOnlyRoot,
+                          RootIndex::kLastStrongOrReadOnlyRoot));
+-  LoadRoot(r0, index);
++  LoadTaggedRoot(r0, index);
+   CompareTagged(obj, r0);
+ }
+ 
+diff --git a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+index d489c31d3cc..82065fcf1b2 100644
+--- a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -3691,10 +3691,7 @@ void CodeGenerator::AssembleMove(InstructionOperand* source,
+           if (IsMaterializableFromRoot(src_object, &index)) {
+             __ LoadTaggedRoot(dst, index);
+           } else {
+-            // TODO(v8:7703, jyan@ca.ibm.com): Turn into a
+-            // COMPRESSED_EMBEDDED_OBJECT when the constant pool entry size is
+-            // tagged size.
+-            __ Move(dst, src_object, RelocInfo::FULL_EMBEDDED_OBJECT);
++            __ Move(dst, src_object, RelocInfo::COMPRESSED_EMBEDDED_OBJECT);
+           }
+           break;
+         }
+diff --git a/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index c8cac9d7a5c..5780290581e 100644
+--- a/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -93,21 +93,25 @@ inline MapCompare::MapCompare(MaglevAssembler* masm, Register object,
+                               size_t map_count)
+     : masm_(masm), object_(object), map_count_(map_count) {
+   map_ = masm_->scratch_register_scope()->Acquire();
+-  masm_->LoadMap(map_, object_);
++  if (PointerCompressionIsEnabled()) {
++    masm_->LoadCompressedMap(map_, object_);
++  } else {
++    masm_->LoadMap(map_, object_);
++  }
+   USE(map_count_);
+ }
+ 
+ void MapCompare::Generate(Handle<Map> map, Condition cond, Label* if_true,
+                           Label::Distance distance) {
+-  MaglevAssembler::TemporaryRegisterScope temps(masm_);
+-  Register temp = temps.AcquireScratch();
+-  masm_->Move(temp, map);
+-  masm_->CmpS64(map_, temp);
+-  CHECK(is_signed(cond));
+-  masm_->JumpIf(cond, if_true, distance);
++  masm_->CompareTaggedAndJumpIf(map_, map, cond, if_true, distance);
+ }
+ 
+-Register MapCompare::GetMap() { return map_; }
++Register MapCompare::GetMap() {
++  if (PointerCompressionIsEnabled()) {
++    masm_->DecompressTagged(map_, map_);
++  }
++  return map_;
++}
+ 
+ int MapCompare::TemporaryCount(size_t map_count) { return 1; }
+ 
+@@ -740,7 +744,7 @@ void MaglevAssembler::MoveTagged(Register dst, Handle<HeapObject> obj) {
+ #ifdef V8_COMPRESS_POINTERS
+   MacroAssembler::Move(dst, obj, RelocInfo::COMPRESSED_EMBEDDED_OBJECT);
+ #else
+-  MacroAssembler::Move(dst, obj);
++  Move(dst, obj);
+ #endif
+ }
+ 
+@@ -979,6 +983,11 @@ inline void MaglevAssembler::JumpIfJSAnyIsNotPrimitive(
+ inline void MaglevAssembler::CompareMapWithRoot(Register object,
+                                                 RootIndex index,
+                                                 Register scratch) {
++  if (COMPRESS_POINTERS_BOOL) {
++    LoadCompressedMap(scratch, object);
++    CompareRoot(scratch, index);
++    return;
++  }
+   LoadMap(scratch, object);
+   CompareRoot(scratch, index);
+ }
+@@ -1389,13 +1398,10 @@ inline void MaglevAssembler::CompareTaggedAndJumpIf(Register reg,
+                                                     Label* target,
+                                                     Label::Distance distance) {
+   MaglevAssembler::TemporaryRegisterScope temps(this);
+-  Register scratch = r0;
+-  MacroAssembler::Move(scratch, obj,
+-                       COMPRESS_POINTERS_BOOL
+-                           ? RelocInfo::COMPRESSED_EMBEDDED_OBJECT
+-                           : RelocInfo::FULL_EMBEDDED_OBJECT);
++  Register scratch = temps.AcquireScratch();
++  MoveTagged(scratch, obj);
+   CmpTagged(reg, scratch);
+-  b(to_condition(cond), target);
++  JumpIf(cond, target, distance);
+ }
+ 
+ inline void MaglevAssembler::CompareTaggedAndJumpIf(Register src1,

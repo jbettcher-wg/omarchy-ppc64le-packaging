@@ -1,0 +1,37 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 fuse zero-extended 32-bit scaled array indexing into rldic
+
+Portability optimization worth sending upstream (shared with chromium/electron44).
+
+Fuses `(uint64_t)(uint32_t)idx << shift` (shift in 1..3) into a single `rldic`
+instruction (`rldic dst, idx, shift, 32 - shift`) instead of `rldicl` + `sldi`
+in TurboFan/Turboshaft instruction selection. ISA 2.07; identical on POWER8 and
+POWER9.
+
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+index b30965996b8..8ce8dba9e83 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+@@ -813,6 +813,22 @@ void InstructionSelector::VisitWord64Shl(OpIndex node) {
+   const ShiftOp& shl = this->Get(node).template Cast<ShiftOp>();
+   const Operation& lhs = this->Get(shl.left());
+   int64_t value;
++  if (lhs.Is<Opmask::kChangeUint32ToUint64>() &&
++      this->MatchSignedIntegralConstant(shl.right(), &value) &&
++      base::IsInRange(value, 1, 31)) {
++    // Word64Shl(ChangeUint32ToUint64(x), sh) is (x & 0xffffffff) << sh, the
++    // Word64BitwiseAnd case below with a 32-bit mask.  One rldic rotates
++    // left by sh and clears the high 32 - sh bits (mask bit 31 + sh in the
++    // IsContiguousMask64 convention, which the code generator turns into
++    // MB = 32 - sh), replacing the clrldi + sldi pair that visiting the two
++    // nodes separately produces.  Turboshaft's load-store simplification
++    // emits exactly this shape for every scaled element index.
++    int sh = value;
++    Emit(kPPC_RotLeftAndClear64, g.DefineAsRegister(node),
++         g.UseRegister(lhs.Cast<ChangeOp>().input()), g.TempImmediate(sh),
++         g.TempImmediate(31 + sh));
++    return;
++  }
+   if (lhs.Is<Opmask::kWord64BitwiseAnd>() &&
+       this->MatchSignedIntegralConstant(shl.right(), &value) &&
+       base::IsInRange(value, 0, 63)) {

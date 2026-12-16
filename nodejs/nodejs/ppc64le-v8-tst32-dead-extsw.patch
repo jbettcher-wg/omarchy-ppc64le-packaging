@@ -1,0 +1,31 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 eliminate dead extsw in kPPC_Tst32
+
+Portability optimization worth sending upstream (shared with chromium/electron44).
+
+`andi.` and `andis.` always clear the upper 32 bits of the 64-bit destination
+register and test the full 64-bit result against zero in `CR0`, and `and.` with
+two sign-extended 32-bit inputs already produces a sign-extended result. Drop
+redundant `extsw` before 32-bit bitwise tests. ISA 2.07; identical on POWER8
+and POWER9.
+
+diff --git a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+index 3ea5248a23c..cbd89797019 100644
+--- a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -1648,10 +1648,14 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+     case kPPC_Tst32:
+       if (HasRegisterInput(instr, 1)) {
+         __ and_(r0, i.InputRegister(0), i.InputRegister(1), i.OutputRCBit());
++        // The upper words of Word32 inputs are not defined, so CR0 has to be
++        // taken from the sign-extended low word of the result.
++        __ extsw(r0, r0, i.OutputRCBit());
+       } else {
++        // andi. clears bits 16..63, so the result is already its own sign
++        // extension and the CR0 it recorded already describes the low word.
+         __ andi(r0, i.InputRegister(0), i.InputImmediate(1));
+       }
+-      __ extsw(r0, r0, i.OutputRCBit());
+       DCHECK_EQ(SetRC, i.OutputRCBit());
+       break;
+     case kPPC_Tst64:

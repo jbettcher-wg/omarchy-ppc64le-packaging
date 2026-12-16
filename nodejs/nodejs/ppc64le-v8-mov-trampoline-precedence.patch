@@ -1,0 +1,24 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 fix operator precedence in Assembler::instructions_required_for_mov
+
+Upstream bug fix worth sending upstream (shared with chromium/electron44).
+
+Fixes `!` vs `||` operator precedence in `canOptimize` when computing
+`instructions_required_for_mov` so trampoline-blocked sections agree with
+`Assembler::mov`. ISA-neutral.
+
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.cc b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+index 94c03ac9f95..81b1db4b4a2 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+@@ -1347,8 +1347,8 @@ void Assembler::mov(Register dst, const Operand& src) {
+   canOptimize =
+       !(relocatable ||
+         (is_trampoline_pool_blocked() &&
+-         (!is_int16(value) ||
+-          !(CpuFeatures::IsSupported(PPC_10_PLUS) && is_int34(value)))));
++         !(is_int16(value) ||
++           (CpuFeatures::IsSupported(PPC_10_PLUS) && is_int34(value)))));
+ 
+   if (!src.IsHeapNumberRequest() &&
+       use_constant_pool_for_mov(dst, src, canOptimize)) {

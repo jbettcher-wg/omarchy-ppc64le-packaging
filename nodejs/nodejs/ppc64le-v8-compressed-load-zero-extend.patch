@@ -1,0 +1,40 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 drop dead sign-extension and preserve D-form offsets on compressed loads
+
+Portability optimization worth sending upstream (shared with chromium/electron44).
+
+Power ISA `lwz` and `lwzx` already zero-extend bits 0..31 of the 64-bit target
+register, so compressed pointer loads need neither a follow-up zero-extension
+nor DS-form 4-byte offset alignment (`lwz` is D-form with arbitrary 16-bit
+signed byte displacement). ISA 2.07; identical on POWER8 and POWER9.
+
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+index da16e241aa2..b30965996b8 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+@@ -215,14 +215,14 @@ ArchOpcode SelectLoadOpcode(MemoryRepresentation loaded_rep,
+     case MemoryRepresentation::TaggedPointer():
+       if (result_rep == RegisterRepresentation::Compressed()) {
+         if (*mode != kInt34Imm) *mode = kInt16Imm_4ByteAligned;
+-        return kPPC_LoadWordS32;
++        return kPPC_LoadWordU32;
+       }
+       DCHECK_EQ(result_rep, RegisterRepresentation::Tagged());
+       return kPPC_LoadDecompressTagged;
+     case MemoryRepresentation::TaggedSigned():
+       if (result_rep == RegisterRepresentation::Compressed()) {
+         if (*mode != kInt34Imm) *mode = kInt16Imm_4ByteAligned;
+-        return kPPC_LoadWordS32;
++        return kPPC_LoadWordU32;
+       }
+       DCHECK_EQ(result_rep, RegisterRepresentation::Tagged());
+       return kPPC_LoadDecompressTaggedSigned;
+@@ -276,7 +276,7 @@ ArchOpcode SelectLoadOpcode(LoadRepresentation load_rep, ImmediateMode* mode) {
+     case MachineRepresentation::kCompressed:
+ #ifdef V8_COMPRESS_POINTERS
+       if (*mode != kInt34Imm) *mode = kInt16Imm_4ByteAligned;
+-      return kPPC_LoadWordS32;
++      return kPPC_LoadWordU32;
+ #else
+       UNREACHABLE();
+ #endif

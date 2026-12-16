@@ -1,0 +1,97 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 move TruncateDoubleToI slow path out of line in TurboFan
+
+Portability optimization worth sending upstream (shared with chromium/electron44).
+
+Emits the common finite in-range `fctiwz` + `mfvsrwz` path inline (3
+instructions) and moves the out-of-range/NaN/Infinity ECMA-262 `ToInt32` modulo
+reduction into an `OutOfLineCode` block, avoiding code bloat and branch
+pollution across hot numeric loops. ISA 2.07; identical on POWER8 and POWER9.
+
+diff --git a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+index cbd89797019..7299a80acc5 100644
+--- a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -28,6 +28,55 @@ namespace compiler {
+ 
+ #define kScratchReg r11
+ 
++class OutOfLineTruncateDoubleToI final : public OutOfLineCode {
++ public:
++  OutOfLineTruncateDoubleToI(CodeGenerator* gen, Register result,
++                             DoubleRegister input, StubCallMode stub_mode)
++      : OutOfLineCode(gen),
++        result_(result),
++        input_(input)
++#if V8_ENABLE_WEBASSEMBLY
++        ,
++        stub_mode_(stub_mode)
++#endif  // V8_ENABLE_WEBASSEMBLY
++  {
++  }
++
++  void Generate() final {
++    // The slow path of MacroAssembler::TruncateDoubleToI, unchanged: call
++    // the DoubleToI builtin with the input in a stack slot and read the
++    // result back from the same slot.
++    __ mflr(r0);
++    __ push(r0);
++    __ stfdu(input_, MemOperand(sp, -kDoubleSize));
++#if V8_ENABLE_WEBASSEMBLY
++    if (stub_mode_ == StubCallMode::kCallWasmRuntimeStub) {
++      // A direct call to a wasm runtime stub defined in this module.  Just
++      // encode the stub index; it is patched when the code is added to the
++      // native module and copied into wasm code space.
++      __ Call(static_cast<Address>(Builtin::kDoubleToI),
++              RelocInfo::WASM_STUB_CALL);
++#else
++    // For balance.
++    if (false) {
++#endif  // V8_ENABLE_WEBASSEMBLY
++    } else {
++      __ CallBuiltin(Builtin::kDoubleToI);
++    }
++    __ LoadU64(result_, MemOperand(sp));
++    __ addi(sp, sp, Operand(kDoubleSize));
++    __ pop(r0);
++    __ mtlr(r0);
++  }
++
++ private:
++  Register const result_;
++  DoubleRegister const input_;
++#if V8_ENABLE_WEBASSEMBLY
++  StubCallMode const stub_mode_;
++#endif  // V8_ENABLE_WEBASSEMBLY
++};
++
+ // Adds PPC-specific methods to convert InstructionOperands.
+ class PPCOperandConverter final : public InstructionOperandConverter {
+  public:
+@@ -1193,12 +1242,22 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+       __ LoadSmiLiteral(i.OutputRegister(),
+                         Smi::FromInt(GetStackCheckOffset()));
+       break;
+-    case kArchTruncateDoubleToI:
+-      __ TruncateDoubleToI(isolate(), zone(), i.OutputRegister(),
+-                           i.InputDoubleRegister(0), DetermineStubCallMode(),
+-                           kScratchDoubleReg);
++    case kArchTruncateDoubleToI: {
++      Register result = i.OutputRegister();
++      DoubleRegister input = i.InputDoubleRegister(0);
++      auto ool = zone()->New<OutOfLineTruncateDoubleToI>(
++          this, result, input, DetermineStubCallMode());
++      // The fast path of MacroAssembler::TruncateDoubleToI: fctidz, mffprd,
++      // then TestIfInt32's extsw+cmpd.  The DoubleToI stub call is out of
++      // line, so the common case runs straight through the join.
++      DCHECK(input != kScratchDoubleReg);
++      __ ConvertDoubleToInt64(input, result, kScratchDoubleReg);
++      __ TestIfInt32(result, r0);
++      __ bne(ool->entry());
++      __ bind(ool->exit());
+       DCHECK_EQ(LeaveRC, i.OutputRCBit());
+       break;
++    }
+     case kArchStoreWithWriteBarrier: {
+       RecordWriteMode mode = RecordWriteModeField::decode(instr->opcode());
+       Register object = i.InputRegister(0);

@@ -1,0 +1,104 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 elide redundant extsw in ChangeInt32ToInt64 when producer already sign-extends
+
+Portability optimization worth sending upstream (shared with chromium/electron44).
+
+Skips emitting `extsw` for `ChangeInt32ToInt64` when the producer instruction on
+ppc64 already leaves a sign-extended 32-bit value in the 64-bit GPR. ISA 2.07;
+identical on POWER8 and POWER9.
+
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+index 6445759fe50..b65a3858f35 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+@@ -1332,8 +1332,89 @@ void InstructionSelector::VisitBitcastWord32ToWord64(OpIndex node) {
+   EmitIdentity(node);
+ }
+ 
++namespace {
++
++// Does the instruction this backend selects for {op} leave a 64-bit register
++// whose bits 32..63 already hold the sign extension of bit 31?  Where that
++// holds, the kPPC_ExtendSignWord32 on top of it writes the bits that are
++// already there and can be dropped.
++//
++// Word32 values are not canonically sign-extended in this backend --
++// kPPC_LoadWordU32 is lwz, so a negative int32 read from memory sits
++// zero-extended -- so this is a whitelist of individual producers and never a
++// property of Word32 values in general.  Both entries are guaranteed by the
++// Power ISA alone and not by any V8 convention:
++//
++//   Word32 sar   VisitWord32Sar emits kPPC_ShiftRightAlg32 (sraw/srawi, whose
++//                64-bit result the ISA defines as EXTS of the shifted word),
++//                or, for the shl+sar 16/24 idioms, kPPC_ExtendSignWord16 and
++//                kPPC_ExtendSignWord8 (extsh/extsb).  All three sign-extend.
++//   Word32 SignExtend8/16   kPPC_ExtendSignWord8/16 -> extsb/extsh.
++//
++// kPPC_Add32, kPPC_Sub32, kPPC_Neg32 and kPPC_Mul32 do end in an extsw today
++// and would be elidable too, but that is a V8 canonicalisation rather than an
++// ISA guarantee -- V8 14.6 emits kPPC_Mul32 and kPPC_Neg32 without it -- so
++// they are deliberately left out rather than coupling this to code that may
++// move.  Also absent, and not elidable at all: the logical ops (and/or/xor are
++// 64-bit), shl, shr and the rotates (slw/srw/rlwinm zero-extend), kPPC_Div32
++// and kPPC_Mod32 (bare divw/modsw, whose high word the ISA leaves undefined
++// and which measure non-sign-extended on POWER9), kPPC_Uint32ToUint64
++// (clrldi), the loads, and anything whose value does not come from one
++// instruction, such as a Phi.
++bool Word32ResultIsSignExtended(const Operation& op) {
++  switch (op.opcode) {
++    case Opcode::kWordUnary: {
++      const WordUnaryOp& unop = op.Cast<WordUnaryOp>();
++      return unop.rep == WordRepresentation::Word32() &&
++             (unop.kind == WordUnaryOp::Kind::kSignExtend8 ||
++              unop.kind == WordUnaryOp::Kind::kSignExtend16);
++    }
++    case Opcode::kShift: {
++      const ShiftOp& shift = op.Cast<ShiftOp>();
++      return shift.rep == WordRepresentation::Word32() &&
++             (shift.kind == ShiftOp::Kind::kShiftRightArithmetic ||
++              shift.kind == ShiftOp::Kind::kShiftRightArithmeticShiftOutZeros);
++    }
++    default:
++      return false;
++  }
++}
++
++}  // namespace
++
+ void InstructionSelector::VisitChangeInt32ToInt64(OpIndex node) {
+-  // TODO(mbrandy): inspect input to see if nop is appropriate.
++  // TODO(mbrandy): inspect input to see if nop is appropriate.  Done below for
++  // the two producers the ISA already leaves sign-extended, and for the
++  // Word64 truncate; everything else still needs the extsw.
++  const ChangeOp& change = Cast<ChangeOp>(node);
++  const Operation& input_op = this->Get(change.input());
++
++  // ChangeInt32ToInt64(TruncateWord64ToWord32(x)) is extsw(extsw(x)): the
++  // truncate is kPPC_Int64ToInt32, which is an extsw of its own.  Emit a single
++  // extsw against x rather than dropping the second one, so that the result
++  // does not depend on what kPPC_Int64ToInt32 expands to.  Machine lowering
++  // builds this shape for every lossless int64 -> int32 check (the
++  // Word64Equal(ChangeInt32ToInt64(TruncateWord64ToWord32(v)), v) guarding
++  // BigInt64 and Smi stores), and it is also what i64.extend32_s compiles to.
++  if (input_op.Is<Opmask::kTruncateWord64ToWord32>() &&
++      CanCover(node, change.input())) {
++    PPCOperandGenerator g(this);
++    Emit(kPPC_ExtendSignWord32, g.DefineAsRegister(node),
++         g.UseRegister(input_op.Cast<ChangeOp>().input()));
++    return;
++  }
++
++  if (Word32ResultIsSignExtended(input_op)) {
++    // Rename instead of emitting.  The 64-bit register contents are bit for
++    // bit what the extsw would have produced, which is what leaves this
++    // value's frame-state, deoptimizer and C-call ABI consumers untouched.
++    // The same Word32-defined-register-used-as-Word64 rename already happens
++    // in VisitBitcastWord32ToWord64 above, and a Word32 spill slot is
++    // kSystemPointerSize wide here, the same as a Word64 one.
++    EmitIdentity(node);
++    return;
++  }
++
+   VisitRR(this, kPPC_ExtendSignWord32, node);
+ }
+ 
