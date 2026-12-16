@@ -202,6 +202,28 @@ applied added that line and the two choice entries it makes visible
 set`), nothing else: `LZO_COMPRESS` and `LZO_DECOMPRESS`, which it selects, were
 already `y`.
 
+At 7.3.8-3, in all four configs, the container options Arch builds. The
+trigger was `CGROUP_PIDS`: none of our configs had it, so the cgroup tree
+offered only `cpuset cpu memory`, and crun refused every podman container
+(podman sets a pids limit by default) with "controller `pids` is not
+available". omarchy-local-ai runs its models that way, so Fantasi and Flowtunes
+could not start one. The rule applied, rather than a hand-picked list: every
+option Arch's `config.x86_64` (7.3.9-arch1) sets to `y` or `m` in the cgroup,
+block-cgroup, netfilter (`NETFILTER*`, `NF_*`, `NFT_*`, `IP_NF_*`, `IP6_NF_*`),
+ipset, IPVS, ebtables, ipvlan, bridge VLAN filtering, `NET_CLS_CGROUP`,
+`CHECKPOINT_RESTORE` and overlayfs families, at Arch's value. That covers
+everything moby's `contrib/check-config.sh` checks for that Arch has. 126
+options are added and none removed. olddefconfig keeps out the seven whose
+dependencies we do not build: `BLK_CGROUP_FC_APPID` (NVMe over FC),
+`NETFILTER_XTABLES_COMPAT` (32-bit compat), the three SECMARK targets
+(`NETWORK_SECMARK`), and the two openvswitch-selected `*_OVS` options. Three
+options outside those families arrive as dependencies: `PROC_CHILDREN`
+(`CHECKPOINT_RESTORE`), `NET_L3_MASTER_DEV` (`IPVLAN_L3S`) and
+`BLK_RQ_ALLOC_TIME` (the io-latency and io-cost controllers). Before the
+change, olddefconfig against 7.3.8 with the patches applied reproduced all
+four configs apart from the host toolchain stamps (`RUSTC_VERSION*`,
+`BINDGEN_VERSION_TEXT`), which keep their committed values here.
+
 ## Rust, Nova and Nouveau
 
 Asked for by a Talos II tester with an RTX 3070.
