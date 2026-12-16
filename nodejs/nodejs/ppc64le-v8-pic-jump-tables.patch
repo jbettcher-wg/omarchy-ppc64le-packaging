@@ -1,0 +1,216 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 emit 4-byte inline PIC branch-vector jump tables for builtins and JIT
+
+Portability and performance optimization worth sending upstream (shared with chromium).
+
+Emits `CodeGenerator::AssembleJumpTable` as a 4-byte position-independent direct
+branch vector (`b(target->pos() - pc_offset(), LeaveLK)`) inside
+`BlockTrampolinePoolScope` (zero relocations, zero L1D load stall, 100% pure
+Power ISA 1.0 instructions), enables `set_switch_jump_table()` for
+`BYTECODE_HANDLER` and `BUILTIN` on `V8_TARGET_ARCH_PPC64`, tunes `VisitSwitch`
+to `sw.case_count() > 5` while dropping redundant `kPPC_Uint32ToUint64`, rewrites
+`GetLabelAddress` around `LoadPC` + `add_label_offset` (`-pc_offset() +
+kInstrSize`, preserving `LR` in `r0` on POWER8 around `bcl 20,31,$+4`), adds
+`kUnboundAddLabelLongOffsetOpcode` to `Assembler::max_reach_from`, and converts
+Sparkplug `BaselineAssembler::Switch` to 4-byte PIC `GetLabelAddress` tables.
+ISA 2.07; verified on POWER9 and `qemu-ppc64le -cpu power8`.
+
+diff --git a/deps/v8/src/baseline/ppc/baseline-assembler-ppc-inl.h b/deps/v8/src/baseline/ppc/baseline-assembler-ppc-inl.h
+index b1810aee714..f313edf0404 100644
+--- a/deps/v8/src/baseline/ppc/baseline-assembler-ppc-inl.h
++++ b/deps/v8/src/baseline/ppc/baseline-assembler-ppc-inl.h
+@@ -597,26 +597,25 @@ void BaselineAssembler::Switch(Register reg, int case_value_base,
+ 
+   // Mostly copied from code-generator-arm.cc
+   JumpIf(kUnsignedGreaterThanEqual, reg, Operand(num_labels), &fallthrough);
+-  // The jump table below is 8 bytes per case and is emitted inside a
+-  // BlockTrampolinePoolScope, with `fallthrough` bound at its far end, so the
+-  // bounds-check branch above can end up out of reach. Flush the pool here:
+-  // after that branch, so it is outstanding and gets a slot, and before the
+-  // scope opens, since once inside no pool can be emitted at all. It must not
+-  // go any later -- a pool between bind(&jump_table) and the table body would
+-  // move the table away from the address GetLabelAddress computes.
++  // The jump table below is 4 bytes per case (one unconditional `b`) and is
++  // emitted inside a BlockTrampolinePoolScope, with `fallthrough` bound at its
++  // far end, so the bounds-check branch above can end up out of reach. Flush
++  // the pool here: after that branch, so it is outstanding and gets a slot, and
++  // before the scope opens, since once inside no pool can be emitted at all. It
++  // must not go any later -- a pool between bind(&jump_table) and the table
++  // body would move the table away from the address GetLabelAddress computes.
+   masm_->ForceTrampolinePoolEmission();
+-  // Ensure to emit the constant pool first if necessary.
+-  int entry_size_log2 = 3;
++  int entry_size_log2 = 2;
+   __ ShiftLeftU32(reg, reg, Operand(entry_size_log2));
+-  __ mov_label_addr(ip, &jump_table);
+-  __ AddS64(reg, reg, ip);
++  DCHECK_NE(reg, r0);
++  __ GetLabelAddress(ip, &jump_table);
++  __ add(reg, reg, ip);
+   __ Jump(reg);
+   __ b(&fallthrough);
+   __ bind(&jump_table);
+   Assembler::BlockTrampolinePoolScope block_trampoline_pool(masm_);
+   for (int i = 0; i < num_labels; ++i) {
+     __ b(labels[i]);
+-    __ nop();
+   }
+   __ bind(&fallthrough);
+ }
+diff --git a/deps/v8/src/codegen/optimized-compilation-info.cc b/deps/v8/src/codegen/optimized-compilation-info.cc
+index 0c4ef877134..cfa6a4d1a5a 100644
+--- a/deps/v8/src/codegen/optimized-compilation-info.cc
++++ b/deps/v8/src/codegen/optimized-compilation-info.cc
+@@ -97,16 +97,16 @@ void OptimizedCompilationInfo::ConfigureFlags() {
+       break;
+     case CodeKind::BYTECODE_HANDLER:
+       set_called_with_code_start_register();
+-#ifdef V8_ENABLE_BUILTIN_JUMP_TABLE_SWITCH
++#if defined(V8_ENABLE_BUILTIN_JUMP_TABLE_SWITCH) || defined(V8_TARGET_ARCH_PPC64)
+       set_switch_jump_table();
+-#endif  // V8_ENABLE_BUILTIN_JUMP_TABLE_SWITCH
++#endif  // V8_ENABLE_BUILTIN_JUMP_TABLE_SWITCH || V8_TARGET_ARCH_PPC64
+       if (v8_flags.turbo_splitting) set_splitting();
+       if (v8_flags.enable_allocation_folding) set_allocation_folding();
+       break;
+     case CodeKind::BUILTIN:
+-#ifdef V8_ENABLE_BUILTIN_JUMP_TABLE_SWITCH
++#if defined(V8_ENABLE_BUILTIN_JUMP_TABLE_SWITCH) || defined(V8_TARGET_ARCH_PPC64)
+       set_switch_jump_table();
+-#endif  // V8_ENABLE_BUILTIN_JUMP_TABLE_SWITCH
++#endif  // V8_ENABLE_BUILTIN_JUMP_TABLE_SWITCH || V8_TARGET_ARCH_PPC64
+       [[fallthrough]];
+     case CodeKind::FOR_TESTING:
+     case CodeKind::FOR_TESTING_JS:
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.cc b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+index 1d69e87e099..bc2d38ab8b5 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.cc
+@@ -543,6 +543,7 @@ int Assembler::max_reach_from(int pos) {
+       return 16;
+     case kUnboundMovLabelOffsetOpcode:
+     case kUnboundAddLabelOffsetOpcode:
++    case kUnboundAddLabelLongOffsetOpcode:
+     case kUnboundMovLabelAddrOpcode:
+     case kUnboundJumpTableEntryOpcode:
+       return 0;  // no limit on reach
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index b027b493426..344b0059f44 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -110,29 +110,23 @@ int MacroAssembler::PopCallerSaved(SaveFPRegsMode fp_mode, Register scratch1,
+ }
+ 
+ void MacroAssembler::GetLabelAddress(Register dest, Label* target) {
+-  // This should be just a
+-  //    add(dest, pc, branch_offset(target));
+-  // but current implementation of Assembler::bind_to()/target_at_put() add
+-  // (InstructionStream::kHeaderSize - kHeapObjectTag) to a position of a label
+-  // in a "linked" state and thus making it usable only for mov_label_offset().
+-  // TODO(ishell): fix branch_offset() and re-implement
+-  // RegExpMacroAssemblerARM::PushBacktrack() without mov_label_offset().
+-  mov_label_offset(dest, target);
+-  // mov_label_offset computes offset of the |target| relative to the "current
+-  // InstructionStream object pointer" which is essentially pc_offset() of the
+-  // label added with (InstructionStream::kHeaderSize - kHeapObjectTag).
+-  // Compute "current InstructionStream object pointer" and add it to the
+-  // offset in |lr| register.
+-  int current_instr_code_object_relative_offset =
+-      pc_offset() + kPcLoadDelta +
+-      (InstructionStream::kHeaderSize - kHeapObjectTag);
+-  LoadPC(r0);
+-  // LoadPC emits 2 instructions, pc_offset() is pointing to it's first
+-  // instruction but real pc will be pointing to it's second instruction, make
+-  // an adjustment so they both point to the same offset.
+-  current_instr_code_object_relative_offset -= kInstrSize;
+-  AddS64(dest, r0, dest);
+-  SubS64(dest, dest, Operand(current_instr_code_object_relative_offset));
++  const bool preserve_lr = !CpuFeatures::IsSupported(PPC_9_PLUS);
++  if (dest != r0) {
++    if (preserve_lr) mflr(r0);
++    LoadPC(dest);
++    int32_t delta = -pc_offset() + kInstrSize;
++    if (preserve_lr) mtlr(r0);
++    add_label_offset(dest, dest, target, delta);
++    return;
++  }
++  UseScratchRegisterScope temps(this);
++  Register scratch = temps.Acquire();
++  if (preserve_lr) mflr(r0);
++  LoadPC(scratch);
++  int32_t delta = -pc_offset() + kInstrSize;
++  if (preserve_lr) mtlr(r0);
++  add_label_offset(scratch, scratch, target, delta);
++  mr(dest, scratch);
+ }
+ 
+ void MacroAssembler::Jump(Register target) {
+diff --git a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+index f22a954de07..ebd83c4b3b1 100644
+--- a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -3176,11 +3176,12 @@ void CodeGenerator::AssembleArchTableSwitch(Instruction* instr) {
+     cases[index] = GetLabel(i.InputRpo(index + 2));
+   }
+   Label* const table = AddJumpTable(cases);
+-  __ CmpU64(input, Operand(case_count), r0);
++  __ CmpU32(input, Operand(case_count), r0);
+   __ bge(GetLabel(i.InputRpo(1)));
+-  __ mov_label_addr(kScratchReg, table);
+-  __ ShiftLeftU64(r0, input, Operand(kSystemPointerSizeLog2));
+-  __ LoadU64(kScratchReg, MemOperand(kScratchReg, r0));
++  DCHECK_NE(kScratchReg, r0);
++  __ GetLabelAddress(kScratchReg, table);
++  __ rldic(r0, input, 2, 30);
++  __ add(kScratchReg, kScratchReg, r0);
+   __ Jump(kScratchReg);
+ }
+ 
+@@ -3892,8 +3893,13 @@ void CodeGenerator::AssembleSwap(InstructionOperand* source,
+ }
+ 
+ void CodeGenerator::AssembleJumpTable(base::Vector<Label*> targets) {
++  // Emit a position-independent 4-byte direct branch vector rather than data
++  // addresses/offsets: zero relocations, zero L1D load latency or I/D-cache
++  // aliasing, and 100% pure Power ISA 1.0 instructions in .text / embedded.S.
++  MacroAssembler::BlockTrampolinePoolScope block_trampoline_pool(masm());
+   for (auto target : targets) {
+-    __ emit_label_addr(target);
++    DCHECK(target->is_bound());
++    __ b(target->pos() - __ pc_offset(), LeaveLK);
+   }
+ }
+ 
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+index 244619acf3d..6c4b44a57bf 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+@@ -1960,22 +1960,19 @@ void InstructionSelector::VisitSwitch(OpIndex node, const SwitchInfo& sw) {
+     size_t table_time_cost = 3;
+     size_t lookup_space_cost = 3 + 2 * sw.case_count();
+     size_t lookup_time_cost = sw.case_count();
+-    if (sw.case_count() > 0 &&
++    if (sw.case_count() > 5 &&
+         table_space_cost + 3 * table_time_cost <=
+             lookup_space_cost + 3 * lookup_time_cost &&
+         sw.min_value() > std::numeric_limits<int32_t>::min() &&
+         sw.value_range() <= kMaxTableSwitchValueRange) {
+       InstructionOperand index_operand = value_operand;
+       if (sw.min_value()) {
+-      index_operand = g.TempRegister();
+-      Emit(kPPC_Sub, index_operand, value_operand,
+-           g.TempImmediate(sw.min_value()));
++        index_operand = g.TempRegister();
++        Emit(kPPC_Sub, index_operand, value_operand,
++             g.TempImmediate(sw.min_value()));
+       }
+-      // Zero extend, because we use it as 64-bit index into the jump table.
+-      InstructionOperand index_operand_zero_ext = g.TempRegister();
+-      Emit(kPPC_Uint32ToUint64, index_operand_zero_ext, index_operand);
+-      index_operand = index_operand_zero_ext;
+-      // Generate a table lookup.
++      // AssembleArchTableSwitch reads only the low 32 bits via CmpU32 and
++      // rldic(..., 2, 30), so no separate zero-extension instruction is needed.
+       return EmitTableSwitch(sw, index_operand);
+     }
+   }

@@ -1,0 +1,881 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 exploit PowerPC rotate-and-mask bit-tests, elide dead extends, fold root/disp and const-mul
+
+Portability and performance optimization worth sending upstream (shared with chromium).
+
+1. Emits 1-instruction `andi.`, `andis.`, `rlwinm.`, and 64-bit `rldicl.` (with
+   single-use `shl`/`shr` shift absorption) across `VisitWordCompareZero`,
+   `kPPC_Tst32`, `kPPC_Tst64`, `MacroAssembler::CheckPageFlag`, and `AndU32`.
+2. Elides redundant `TruncateWord64ToWord32` (`extsw`) across width-oblivious
+   32-bit PowerPC consumers and implements `Word32ResultIsZeroExtended` in
+   `VisitChangeUint32ToUint64` and `ZeroExtendsWord32ToWord64NoPhis`.
+3. Strength-reduces constant `Int32Mul` and `Int64Mul` (`0`, `1`, `-1`, `2^k`,
+   `2^k + 1`, `2^k - 1`, and `is_int16` `mulli`).
+4. Folds root-relative `ExternalConstant` (`kMode_Root` immediate displacements)
+   and `Word64Add(base, disp1) + disp2` in `VisitLoadCommon`/`VisitStoreCommon`,
+   and fixes `ASSEMBLE_STORE_FLOAT` `is_atomic` input index (`index + 1`).
+ISA 2.07; identical on POWER8 and POWER9.
+
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index 344b0059f44..34277f0cdc1 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -2546,8 +2546,22 @@ void MacroAssembler::CheckPageFlag(
+   ClearRightImm(scratch, object, Operand(kPageSizeBits));
+   LoadU64(scratch, MemOperand(scratch, MemoryChunk::FlagsOffset()), r0);
+ 
+-  mov(r0, Operand(mask));
+-  and_(r0, scratch, r0, SetRC);
++  uint32_t umask = static_cast<uint32_t>(mask);
++  if (mask > 0 && is_uint16(umask)) {
++    andi(r0, scratch, Operand(umask));
++  } else if (mask > 0 && (umask & 0xFFFFu) == 0) {
++    andis(r0, scratch, Operand(umask >> 16));
++  } else if (mask > 0 &&
++             base::bits::CountPopulation(umask) ==
++                 (32u - base::bits::CountLeadingZeros32(umask) -
++                  base::bits::CountTrailingZeros32(umask))) {
++    int mb = base::bits::CountLeadingZeros32(umask);
++    int me = 31 - base::bits::CountTrailingZeros32(umask);
++    rlwinm(r0, scratch, 0, mb, me, SetRC);
++  } else {
++    mov(r0, Operand(mask));
++    and_(r0, scratch, r0, SetRC);
++  }
+ 
+   if (cc == ne) {
+     bne(condition_met, cr0);
+@@ -2866,37 +2880,66 @@ void MacroAssembler::XorU64(Register dst, Register src, Register value,
+ 
+ void MacroAssembler::AndU32(Register dst, Register src, const Operand& value,
+                             Register scratch, RCBit r) {
+-  AndU64(dst, src, value, scratch, r);
++  if (value.IsImmediate() && !value.IsHeapNumberRequest() &&
++      value.rmode_ == RelocInfo::NO_INFO) {
++    uint32_t umask = static_cast<uint32_t>(value.immediate());
++    if (umask == 0) {
++      if (r == SetRC) {
++        andi(dst, src, Operand::Zero());
++      } else {
++        li(dst, Operand::Zero());
++      }
++      return;
++    }
++    if ((umask & 0x80000000u) == 0) {
++      if (r == SetRC && is_uint16(umask)) {
++        andi(dst, src, Operand(umask));
++        return;
++      }
++      if (r == SetRC && (umask & 0xFFFFu) == 0) {
++        andis(dst, src, Operand(umask >> 16));
++        return;
++      }
++      int mb = base::bits::CountLeadingZeros32(umask);
++      int me = 31 - base::bits::CountTrailingZeros32(umask);
++      if (base::bits::CountPopulation(umask) ==
++          static_cast<unsigned>(me - mb + 1)) {
++        rlwinm(dst, src, 0, mb, me, r);
++        return;
++      }
++    }
++  }
++  AndU64(dst, src, value, scratch, LeaveRC);
+   extsw(dst, dst, r);
+ }
+ 
+ void MacroAssembler::AndU32(Register dst, Register src, Register value,
+                             RCBit r) {
+-  AndU64(dst, src, value, r);
++  AndU64(dst, src, value, LeaveRC);
+   extsw(dst, dst, r);
+ }
+ 
+ void MacroAssembler::OrU32(Register dst, Register src, const Operand& value,
+                            Register scratch, RCBit r) {
+-  OrU64(dst, src, value, scratch, r);
++  OrU64(dst, src, value, scratch, LeaveRC);
+   extsw(dst, dst, r);
+ }
+ 
+ void MacroAssembler::OrU32(Register dst, Register src, Register value,
+                            RCBit r) {
+-  OrU64(dst, src, value, r);
++  OrU64(dst, src, value, LeaveRC);
+   extsw(dst, dst, r);
+ }
+ 
+ void MacroAssembler::XorU32(Register dst, Register src, const Operand& value,
+                             Register scratch, RCBit r) {
+-  XorU64(dst, src, value, scratch, r);
++  XorU64(dst, src, value, scratch, LeaveRC);
+   extsw(dst, dst, r);
+ }
+ 
+ void MacroAssembler::XorU32(Register dst, Register src, Register value,
+                             RCBit r) {
+-  XorU64(dst, src, value, r);
++  XorU64(dst, src, value, LeaveRC);
+   extsw(dst, dst, r);
+ }
+ 
+diff --git a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+index ebd83c4b3b1..4ad0384051d 100644
+--- a/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/code-generator-ppc.cc
+@@ -150,7 +150,12 @@ class PPCOperandConverter final : public InstructionOperandConverter {
+         return MemOperand(InputRegister(index + 0), InputRegister(index + 1));
+       case kMode_Root:
+         *first_index += 1;
+-        return MemOperand(kRootRegister, InputRegister(index));
++        if (instr_->InputAt(index)->IsRegister()) {
++          if (mode) *mode = kMode_MRR;
++          return MemOperand(kRootRegister, InputRegister(index));
++        }
++        if (mode) *mode = kMode_MRI;
++        return MemOperand(kRootRegister, InputInt64(index));
+     }
+     UNREACHABLE();
+   }
+@@ -593,7 +598,7 @@ Condition FlagsConditionToCondition(FlagsCondition condition, ArchOpcode op) {
+     AddressingMode mode = kMode_None;                           \
+     MemOperand operand = i.MemoryOperand(&mode, &index);        \
+     DoubleRegister value = i.InputDoubleRegister(index);        \
+-    bool is_atomic = i.InputInt32(3);                           \
++    bool is_atomic = i.InputInt32(index + 1);                   \
+     if (is_atomic) __ lwsync();                                 \
+     /* removed frsp as instruction-selector checked */          \
+     /* value to be kFloat32 */                                  \
+@@ -877,6 +882,45 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+   PPCOperandConverter i(this, instr);
+   ArchOpcode opcode = ArchOpcodeField::decode(instr->opcode());
+ 
++  if ((opcode == kPPC_Mul32 || opcode == kPPC_Mul64) &&
++      FlagsModeField::decode(instr->opcode()) == kFlags_none &&
++      !HasRegisterInput(instr, 1)) {
++    const bool is_mul32 = (opcode == kPPC_Mul32);
++    Register out = i.OutputRegister();
++    Register in0 = i.InputRegister(0);
++    int64_t imm = i.InputInt64(1);
++    if (imm == 0) {
++      __ li(out, Operand::Zero());
++    } else if (imm == 1) {
++      __ Move(out, in0);
++    } else if (imm == -1) {
++      __ neg(out, in0, LeaveOE, LeaveRC);
++    } else if (imm > 0 &&
++               base::bits::IsPowerOfTwo(static_cast<uint64_t>(imm))) {
++      int k = base::bits::WhichPowerOfTwo(static_cast<uint64_t>(imm));
++      if (is_mul32) {
++        __ slwi(out, in0, Operand(k));
++      } else {
++        __ sldi(out, in0, Operand(k));
++      }
++    } else if (imm > 1 &&
++               base::bits::IsPowerOfTwo(static_cast<uint64_t>(imm - 1))) {
++      int k = base::bits::WhichPowerOfTwo(static_cast<uint64_t>(imm - 1));
++      __ sldi(r0, in0, Operand(k));
++      __ add(out, r0, in0);
++    } else if (imm > 1 &&
++               base::bits::IsPowerOfTwo(static_cast<uint64_t>(imm + 1))) {
++      int k = base::bits::WhichPowerOfTwo(static_cast<uint64_t>(imm + 1));
++      __ sldi(r0, in0, Operand(k));
++      __ sub(out, r0, in0);
++    } else {
++      DCHECK(is_int16(imm));
++      __ mulli(out, in0, Operand(imm));
++    }
++    DCHECK_EQ(LeaveRC, i.OutputRCBit());
++    return kSuccess;
++  }
++
+   switch (opcode) {
+     case kArchCallCodeObject: {
+       v8::internal::Assembler::BlockTrampolinePoolScope block_trampoline_pool(
+@@ -1738,14 +1782,23 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+       break;
+     case kPPC_Tst32:
+       if (HasRegisterInput(instr, 1)) {
+-        __ and_(r0, i.InputRegister(0), i.InputRegister(1), i.OutputRCBit());
++        __ and_(r0, i.InputRegister(0), i.InputRegister(1), LeaveRC);
+         // The upper words of Word32 inputs are not defined, so CR0 has to be
+         // taken from the sign-extended low word of the result.
+         __ extsw(r0, r0, i.OutputRCBit());
+       } else {
+-        // andi. clears bits 16..63, so the result is already its own sign
+-        // extension and the CR0 it recorded already describes the low word.
+-        __ andi(r0, i.InputRegister(0), i.InputImmediate(1));
++        uint32_t mask = static_cast<uint32_t>(i.InputInt32(1));
++        if (is_uint16(mask)) {
++          __ andi(r0, i.InputRegister(0), Operand(mask));
++        } else if ((mask & 0xFFFFu) == 0) {
++          __ andis(r0, i.InputRegister(0), Operand(mask >> 16));
++        } else {
++          int mb = base::bits::CountLeadingZeros32(mask);
++          int me = 31 - base::bits::CountTrailingZeros32(mask);
++          DCHECK_EQ(base::bits::CountPopulation(mask),
++                    static_cast<unsigned>(me - mb + 1));
++          __ rlwinm(r0, i.InputRegister(0), 0, mb, me, SetRC);
++        }
+       }
+       DCHECK_EQ(SetRC, i.OutputRCBit());
+       break;
+@@ -1753,7 +1806,28 @@ CodeGenerator::CodeGenResult CodeGenerator::AssembleArchInstruction(
+       if (HasRegisterInput(instr, 1)) {
+         __ and_(r0, i.InputRegister(0), i.InputRegister(1), i.OutputRCBit());
+       } else {
+-        __ andi(r0, i.InputRegister(0), i.InputImmediate(1));
++        uint64_t mask = static_cast<uint64_t>(i.InputInt64(1));
++        if (is_uint16(mask)) {
++          __ andi(r0, i.InputRegister(0), Operand(mask));
++        } else if ((mask & ~uint64_t{0xFFFF0000u}) == 0) {
++          __ andis(r0, i.InputRegister(0), Operand(mask >> 16));
++        } else if (mask != 0 && (mask >> 32) == 0 &&
++                   base::bits::CountPopulation(static_cast<uint32_t>(mask)) ==
++                       (32u -
++                        base::bits::CountLeadingZeros32(
++                            static_cast<uint32_t>(mask)) -
++                        base::bits::CountTrailingZeros32(
++                            static_cast<uint32_t>(mask)))) {
++          uint32_t m32 = static_cast<uint32_t>(mask);
++          int mb = base::bits::CountLeadingZeros32(m32);
++          int me = 31 - base::bits::CountTrailingZeros32(m32);
++          __ rlwinm(r0, i.InputRegister(0), 0, mb, me, SetRC);
++        } else {
++          int lsb = base::bits::CountTrailingZeros64(mask);
++          int width = base::bits::CountPopulation(mask);
++          DCHECK_EQ(lsb + width + base::bits::CountLeadingZeros64(mask), 64);
++          __ rldicl(r0, i.InputRegister(0), (64 - lsb) & 63, 64 - width, SetRC);
++        }
+       }
+       DCHECK_EQ(SetRC, i.OutputRCBit());
+       break;
+diff --git a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+index 6c4b44a57bf..fb18bfc2a7f 100644
+--- a/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
++++ b/deps/v8/src/compiler/backend/ppc/instruction-selector-ppc.cc
+@@ -32,6 +32,10 @@ class PPCOperandGenerator final : public OperandGenerator {
+   explicit PPCOperandGenerator(InstructionSelector* selector)
+       : OperandGenerator(selector) {}
+ 
++  InstructionOperand TempImmediate64(int64_t value) {
++    return sequence()->AddImmediate(Constant(value));
++  }
++
+   InstructionOperand UseOperand(OpIndex node, ImmediateMode mode) {
+     if (CanBeImmediate(node, mode)) {
+       return UseImmediate(node);
+@@ -87,6 +91,28 @@ void VisitRRR(InstructionSelector* selector, InstructionCode opcode,
+                  g.UseRegister(op.input(1)));
+ }
+ 
++static inline OpIndex UnwrapTruncateWord64ToWord32(InstructionSelector* sel,
++                                                   OpIndex node) {
++  const Operation& op = sel->Get(node);
++  if (op.Is<Opmask::kTruncateWord64ToWord32>()) {
++    return op.Cast<ChangeOp>().input();
++  }
++  return node;
++}
++
++void VisitRRO32(InstructionSelector* selector, InstructionCode opcode,
++                OpIndex node, ImmediateMode operand_mode) {
++  PPCOperandGenerator g(selector);
++  const Operation& op = selector->Get(node);
++  OpIndex lhs = UnwrapTruncateWord64ToWord32(selector, op.input(0));
++  OpIndex rhs = op.input(1);
++  InstructionOperand rhs_op =
++      g.CanBeImmediate(rhs, operand_mode)
++          ? g.UseImmediate(rhs)
++          : g.UseRegister(UnwrapTruncateWord64ToWord32(selector, rhs));
++  selector->Emit(opcode, g.DefineAsRegister(node), g.UseRegister(lhs), rhs_op);
++}
++
+ void VisitRRO(InstructionSelector* selector, InstructionCode opcode,
+               OpIndex node, ImmediateMode operand_mode) {
+   PPCOperandGenerator g(selector);
+@@ -321,9 +347,53 @@ static void VisitLoadCommon(InstructionSelector* selector, OpIndex node,
+ 
+   bool is_atomic = load.is_atomic();
+ 
++  int64_t disp2 = 0;
++  if (mode != kNoImmediate &&
++      selector->MatchSignedIntegralConstant(offset, &disp2)) {
++    const Operation& base_op = selector->Get(base);
++    if (base_op.Is<Opmask::kExternalConstant>()) {
++      const ConstantOp& constant_base = base_op.Cast<ConstantOp>();
++      if (selector->CanAddressRelativeToRootsRegister(
++              constant_base.external_reference())) {
++        ptrdiff_t const delta =
++            disp2 +
++            MacroAssemblerBase::RootRegisterOffsetForExternalReference(
++                selector->isolate(), constant_base.external_reference());
++        if (g.CanBeImmediate(delta, mode)) {
++          selector->Emit(opcode | AddressingModeField::encode(kMode_Root),
++                         g.DefineAsRegister(node),
++                         g.TempImmediate(static_cast<int32_t>(delta)),
++                         g.UseImmediate(is_atomic));
++          return;
++        }
++      }
++    } else if (base_op.Is<Opmask::kWord64Add>()) {
++      const WordBinopOp& add = base_op.Cast<WordBinopOp>();
++      int64_t disp1 = 0;
++      if (selector->MatchSignedIntegralConstant(add.right(), &disp1)) {
++        int64_t combined = 0;
++        if (!base::bits::SignedAddOverflow64(disp1, disp2, &combined) &&
++            g.CanBeImmediate(combined, mode)) {
++          if (selector->Is<LoadRootRegisterOp>(add.left())) {
++            selector->Emit(opcode | AddressingModeField::encode(kMode_Root),
++                           g.DefineAsRegister(node),
++                           g.TempImmediate(static_cast<int32_t>(combined)),
++                           g.UseImmediate(is_atomic));
++          } else {
++            selector->Emit(opcode | AddressingModeField::encode(kMode_MRI),
++                           g.DefineAsRegister(node), g.UseRegister(add.left()),
++                           g.TempImmediate(static_cast<int32_t>(combined)),
++                           g.UseImmediate(is_atomic));
++          }
++          return;
++        }
++      }
++    }
++  }
++
+   if (selector->Is<LoadRootRegisterOp>(base)) {
+     selector->Emit(opcode |= AddressingModeField::encode(kMode_Root),
+-                   g.DefineAsRegister(node), g.UseRegister(offset),
++                   g.DefineAsRegister(node), g.UseOperand(offset, mode),
+                    g.UseImmediate(is_atomic));
+   } else if (g.CanBeImmediate(offset, mode)) {
+     selector->Emit(opcode | AddressingModeField::encode(kMode_MRI),
+@@ -436,10 +506,12 @@ void VisitStoreCommon(InstructionSelector* selector, OpIndex node,
+       case MemoryRepresentation::Int8():
+       case MemoryRepresentation::Uint8():
+         opcode = kPPC_StoreWord8;
++        value = UnwrapTruncateWord64ToWord32(selector, value);
+         break;
+       case MemoryRepresentation::Int16():
+       case MemoryRepresentation::Uint16():
+         opcode = kPPC_StoreWord16;
++        value = UnwrapTruncateWord64ToWord32(selector, value);
+         break;
+       case MemoryRepresentation::Int32():
+       case MemoryRepresentation::Uint32(): {
+@@ -449,6 +521,8 @@ void VisitStoreCommon(InstructionSelector* selector, OpIndex node,
+           opcode = kPPC_StoreByteRev32;
+           value = reverse_op.input(0);
+           mode = kNoImmediate;
++        } else {
++          value = UnwrapTruncateWord64ToWord32(selector, value);
+         }
+         break;
+       }
+@@ -502,10 +576,54 @@ void VisitStoreCommon(InstructionSelector* selector, OpIndex node,
+         UNREACHABLE();
+     }
+ 
++    int64_t disp2 = 0;
++    if (mode != kNoImmediate &&
++        selector->MatchSignedIntegralConstant(offset, &disp2)) {
++      const Operation& base_op = selector->Get(base);
++      if (base_op.Is<Opmask::kExternalConstant>()) {
++        const ConstantOp& constant_base = base_op.Cast<ConstantOp>();
++        if (selector->CanAddressRelativeToRootsRegister(
++                constant_base.external_reference())) {
++          ptrdiff_t const delta =
++              disp2 +
++              MacroAssemblerBase::RootRegisterOffsetForExternalReference(
++                  selector->isolate(), constant_base.external_reference());
++          if (g.CanBeImmediate(delta, mode)) {
++            selector->Emit(opcode | AddressingModeField::encode(kMode_Root),
++                           g.NoOutput(),
++                           g.TempImmediate(static_cast<int32_t>(delta)),
++                           g.UseRegister(value), g.UseImmediate(is_atomic));
++            return;
++          }
++        }
++      } else if (base_op.Is<Opmask::kWord64Add>()) {
++        const WordBinopOp& add = base_op.Cast<WordBinopOp>();
++        int64_t disp1 = 0;
++        if (selector->MatchSignedIntegralConstant(add.right(), &disp1)) {
++          int64_t combined = 0;
++          if (!base::bits::SignedAddOverflow64(disp1, disp2, &combined) &&
++              g.CanBeImmediate(combined, mode)) {
++            if (selector->Is<LoadRootRegisterOp>(add.left())) {
++              selector->Emit(opcode | AddressingModeField::encode(kMode_Root),
++                             g.NoOutput(),
++                             g.TempImmediate(static_cast<int32_t>(combined)),
++                             g.UseRegister(value), g.UseImmediate(is_atomic));
++            } else {
++              selector->Emit(opcode | AddressingModeField::encode(kMode_MRI),
++                             g.NoOutput(), g.UseRegister(add.left()),
++                             g.TempImmediate(static_cast<int32_t>(combined)),
++                             g.UseRegister(value), g.UseImmediate(is_atomic));
++            }
++            return;
++          }
++        }
++      }
++    }
++
+     if (selector->Is<LoadRootRegisterOp>(base)) {
+       selector->Emit(opcode | AddressingModeField::encode(kMode_Root),
+-                     g.NoOutput(), g.UseRegister(offset), g.UseRegister(value),
+-                     g.UseImmediate(is_atomic));
++                     g.NoOutput(), g.UseOperand(offset, mode),
++                     g.UseRegister(value), g.UseImmediate(is_atomic));
+     } else if (g.CanBeImmediate(offset, mode)) {
+       selector->Emit(opcode | AddressingModeField::encode(kMode_MRI),
+                      g.NoOutput(), g.UseRegister(base), g.UseImmediate(offset),
+@@ -624,7 +742,7 @@ void InstructionSelector::VisitWord32And(OpIndex node) {
+   if (MatchSignedIntegralConstant(bitwise_and.right(), &value) &&
+       IsContiguousMask32(value, &mb, &me)) {
+     int sh = 0;
+-    OpIndex left = bitwise_and.left();
++    OpIndex left = UnwrapTruncateWord64ToWord32(this, bitwise_and.left());
+     const Operation& lhs = Get(left);
+     if ((lhs.Is<Opmask::kWord32ShiftRightLogical>() ||
+          lhs.Is<Opmask::kWord32ShiftLeft>()) &&
+@@ -634,7 +752,7 @@ void InstructionSelector::VisitWord32And(OpIndex node) {
+       const ShiftOp& shift_op = lhs.Cast<ShiftOp>();
+       if (MatchIntegralWord32Constant(shift_op.right(), &shift_by) &&
+           base::IsInRange(shift_by, 0, 31)) {
+-        left = shift_op.left();
++        left = UnwrapTruncateWord64ToWord32(this, shift_op.left());
+         sh = shift_by;
+         if (lhs.Is<Opmask::kWord32ShiftRightLogical>()) {
+           // Adjust the mask such that it doesn't include any rotated bits.
+@@ -652,6 +770,14 @@ void InstructionSelector::VisitWord32And(OpIndex node) {
+       return;
+     }
+   }
++  if (g.CanBeImmediate(bitwise_and.right(), kInt16Imm_Unsigned)) {
++    OpIndex left = UnwrapTruncateWord64ToWord32(this, bitwise_and.left());
++    if (!Get(left).Is<Opmask::kBitwiseXor>()) {
++      Emit(kPPC_And, g.DefineAsRegister(node), g.UseRegister(left),
++           g.UseImmediate(bitwise_and.right()));
++      return;
++    }
++  }
+   VisitLogical(this, node, kPPC_And, CanCover(node, bitwise_and.left()),
+                CanCover(node, bitwise_and.right()), kInt16Imm_Unsigned);
+ }
+@@ -807,13 +933,13 @@ void InstructionSelector::VisitWord32Shl(OpIndex node) {
+       if (me < sh) me = sh;
+       if (mb >= me) {
+         Emit(kPPC_RotLeftAndMask32, g.DefineAsRegister(node),
+-             g.UseRegister(bitwise_and.left()), g.TempImmediate(sh),
+-             g.TempImmediate(mb), g.TempImmediate(me));
++             g.UseRegister(UnwrapTruncateWord64ToWord32(this, bitwise_and.left())),
++             g.TempImmediate(sh), g.TempImmediate(mb), g.TempImmediate(me));
+         return;
+       }
+     }
+   }
+-  VisitRRO(this, kPPC_ShiftLeft32, node, kShift32Imm);
++  VisitRRO32(this, kPPC_ShiftLeft32, node, kShift32Imm);
+ }
+ 
+ void InstructionSelector::VisitWord64Shl(OpIndex node) {
+@@ -899,13 +1025,13 @@ void InstructionSelector::VisitWord32Shr(OpIndex node) {
+       sh = (32 - sh) & 0x1F;
+       if (mb >= me) {
+         Emit(kPPC_RotLeftAndMask32, g.DefineAsRegister(node),
+-             g.UseRegister(bitwise_and.left()), g.TempImmediate(sh),
+-             g.TempImmediate(mb), g.TempImmediate(me));
++             g.UseRegister(UnwrapTruncateWord64ToWord32(this, bitwise_and.left())),
++             g.TempImmediate(sh), g.TempImmediate(mb), g.TempImmediate(me));
+         return;
+       }
+     }
+   }
+-  VisitRRO(this, kPPC_ShiftRight32, node, kShift32Imm);
++  VisitRRO32(this, kPPC_ShiftRight32, node, kShift32Imm);
+ }
+ 
+ void InstructionSelector::VisitWord64Shr(OpIndex node) {
+@@ -966,16 +1092,16 @@ void InstructionSelector::VisitWord32Sar(OpIndex node) {
+       uint32_t shl_by = shl_value;
+       if ((sar_by == shl_by) && (sar_by == 16)) {
+         Emit(kPPC_ExtendSignWord16, g.DefineAsRegister(node),
+-             g.UseRegister(shl.left()));
++             g.UseRegister(UnwrapTruncateWord64ToWord32(this, shl.left())));
+         return;
+       } else if ((sar_by == shl_by) && (sar_by == 24)) {
+         Emit(kPPC_ExtendSignWord8, g.DefineAsRegister(node),
+-             g.UseRegister(shl.left()));
++             g.UseRegister(UnwrapTruncateWord64ToWord32(this, shl.left())));
+         return;
+       }
+     }
+   }
+-  VisitRRO(this, kPPC_ShiftRightAlg32, node, kShift32Imm);
++  VisitRRO32(this, kPPC_ShiftRightAlg32, node, kShift32Imm);
+ }
+ 
+ void InstructionSelector::VisitWord64Sar(OpIndex node) {
+@@ -1015,7 +1141,7 @@ void InstructionSelector::VisitWord64Sar(OpIndex node) {
+ }
+ 
+ void InstructionSelector::VisitWord32Rol(OpIndex node) {
+-  VisitRRO(this, kPPC_RotLeft32, node, kShift32Imm);
++  VisitRRO32(this, kPPC_RotLeft32, node, kShift32Imm);
+ }
+ 
+ void InstructionSelector::VisitWord64Rol(OpIndex node) {
+@@ -1024,7 +1150,7 @@ void InstructionSelector::VisitWord64Rol(OpIndex node) {
+ 
+ // TODO(mbrandy): Absorb logical-and into rlwinm?
+ void InstructionSelector::VisitWord32Ror(OpIndex node) {
+-  VisitRRO(this, kPPC_RotRight32, node, kShift32Imm);
++  VisitRRO32(this, kPPC_RotRight32, node, kShift32Imm);
+ }
+ 
+ // TODO(mbrandy): Absorb logical-and into rldic?
+@@ -1129,7 +1255,7 @@ void InstructionSelector::VisitSimd128ReverseBytes(OpIndex node) {
+ }
+ 
+ void InstructionSelector::VisitInt32Add(OpIndex node) {
+-  VisitBinop(this, node, kPPC_Add32, kInt16Imm);
++  VisitRRO32(this, kPPC_Add32, node, kInt16Imm);
+ }
+ 
+ void InstructionSelector::VisitInt64Add(OpIndex node) {
+@@ -1140,9 +1266,10 @@ void InstructionSelector::VisitInt32Sub(OpIndex node) {
+   PPCOperandGenerator g(this);
+   const WordBinopOp& sub = this->Get(node).template Cast<WordBinopOp>();
+   if (this->MatchIntegralZero(sub.left())) {
+-    Emit(kPPC_Neg, g.DefineAsRegister(node), g.UseRegister(sub.right()));
++    Emit(kPPC_Neg, g.DefineAsRegister(node),
++         g.UseRegister(UnwrapTruncateWord64ToWord32(this, sub.right())));
+   } else {
+-    VisitBinop(this, node, kPPC_Sub, kInt16Imm_Negate);
++    VisitRRO32(this, kPPC_Sub, node, kInt16Imm_Negate);
+   }
+ }
+ 
+@@ -1206,13 +1333,63 @@ void EmitInt64MulWithOverflow(InstructionSelector* selector, OpIndex node,
+   selector->EmitWithContinuation(kPPC_Cmp64, high, result_sign, cont);
+ }
+ 
++static inline bool CanBeMulImmediate(int64_t imm, bool is32) {
++  if (imm == 0 || imm == 1 || imm == -1 || is_int16(imm)) return true;
++  if (imm > 0 && base::bits::IsPowerOfTwo(static_cast<uint64_t>(imm))) {
++    return !is32 || base::bits::WhichPowerOfTwo(static_cast<uint64_t>(imm)) < 32;
++  }
++  if (imm > 1 && base::bits::IsPowerOfTwo(static_cast<uint64_t>(imm - 1))) {
++    return !is32 ||
++           base::bits::WhichPowerOfTwo(static_cast<uint64_t>(imm - 1)) < 32;
++  }
++  if (imm > 1 && base::bits::IsPowerOfTwo(static_cast<uint64_t>(imm + 1))) {
++    return !is32 ||
++           base::bits::WhichPowerOfTwo(static_cast<uint64_t>(imm + 1)) < 32;
++  }
++  return false;
++}
++
+ }  // namespace
+ 
+ void InstructionSelector::VisitInt32Mul(OpIndex node) {
+-  VisitRRR(this, kPPC_Mul32, node);
++  PPCOperandGenerator g(this);
++  const WordBinopOp& op = Cast<WordBinopOp>(node);
++  OpIndex lhs = op.left();
++  OpIndex rhs = op.right();
++  int32_t imm = 0;
++  if (MatchIntegralWord32Constant(rhs, &imm) && CanBeMulImmediate(imm, true)) {
++    Emit(kPPC_Mul32, g.DefineAsRegister(node),
++         g.UseRegister(UnwrapTruncateWord64ToWord32(this, lhs)),
++         g.TempImmediate(imm));
++    return;
++  }
++  if (MatchIntegralWord32Constant(lhs, &imm) && CanBeMulImmediate(imm, true)) {
++    Emit(kPPC_Mul32, g.DefineAsRegister(node),
++         g.UseRegister(UnwrapTruncateWord64ToWord32(this, rhs)),
++         g.TempImmediate(imm));
++    return;
++  }
++  Emit(kPPC_Mul32, g.DefineAsRegister(node),
++       g.UseRegister(UnwrapTruncateWord64ToWord32(this, lhs)),
++       g.UseRegister(UnwrapTruncateWord64ToWord32(this, rhs)));
+ }
+ 
+ void InstructionSelector::VisitInt64Mul(OpIndex node) {
++  PPCOperandGenerator g(this);
++  const WordBinopOp& op = Cast<WordBinopOp>(node);
++  OpIndex lhs = op.left();
++  OpIndex rhs = op.right();
++  int64_t imm = 0;
++  if (MatchSignedIntegralConstant(rhs, &imm) && CanBeMulImmediate(imm, false)) {
++    Emit(kPPC_Mul64, g.DefineAsRegister(node), g.UseRegister(lhs),
++         g.TempImmediate64(imm));
++    return;
++  }
++  if (MatchSignedIntegralConstant(lhs, &imm) && CanBeMulImmediate(imm, false)) {
++    Emit(kPPC_Mul64, g.DefineAsRegister(node), g.UseRegister(rhs),
++         g.TempImmediate64(imm));
++    return;
++  }
+   VisitRRR(this, kPPC_Mul64, node);
+ }
+ 
+@@ -1453,26 +1630,105 @@ void InstructionSelector::VisitSignExtendWord32ToInt64(OpIndex node) {
+   VisitRR(this, kPPC_ExtendSignWord32, node);
+ }
+ 
++namespace {
++
++bool Word32ResultIsZeroExtended(InstructionSelector* sel, OpIndex node) {
++  const Operation& op = sel->Get(node);
++  switch (op.opcode) {
++    case Opcode::kLoad: {
++      const LoadOp& load = op.Cast<LoadOp>();
++      switch (load.loaded_rep) {
++        case MemoryRepresentation::Uint8():
++        case MemoryRepresentation::Uint16():
++        case MemoryRepresentation::Int32():
++        case MemoryRepresentation::Uint32():
++          return load.result_rep == RegisterRepresentation::Word32();
++#ifdef V8_COMPRESS_POINTERS
++        case MemoryRepresentation::AnyTagged():
++        case MemoryRepresentation::TaggedPointer():
++        case MemoryRepresentation::TaggedSigned():
++          return load.result_rep == RegisterRepresentation::Compressed();
++#endif
++        default:
++          return false;
++      }
++    }
++    case Opcode::kShift: {
++      const ShiftOp& shift = op.Cast<ShiftOp>();
++      return shift.rep == WordRepresentation::Word32() &&
++             (shift.kind == ShiftOp::Kind::kShiftRightLogical ||
++              shift.kind == ShiftOp::Kind::kShiftLeft ||
++              shift.kind == ShiftOp::Kind::kRotateLeft ||
++              shift.kind == ShiftOp::Kind::kRotateRight);
++    }
++    case Opcode::kWordUnary: {
++      const WordUnaryOp& unop = op.Cast<WordUnaryOp>();
++      return unop.rep == WordRepresentation::Word32() &&
++             (unop.kind == WordUnaryOp::Kind::kCountLeadingZeros ||
++              unop.kind == WordUnaryOp::Kind::kCountTrailingZeros ||
++              unop.kind == WordUnaryOp::Kind::kPopCount);
++    }
++    case Opcode::kWordBinop: {
++      const WordBinopOp& binop = op.Cast<WordBinopOp>();
++      if (binop.rep != WordRepresentation::Word32() ||
++          binop.kind != WordBinopOp::Kind::kBitwiseAnd) {
++        return false;
++      }
++      int64_t value = 0;
++      if (!sel->MatchSignedIntegralConstant(binop.right(), &value)) {
++        return false;
++      }
++      int mb = 0;
++      int me = 0;
++      if (IsContiguousMask32(static_cast<uint32_t>(value), &mb, &me) &&
++          !sel->Get(UnwrapTruncateWord64ToWord32(sel, binop.left()))
++               .Is<ShiftOp>()) {
++        return true;
++      }
++      if (is_uint16(value) &&
++          !sel->Get(UnwrapTruncateWord64ToWord32(sel, binop.left()))
++               .Is<Opmask::kBitwiseXor>()) {
++        return true;
++      }
++      return false;
++    }
++    default:
++      return false;
++  }
++}
++
++}  // namespace
++
+ bool InstructionSelector::ZeroExtendsWord32ToWord64NoPhis(OpIndex node) {
+-  UNIMPLEMENTED();
++  return Word32ResultIsZeroExtended(this, node);
+ }
+ 
+ void InstructionSelector::VisitChangeUint32ToUint64(OpIndex node) {
+-  // Measured in Octane: the common shape is `extsw rA,rB; rldicl rA,rA,0,32`,
+-  // where the clrldi overwrites every bit the extsw wrote. If the producer is
+-  // itself a 32-bit sign extension, the clear alone suffices, so emit it
+-  // against the original input and drop the dead extend. Measured over
+-  // crypto+richards+deltablue: the adjacent pair drops 71 -> 57.
+   const Operation& op = Get(node);
+   OpIndex input = op.input(0);
++  if (Word32ResultIsZeroExtended(this, input)) {
++    EmitIdentity(node);
++    return;
++  }
++  if (Get(input).Is<Opmask::kTruncateWord64ToWord32>()) {
++    PPCOperandGenerator g(this);
++    Emit(kPPC_Uint32ToUint64, g.DefineAsRegister(node),
++         g.UseRegister(UnwrapTruncateWord64ToWord32(this, input)));
++    return;
++  }
+   if (const ChangeOp* change = Get(input).TryCast<ChangeOp>()) {
+     if (change->kind == ChangeOp::Kind::kSignExtend &&
+         change->from == RegisterRepresentation::Word32() &&
+         change->to == RegisterRepresentation::Word64() &&
+         CanCover(node, input)) {
++      OpIndex orig = Get(input).input(0);
++      if (Word32ResultIsZeroExtended(this, orig)) {
++        EmitIdentity(node);
++        return;
++      }
+       PPCOperandGenerator g(this);
+       Emit(kPPC_Uint32ToUint64, g.DefineAsRegister(node),
+-           g.UseRegister(Get(input).input(0)));
++           g.UseRegister(UnwrapTruncateWord64ToWord32(this, orig)));
+       return;
+     }
+   }
+@@ -1807,8 +2063,26 @@ void VisitWordCompare(InstructionSelector* selector, OpIndex node,
+ 
+ void VisitWord32Compare(InstructionSelector* selector, OpIndex node,
+                         FlagsContinuation* cont) {
++  PPCOperandGenerator g(selector);
+   ImmediateMode mode = (CompareLogical(cont) ? kInt16Imm_Unsigned : kInt16Imm);
+-  VisitWordCompare(selector, node, kPPC_Cmp32, cont, false, mode);
++  const Operation& op = selector->Get(node);
++  OpIndex lhs = op.input(0);
++  OpIndex rhs = op.input(1);
++  if (g.CanBeImmediate(rhs, mode)) {
++    VisitCompare(selector, kPPC_Cmp32,
++                 g.UseRegister(UnwrapTruncateWord64ToWord32(selector, lhs)),
++                 g.UseImmediate(rhs), cont);
++  } else if (g.CanBeImmediate(lhs, mode)) {
++    cont->Commute();
++    VisitCompare(selector, kPPC_Cmp32,
++                 g.UseRegister(UnwrapTruncateWord64ToWord32(selector, rhs)),
++                 g.UseImmediate(lhs), cont);
++  } else {
++    VisitCompare(selector, kPPC_Cmp32,
++                 g.UseRegister(UnwrapTruncateWord64ToWord32(selector, lhs)),
++                 g.UseRegister(UnwrapTruncateWord64ToWord32(selector, rhs)),
++                 cont);
++  }
+ }
+ 
+ void VisitWord64Compare(InstructionSelector* selector, OpIndex node,
+@@ -1929,11 +2203,104 @@ void InstructionSelector::VisitWordCompareZero(OpIndex user, OpIndex value,
+     } else if (value_op.Is<Opmask::kWord32Sub>()) {
+       return VisitWord32Compare(this, value, cont);
+     } else if (value_op.Is<Opmask::kWord32BitwiseAnd>()) {
+-      return VisitWordCompare(this, value, kPPC_Tst32, cont, true,
+-                              kInt16Imm_Unsigned);
++      PPCOperandGenerator g(this);
++      OpIndex lhs = value_op.input(0);
++      OpIndex rhs = value_op.input(1);
++      int32_t imm = 0;
++      bool has_imm = MatchIntegralWord32Constant(rhs, &imm);
++      if (!has_imm && MatchIntegralWord32Constant(lhs, &imm)) {
++        std::swap(lhs, rhs);
++        has_imm = true;
++      }
++      if (has_imm) {
++        uint32_t mask = static_cast<uint32_t>(imm);
++        OpIndex src = UnwrapTruncateWord64ToWord32(this, lhs);
++        const bool eq_or_ne =
++            cont->condition() == kEqual || cont->condition() == kNotEqual;
++        if (eq_or_ne && mask != 0) {
++          const Operation& src_op = Get(src);
++          int32_t sh = 0;
++          if (src_op.Is<Opmask::kWord32ShiftRightLogical>() &&
++              CanCover(value, src) &&
++              MatchIntegralWord32Constant(src_op.Cast<ShiftOp>().right(), &sh) &&
++              base::IsInRange(sh, 1, 31) && (mask << sh) != 0) {
++            mask <<= sh;
++            src = UnwrapTruncateWord64ToWord32(this,
++                                               src_op.Cast<ShiftOp>().left());
++          } else if (src_op.Is<Opmask::kWord32ShiftLeft>() &&
++                     CanCover(value, src) &&
++                     MatchIntegralWord32Constant(src_op.Cast<ShiftOp>().right(),
++                                                 &sh) &&
++                     base::IsInRange(sh, 1, 31) && (mask >> sh) != 0) {
++            mask >>= sh;
++            src = UnwrapTruncateWord64ToWord32(this,
++                                               src_op.Cast<ShiftOp>().left());
++          }
++        }
++        int mb = 0, me = 0;
++        const bool fits_single_op =
++            is_uint16(mask) ||
++            (((mask & 0x80000000u) == 0 || eq_or_ne) && mask != 0 &&
++             ((mask & 0xFFFFu) == 0 || IsContiguousMask32(mask, &mb, &me)));
++        if (fits_single_op) {
++          return VisitCompare(this, kPPC_Tst32, g.UseRegister(src),
++                              g.TempImmediate(static_cast<int32_t>(mask)),
++                              cont);
++        }
++      }
++      return VisitCompare(
++          this, kPPC_Tst32,
++          g.UseRegister(UnwrapTruncateWord64ToWord32(this, lhs)),
++          g.UseRegister(UnwrapTruncateWord64ToWord32(this, rhs)), cont);
+     } else if (value_op.Is<Opmask::kWord64Sub>()) {
+       return VisitWord64Compare(this, value, cont);
+     } else if (value_op.Is<Opmask::kWord64BitwiseAnd>()) {
++      PPCOperandGenerator g(this);
++      OpIndex lhs = value_op.input(0);
++      OpIndex rhs = value_op.input(1);
++      int64_t imm = 0;
++      bool has_imm = MatchSignedIntegralConstant(rhs, &imm);
++      if (!has_imm && MatchSignedIntegralConstant(lhs, &imm)) {
++        std::swap(lhs, rhs);
++        has_imm = true;
++      }
++      if (has_imm) {
++        uint64_t mask = static_cast<uint64_t>(imm);
++        OpIndex src = lhs;
++        const bool eq_or_ne =
++            cont->condition() == kEqual || cont->condition() == kNotEqual;
++        if (eq_or_ne && mask != 0) {
++          const Operation& src_op = Get(src);
++          int64_t sh = 0;
++          if (src_op.Is<Opmask::kWord64ShiftRightLogical>() &&
++              CanCover(value, src) &&
++              MatchIntegralWord64Constant(src_op.Cast<ShiftOp>().right(), &sh) &&
++              base::IsInRange(sh, 1, 63) && (mask << sh) != 0) {
++            mask <<= sh;
++            src = src_op.Cast<ShiftOp>().left();
++          } else if (src_op.Is<Opmask::kWord64ShiftLeft>() &&
++                     CanCover(value, src) &&
++                     MatchIntegralWord64Constant(src_op.Cast<ShiftOp>().right(),
++                                                 &sh) &&
++                     base::IsInRange(sh, 1, 63) && (mask >> sh) != 0) {
++            mask >>= sh;
++            src = src_op.Cast<ShiftOp>().left();
++          }
++        }
++        int mb = 0, me = 0;
++        const bool fits_single_op =
++            is_uint16(mask) ||
++            (eq_or_ne && mask != 0 &&
++             ((mask & ~uint64_t{0xFFFF0000u}) == 0 ||
++              ((mask >> 32) == 0 &&
++               IsContiguousMask32(static_cast<uint32_t>(mask), &mb, &me)) ||
++              IsContiguousMask64(mask, &mb, &me)));
++        if (fits_single_op) {
++          return VisitCompare(this, kPPC_Tst64, g.UseRegister(src),
++                              g.TempImmediate64(static_cast<int64_t>(mask)),
++                              cont);
++        }
++      }
+       return VisitWordCompare(this, value, kPPC_Tst64, cont, true,
+                               kInt16Imm_Unsigned);
+     } else if (value_op.Is<StackPointerGreaterThanOp>()) {
+@@ -1944,8 +2311,9 @@ void InstructionSelector::VisitWordCompareZero(OpIndex user, OpIndex value,
+ 
+   // Branch could not be combined with a compare, emit compare against 0.
+   PPCOperandGenerator g(this);
+-  VisitCompare(this, kPPC_Cmp32, g.UseRegister(value), g.TempImmediate(0),
+-               cont);
++  VisitCompare(this, kPPC_Cmp32,
++               g.UseRegister(UnwrapTruncateWord64ToWord32(this, value)),
++               g.TempImmediate(0), cont);
+ }
+ 
+ void InstructionSelector::VisitSwitch(OpIndex node, const SwitchInfo& sw) {

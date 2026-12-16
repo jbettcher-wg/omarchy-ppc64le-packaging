@@ -1,0 +1,247 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 parallelize PushAll/PopAll and use rlwinm/cror/andi. in Maglev
+
+Portability and performance optimization worth sending upstream (shared with chromium).
+
+Rewrites `MacroAssembler::PushAll(RegList)` and `PopAll(RegList)` from serial
+`stdu`/`ld+addi` `sp` dependency chains into single `subi`/`addi` + parallel
+`StoreU64`/`LoadU64` displacements, adds `Assembler::cr_or` to fuse Maglev's
+`CompareDoubleAndJumpIfZeroOrNaN` (`fcmpu cr7` + `cr_or` -> 1 branch), optimizes
+`IsNotCallableNorUndetactable` (`lbz + andi.`) and `CompareByteAndJumpIf`
+(`cmpwi`), fixes `TestUint8AndJumpIf*` 4-byte `LoadU32` over-read to `LoadU8 +
+andi.`, and uses `andi.`/`andis.`/`rlwinm.` in `TestInt32AndJumpIf*`. ISA 2.07;
+identical on POWER8 and POWER9.
+
+diff --git a/deps/v8/src/codegen/ppc/assembler-ppc.h b/deps/v8/src/codegen/ppc/assembler-ppc.h
+index 3b5a3810dce..6d942f3319f 100644
+--- a/deps/v8/src/codegen/ppc/assembler-ppc.h
++++ b/deps/v8/src/codegen/ppc/assembler-ppc.h
+@@ -1151,6 +1151,9 @@ class Assembler : public AssemblerBase {
+   // Exception-generating instructions and debugging support
+   void stop(Condition cond = al, int32_t code = kDefaultStopCode,
+             CRegister cr = cr0);
++  void cr_or(int bt, int ba, int bb) {
++    emit(EXT1 | CROR | bt * B21 | ba * B16 | bb * B11);
++  }
+ 
+   void bkpt(uint32_t imm16);  // v5 and above
+ 
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+index 34277f0cdc1..f2f7a682598 100644
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -733,22 +733,38 @@ void MacroAssembler::MultiPopF64AndV128(DoubleRegList dregs,
+ void MacroAssembler::PushAll(RegList registers) {
+   if (registers.is_empty()) return;
+   ASM_CODE_COMMENT(this);
+-  // TODO(victorgomes): {stm/ldm} pushes/pops registers in the opposite order
+-  // as expected by Maglev frame. Consider massaging Maglev to accept this
+-  // order instead.
+-  // Can not use MultiPush(registers, sp) due to orders
+-  for (Register reg : registers) {
+-    Push(reg);
++  if (V8_UNLIKELY(registers.has(sp))) {
++    for (Register reg : registers) {
++      Push(reg);
++    }
++    return;
+   }
++  int16_t stack_offset = registers.Count() * kSystemPointerSize;
++  subi(sp, sp, Operand(stack_offset));
++  for (Register reg : registers) {
++    stack_offset -= kSystemPointerSize;
++    StoreU64(reg, MemOperand(sp, stack_offset));
++  }
++  DCHECK_EQ(stack_offset, 0);
+ }
+ 
+ void MacroAssembler::PopAll(RegList registers) {
+   if (registers.is_empty()) return;
+   ASM_CODE_COMMENT(this);
+-  // Can not use MultiPop(registers, sp);
+-  for (Register reg : base::Reversed(registers)) {
+-    Pop(reg);
++  if (V8_UNLIKELY(registers.has(sp))) {
++    for (Register reg : base::Reversed(registers)) {
++      Pop(reg);
++    }
++    return;
+   }
++  int16_t stack_offset = registers.Count() * kSystemPointerSize;
++  const int16_t total_size = stack_offset;
++  for (Register reg : registers) {
++    stack_offset -= kSystemPointerSize;
++    LoadU64(reg, MemOperand(sp, stack_offset));
++  }
++  DCHECK_EQ(stack_offset, 0);
++  addi(sp, sp, Operand(total_size));
+ }
+ 
+ void MacroAssembler::PushAll(DoubleRegList registers, int stack_slot_size) {
+diff --git a/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h b/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
+index 5780290581e..655fc29a829 100644
+--- a/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
++++ b/deps/v8/src/maglev/ppc/maglev-assembler-ppc-inl.h
+@@ -866,11 +866,9 @@ inline Condition MaglevAssembler::IsCallableAndNotUndetectable(
+ inline Condition MaglevAssembler::IsNotCallableNorUndetactable(
+     Register map, Register scratch) {
+   LoadU8(scratch, FieldMemOperand(map, Map::kBitFieldOffset));
+-  AndU32(scratch, scratch,
+-         Operand(Map::Bits1::IsUndetectableBit::kMask |
+-                 Map::Bits1::IsCallableBit::kMask),
+-         r0);
+-  CmpU32(scratch, Operand::Zero(), r0);
++  andi(scratch, scratch,
++       Operand(Map::Bits1::IsUndetectableBit::kMask |
++               Map::Bits1::IsCallableBit::kMask));
+   return eq;
+ }
+ 
+@@ -1368,13 +1366,9 @@ inline void MaglevAssembler::CompareByteAndJumpIf(MemOperand left, int8_t right,
+                                                   Register scratch,
+                                                   Label* target,
+                                                   Label::Distance distance) {
+-  MaglevAssembler::TemporaryRegisterScope temps(this);
+-  Register scratch2 = r0;
+-  LoadS8(scratch, left);
+-  mov(scratch2, Operand(right));
+-  extsb(scratch2, scratch2);
+-  CmpS32(scratch, scratch2);
++  LoadS8(scratch, left, r0);
+   CHECK(is_signed(cond));
++  cmpwi(scratch, Operand(right));
+   JumpIf(cond, target, distance);
+ }
+ 
+@@ -1416,9 +1410,10 @@ inline void MaglevAssembler::CompareTaggedAndJumpIf(Register src1,
+ inline void MaglevAssembler::CompareDoubleAndJumpIfZeroOrNaN(
+     DoubleRegister reg, Label* target, Label::Distance distance) {
+   LoadDoubleLiteral(kDoubleRegZero, base::Double(0.0), r0);
+-  fcmpu(kDoubleRegZero, reg);
+-  JumpIf(eq, target);
+-  JumpIf(unordered, target);  // NaN check
++  fcmpu(kDoubleRegZero, reg, cr7);
++  cr_or(encode_crbit(cr0, CR_EQ), encode_crbit(cr7, CR_EQ),
++        encode_crbit(cr7, CR_FU));
++  JumpIf(eq, target, distance);
+ }
+ 
+ inline void MaglevAssembler::CompareDoubleAndJumpIfZeroOrNaN(
+@@ -1426,72 +1421,83 @@ inline void MaglevAssembler::CompareDoubleAndJumpIfZeroOrNaN(
+   MaglevAssembler::TemporaryRegisterScope temps(this);
+   DoubleRegister scratchDouble = temps.AcquireScratchDouble();
+   LoadDoubleLiteral(kDoubleRegZero, base::Double(0.0), r0);
+-  LoadF64(scratchDouble, operand);
+-  fcmpu(kDoubleRegZero, scratchDouble);
+-  JumpIf(eq, target);
+-  JumpIf(unordered, target);  // NaN check
++  LoadF64(scratchDouble, operand, r0);
++  fcmpu(kDoubleRegZero, scratchDouble, cr7);
++  cr_or(encode_crbit(cr0, CR_EQ), encode_crbit(cr7, CR_EQ),
++        encode_crbit(cr7, CR_FU));
++  JumpIf(eq, target, distance);
+ }
+ 
+ inline void MaglevAssembler::TestInt32AndJumpIfAnySet(
+     Register value, int32_t mask, Label* target, Label::Distance distance) {
+-  mov(r0, Operand(mask));
+-  AndU32(r0, value, r0, SetRC);
+-  bne(target);
++  uint32_t umask = static_cast<uint32_t>(mask);
++  if (is_uint16(umask)) {
++    andi(r0, value, Operand(umask));
++  } else if ((umask & 0xFFFFu) == 0) {
++    andis(r0, value, Operand(umask >> 16));
++  } else if (base::bits::CountPopulation(umask) ==
++             (32u - base::bits::CountLeadingZeros32(umask) -
++              base::bits::CountTrailingZeros32(umask))) {
++    rlwinm(r0, value, 0, base::bits::CountLeadingZeros32(umask),
++           31 - base::bits::CountTrailingZeros32(umask), SetRC);
++  } else {
++    mov(r0, Operand(static_cast<intptr_t>(umask)));
++    and_(r0, value, r0, SetRC);
++  }
++  JumpIf(ne, target, distance);
+ }
+ 
+ inline void MaglevAssembler::TestInt32AndJumpIfAnySet(
+     MemOperand operand, int32_t mask, Label* target, Label::Distance distance) {
+   MaglevAssembler::TemporaryRegisterScope temps(this);
+   Register scratch = temps.AcquireScratch();
+-  mov(scratch, Operand(mask));
+-  LoadU32(r0, operand);
+-  AndU32(r0, scratch, r0, SetRC);
+-  bne(target);
++  LoadU32(scratch, operand, r0);
++  TestInt32AndJumpIfAnySet(scratch, mask, target, distance);
+ }
+ 
+ inline void MaglevAssembler::TestUint8AndJumpIfAnySet(
+     MemOperand operand, uint8_t mask, Label* target, Label::Distance distance) {
+   MaglevAssembler::TemporaryRegisterScope temps(this);
+   Register scratch = temps.AcquireScratch();
+-
+-  mov(scratch, Operand(mask));
+-  LoadU32(r0, operand);
+-  AndU32(r0, scratch, r0, SetRC);
+-  bne(target);
++  LoadU8(scratch, operand, r0);
++  andi(scratch, scratch, Operand(mask));
++  JumpIf(ne, target, distance);
+ }
+ 
+ inline void MaglevAssembler::TestInt32AndJumpIfAllClear(
+     Register value, int32_t mask, Label* target, Label::Distance distance) {
+-  MaglevAssembler::TemporaryRegisterScope temps(this);
+-  Register scratch = temps.AcquireScratch();
+-
+-  mov(scratch, Operand(mask));
+-  AndU32(r0, value, scratch, SetRC);
+-  beq(target);
++  uint32_t umask = static_cast<uint32_t>(mask);
++  if (is_uint16(umask)) {
++    andi(r0, value, Operand(umask));
++  } else if ((umask & 0xFFFFu) == 0) {
++    andis(r0, value, Operand(umask >> 16));
++  } else if (base::bits::CountPopulation(umask) ==
++             (32u - base::bits::CountLeadingZeros32(umask) -
++              base::bits::CountTrailingZeros32(umask))) {
++    rlwinm(r0, value, 0, base::bits::CountLeadingZeros32(umask),
++           31 - base::bits::CountTrailingZeros32(umask), SetRC);
++  } else {
++    mov(r0, Operand(static_cast<intptr_t>(umask)));
++    and_(r0, value, r0, SetRC);
++  }
++  JumpIf(eq, target, distance);
+ }
+ 
+ inline void MaglevAssembler::TestInt32AndJumpIfAllClear(
+     MemOperand operand, int32_t mask, Label* target, Label::Distance distance) {
+   MaglevAssembler::TemporaryRegisterScope temps(this);
+   Register scratch = temps.AcquireScratch();
+-
+-  mov(scratch, Operand(mask));
+-
+-  LoadU32(r0, operand);
+-  AndU32(r0, scratch, r0, SetRC);
+-  beq(target);
++  LoadU32(scratch, operand, r0);
++  TestInt32AndJumpIfAllClear(scratch, mask, target, distance);
+ }
+ 
+ inline void MaglevAssembler::TestUint8AndJumpIfAllClear(
+     MemOperand operand, uint8_t mask, Label* target, Label::Distance distance) {
+   MaglevAssembler::TemporaryRegisterScope temps(this);
+   Register scratch = temps.AcquireScratch();
+-
+-  mov(scratch, Operand(mask));
+-
+-  LoadU32(r0, operand);
+-  AndU32(r0, scratch, r0, SetRC);
+-  beq(target);
++  LoadU8(scratch, operand, r0);
++  andi(scratch, scratch, Operand(mask));
++  JumpIf(eq, target, distance);
+ }
+ 
+ inline void MaglevAssembler::LoadHeapNumberValue(DoubleRegister result,
