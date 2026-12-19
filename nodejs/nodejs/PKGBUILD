@@ -10,7 +10,7 @@
 
 pkgname=nodejs
 pkgver=26.15.0
-pkgrel=1.4
+pkgrel=1.5
 
 # ppc64le ISA level (matches chromium/PKGBUILD).
 #   0 = POWER9 (ISA 3.0), default in this tree.
@@ -80,7 +80,8 @@ source=("git+https://github.com/nodejs/node.git#tag=v$pkgver?signed"
         ppc64le-v8-no-constant-pool.patch
         ppc64le-v8-pic-jump-tables.patch
         ppc64le-v8-power-rotmask-and-elide-ext.patch
-        ppc64le-v8-superscalar-pushpop-and-maglev.patch)
+        ppc64le-v8-superscalar-pushpop-and-maglev.patch
+        ppc64le-v8-maglev-string-charcodeat.patch)
 
 sha512sums=('a4022f3d8a502b0231fd6b9ba4e2460222fb9ee11dd0f677284c966b3c3a7f9dbdebeb9cf08ac8178bc15e6a7ad1648d99fe8d1ccdba4e7007ab06a791bf227d'
             '7d77ee31d1f5959c278da8c06303e7720c62b6aea503dbd154cfec614c74325f868a852d23269f921022a32eb93b38ce7ed6e4338511b2a3b5227ee74e7f5722'
@@ -110,7 +111,8 @@ sha512sums=('a4022f3d8a502b0231fd6b9ba4e2460222fb9ee11dd0f677284c966b3c3a7f9dbde
             'fd113fce734882ac54960f67f1487a34d4aa48171eb68a99ec30bf8a6f780015fbd30dc67f657a76c1d41d5fabc54ed47068fcff027100c5263a1bc46d1c88ea'
             '25b2ce232969ce515cce0aa6dcca4dd105d2907707101334a10521a6b6805374bfd1aea295a596b2ecefc4f10102e26776cde4df195671e2d95610c99235f66d'
             '4755d6fb7edc9cd085bf630abb602e8f0fe64b58edd51943c3843c4aa4638195b691d68ba4cf332873a5c31ea15cf484ba1e1198d588ddc9a1aa89c2bbb993aa'
-            'b4928935e976db5ca51d75b614f8abfcb638ab1cbaef27410281e0bbb985cb699bf2b0519752c4a0368c3266054f4178303fc4939e7dbe743dbdcf4655288ac6')
+            'b4928935e976db5ca51d75b614f8abfcb638ab1cbaef27410281e0bbb985cb699bf2b0519752c4a0368c3266054f4178303fc4939e7dbe743dbdcf4655288ac6'
+            '4ebbab7bca35f56ae7bdcfdd8ba11b7f1958193bda2d807251ebc2353b697b52dc8e1289dd45830fbb8cd24eb5f62f271567449cbd86db3762482cab716da425')
 validpgpkeys=(
   '8FCCA13FEF1D0C2E91008E09770F7A9A5AE15600' # Michaël Zasso (Targos) <targos@protonmail.com>
   '890C08DB8579162FEE0DF9DB8BEAB4DFCF555EF4' # RafaelGSS <rafael.nunu@hotmail.com>
@@ -163,6 +165,11 @@ prepare() {
     # code; 1.3 looped in mark-compact past that (8,270 GCs in 240 s). The
     # builtin-to-builtin direct calls stay. Measured on 1.3, turning them off
     # cost ~3.5% Octane (median ~32.1k -> ~31.0k, 4 rounds each).
+    #
+    # 1.5: maglev-string-charcodeat fixes an upstream Maglev bug that sent
+    # external strings down the charCodeAt cons-string path (it crashed
+    # pointer-compressed chromium 159-5 renderers) and sent cons, sliced and
+    # thin strings to the runtime call every time.
     local _vp
     for _vp in compressed-load-zero-extend rldic-index-fusion \
                mov-trampoline-precedence tst32-dead-extsw truncate-double-ool \
@@ -174,7 +181,8 @@ prepare() {
                short-builtin-calls js-dispatch-call \
                compressed-imm32-and-mapcompare tagged-addressing-and-ops \
                power8-loadpc no-constant-pool pic-jump-tables \
-               power-rotmask-and-elide-ext superscalar-pushpop-and-maglev; do
+               power-rotmask-and-elide-ext superscalar-pushpop-and-maglev \
+               maglev-string-charcodeat; do
       msg2 "Applying ppc64le patch: ppc64le-v8-$_vp.patch"
       patch -Np1 -i "$srcdir/ppc64le-v8-$_vp.patch"
     done

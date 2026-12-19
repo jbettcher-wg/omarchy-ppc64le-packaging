@@ -1,0 +1,63 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: [maglev][ppc] fix string representation dispatch in StringCharCodeOrCodePointAt
+
+Crash fix for an upstream bug (V8 main has it too), worth sending upstream.
+
+StringCharCodeOrCodePointAt picked the cons-string path with
+
+  AndU32(representation, representation, Operand(kConsStringTag), SetRC);
+  beq(&cons_string, cr0);
+
+which branches when (representation & kConsStringTag) is zero. Sequential
+strings (tag 0) are dispatched just before, so the only representation that
+reaches cons_string is an external string (tag 2). The AND also overwrites
+{representation}, so the following kSlicedStringTag (3) and kThinStringTag
+(5) comparisons see 0 or 1 and never match: real ConsStrings, SlicedStrings
+and ThinStrings all fall through to the runtime call.
+
+The cons-string path then loads ConsString::second_ with LoadU64. With pointer
+compression that field is 4 bytes and the last field of the object, so the
+load reads 4 bytes beyond it. For a misrouted external string the field at
+that offset is resource_data_, the last 4 bytes of a 20-byte object. When such
+a string is the last object below the end of committed heap memory, the load
+crosses into an inaccessible page:
+
+  ldx r14,r3,r11          ; r3 = string (tagged), r11 = 15
+  SIGSEGV SEGV_ACCERR, si_addr = page boundary, string at boundary - 20
+
+Chromium renderers on POWER9 died this way three times in two days, each time
+on a 20-byte external one-byte string (instance type 0x4a) that ended exactly
+at the end of a committed 2 MB heap region.
+
+Compare the representation for equality, as the other ports do, and load
+second_ with LoadTaggedFieldWithoutDecompressing, as arm64 does. CompareRoot
+compares strong/read-only roots with CompareTagged, so the undecompressed
+value compares correctly; without pointer compression both loads are LoadU64
+and only the dispatch changes.
+
+diff --git a/v8/src/maglev/ppc/maglev-assembler-ppc.cc b/v8/src/maglev/ppc/maglev-assembler-ppc.cc
+index 5ad9c46..c0bb4f3 100644
+--- a/v8/src/maglev/ppc/maglev-assembler-ppc.cc
++++ b/v8/src/maglev/ppc/maglev-assembler-ppc.cc
+@@ -339,8 +339,8 @@ void MaglevAssembler::StringCharCodeOrCodePointAt(
+     AndU32(representation, instance_type, Operand(kStringRepresentationMask));
+     CmpS32(representation, Operand(kSeqStringTag));
+     beq(&seq_string);
+-    AndU32(representation, representation, Operand(kConsStringTag), SetRC);
+-    beq(&cons_string, cr0);
++    CmpS32(representation, Operand(kConsStringTag));
++    beq(&cons_string);
+     CmpS32(representation, Operand(kSlicedStringTag));
+     beq(&sliced_string);
+     CmpS32(representation, Operand(kThinStringTag));
+@@ -372,8 +372,8 @@ void MaglevAssembler::StringCharCodeOrCodePointAt(
+     // Reuse {instance_type} register here, since CompareRoot requires a scratch
+     // register as well.
+     Register second_string = instance_type;
+-    LoadU64(second_string,
+-            FieldMemOperand(string, offsetof(ConsString, second_)));
++    LoadTaggedFieldWithoutDecompressing(
++        second_string, FieldMemOperand(string, offsetof(ConsString, second_)));
+     CompareRoot(second_string, RootIndex::kempty_string);
+     bne(deferred_runtime_call);
+     LoadTaggedField(string,

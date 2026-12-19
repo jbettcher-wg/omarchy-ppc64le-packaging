@@ -1,0 +1,60 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: [maglev][ppc] fix string representation dispatch in StringCharCodeOrCodePointAt
+
+Crash fix for an upstream bug (V8 main has it too), worth sending upstream
+(shared with chromium).
+
+StringCharCodeOrCodePointAt picked the cons-string path with
+
+  AndU32(representation, representation, Operand(kConsStringTag), r0, SetRC);
+  beq(&cons_string, cr0);
+
+which branches when (representation & kConsStringTag) is zero. Sequential
+strings (tag 0) are dispatched just before, so the only representation that
+reaches cons_string is an external string (tag 2). The AND also overwrites
+{representation}, so the following kSlicedStringTag (3) and kThinStringTag
+(5) comparisons see 0 or 1 and never match: real ConsStrings, SlicedStrings
+and ThinStrings all fall through to the runtime call.
+
+The cons-string path loads ConsString::second_ with LoadU64. In a
+pointer-compressed build (Chromium) that field is 4 bytes and the last field
+of the object, so the load reads 4 bytes beyond it, and a misrouted 20-byte
+external string at the end of committed heap memory faults:
+
+  ldx r14,r3,r11          ; r3 = string (tagged), r11 = 15
+  SIGSEGV SEGV_ACCERR, si_addr = page boundary, string at boundary - 20
+
+Node is built without pointer compression, so here second_ is 8 bytes and the
+load is right for a real ConsString, but a misrouted uncached external string
+(24 bytes) still has nothing at that offset.
+
+Compare the representation for equality, as the other ports do, and load
+second_ with LoadTaggedFieldWithoutDecompressing, as arm64 does (LoadU64
+without pointer compression, so only the dispatch changes in node).
+
+diff --git a/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc b/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc
+--- a/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc
++++ b/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc
+@@ -345,8 +345,8 @@
+            r0);
+     CmpS32(representation, Operand(kSeqStringTag), r0);
+     beq(&seq_string);
+-    AndU32(representation, representation, Operand(kConsStringTag), r0, SetRC);
+-    beq(&cons_string, cr0);
++    CmpS32(representation, Operand(kConsStringTag), r0);
++    beq(&cons_string);
+     CmpS32(representation, Operand(kSlicedStringTag), r0);
+     beq(&sliced_string);
+     CmpS32(representation, Operand(kThinStringTag), r0);
+@@ -378,8 +378,9 @@
+     // Reuse {instance_type} register here, since CompareRoot requires a scratch
+     // register as well.
+     Register second_string = instance_type;
+-    LoadU64(second_string,
+-            FieldMemOperand(string, offsetof(ConsString, second_)), r0);
++    LoadTaggedFieldWithoutDecompressing(
++        second_string, FieldMemOperand(string, offsetof(ConsString, second_)),
++        r0);
+     CompareRoot(second_string, RootIndex::kempty_string);
+     bne(deferred_runtime_call);
+     LoadTaggedField(string,

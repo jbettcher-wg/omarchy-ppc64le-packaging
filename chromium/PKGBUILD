@@ -19,7 +19,7 @@
 
 pkgname=chromium
 pkgver=159.0.8154.58
-pkgrel=5
+pkgrel=6
 _launcher_ver=8
 _manual_clone=0
 _system_clang=1
@@ -188,6 +188,7 @@ source=(https://commondatastorage.googleapis.com/chromium-browser-official/chrom
         ppc64le-v8-pic-jump-tables.patch
         ppc64le-v8-power-rotmask-and-elide-ext.patch
         ppc64le-v8-superscalar-pushpop-and-maglev.patch
+        ppc64le-v8-maglev-string-charcodeat.patch
         ppc64le-libaom-rtcd-sync.patch
         ppc64le-spin-yield-restore-priority.patch
         ppc64le-xnnpack-f16-vunary.patch)
@@ -247,6 +248,7 @@ sha256sums=('14785ef091598166f20dcd3b787f0e945929db56150010febecc5c7fdf5349c6'
             'c65e2aa1b38faf394a7493a23eec42dace72e78c03d9b474863ef3df017cfa55'
             'bd6bebbd7702225423ceb520ff3816ae6d4ae0bacebfffe7873172f9a1d07fc9'
             '43608bc5af079ee2e8b8ed14db92ef3565f9be123b6daf7a8bd0151fdfc1923a'
+            '1925c7b24159b5d1c83c72e38eabcf897c3754f5482cfe1bf1f5c858b62a4233'
             '0218e813b4e253ab7471467243743fb24d30a64aa482abb349a1c6d8c9d557f1'
             'd33ae506da9082bee242d33d5b7714c98bb84f9257e355d3ff2e3dcf1bf77e50'
             'fa5874ef9fdc1dc372f9e2fe5f4179bd807f72da3c4638453ada88fff0932a15')
@@ -648,6 +650,14 @@ prepare() {
     # - superscalar-pushpop-and-maglev: parallel subi/addi + StoreU64/LoadU64
     #   PushAll/PopAll for POWER9's 4 LSU slices + Maglev cr_or/rlwinm/andi.
     #
+    # maglev-string-charcodeat (new in 159-6) is a crash fix for an upstream
+    # bug: Maglev's charCodeAt/codePointAt tested `rep & kConsStringTag` for
+    # zero, sending external strings down the cons path, where an 8-byte load
+    # of the 4-byte ConsString::second_ read past a 20-byte external string.
+    # Three 159-5 renderers died with SEGV_ACCERR when that string ended at
+    # the end of committed heap memory. Cons, sliced and thin strings also
+    # always took the runtime call; they now get the fast path.
+    #
     # Must come after the loadpc conditional above: 8 of these files are
     # shared with it, and that is the order verified against the real
     # extracted tree on both lanes.
@@ -664,7 +674,8 @@ prepare() {
                sparkplug-plus js-dispatch-call \
                compressed-imm32-and-mapcompare tagged-addressing-and-ops \
                no-constant-pool pic-jump-tables \
-               power-rotmask-and-elide-ext superscalar-pushpop-and-maglev; do
+               power-rotmask-and-elide-ext superscalar-pushpop-and-maglev \
+               maglev-string-charcodeat; do
       msg2 "Applying ppc64le patch: ppc64le-v8-$_vp.patch"
       patch -Np1 -i "$srcdir/ppc64le-v8-$_vp.patch"
     done
