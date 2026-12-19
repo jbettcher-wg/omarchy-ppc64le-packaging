@@ -31,7 +31,6 @@ load is right for a real ConsString, but a misrouted uncached external string
 Compare the representation for equality, as the other ports do, and load
 second_ with LoadTaggedFieldWithoutDecompressing, as arm64 does (LoadU64
 without pointer compression, so only the dispatch changes in node).
-
 diff --git a/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc b/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc
 --- a/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc
 +++ b/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc
@@ -46,15 +45,14 @@ diff --git a/deps/v8/src/maglev/ppc/maglev-assembler-ppc.cc b/deps/v8/src/maglev
      CmpS32(representation, Operand(kSlicedStringTag), r0);
      beq(&sliced_string);
      CmpS32(representation, Operand(kThinStringTag), r0);
-@@ -378,8 +378,9 @@
+@@ -378,8 +378,8 @@
      // Reuse {instance_type} register here, since CompareRoot requires a scratch
      // register as well.
      Register second_string = instance_type;
 -    LoadU64(second_string,
 -            FieldMemOperand(string, offsetof(ConsString, second_)), r0);
-+    LoadTaggedFieldWithoutDecompressing(
-+        second_string, FieldMemOperand(string, offsetof(ConsString, second_)),
-+        r0);
++    LoadTaggedFieldWithoutDecompressing(second_string, string,
++                                        offsetof(ConsString, second_));
      CompareRoot(second_string, RootIndex::kempty_string);
      bne(deferred_runtime_call);
      LoadTaggedField(string,

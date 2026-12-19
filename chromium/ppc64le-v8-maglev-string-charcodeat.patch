@@ -34,9 +34,8 @@ second_ with LoadTaggedFieldWithoutDecompressing, as arm64 does. CompareRoot
 compares strong/read-only roots with CompareTagged, so the undecompressed
 value compares correctly; without pointer compression both loads are LoadU64
 and only the dispatch changes.
-
 diff --git a/v8/src/maglev/ppc/maglev-assembler-ppc.cc b/v8/src/maglev/ppc/maglev-assembler-ppc.cc
-index 5ad9c46..c0bb4f3 100644
+index 5ad9c46..0f835a2 100644
 --- a/v8/src/maglev/ppc/maglev-assembler-ppc.cc
 +++ b/v8/src/maglev/ppc/maglev-assembler-ppc.cc
 @@ -339,8 +339,8 @@ void MaglevAssembler::StringCharCodeOrCodePointAt(
@@ -56,8 +55,8 @@ index 5ad9c46..c0bb4f3 100644
      Register second_string = instance_type;
 -    LoadU64(second_string,
 -            FieldMemOperand(string, offsetof(ConsString, second_)));
-+    LoadTaggedFieldWithoutDecompressing(
-+        second_string, FieldMemOperand(string, offsetof(ConsString, second_)));
++    LoadTaggedFieldWithoutDecompressing(second_string, string,
++                                        offsetof(ConsString, second_));
      CompareRoot(second_string, RootIndex::kempty_string);
      bne(deferred_runtime_call);
      LoadTaggedField(string,
