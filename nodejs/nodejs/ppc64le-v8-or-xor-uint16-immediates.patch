@@ -1,0 +1,47 @@
+From: Jordan Bettcher <thebettcher@gmail.com>
+Subject: v8: ppc64 use ori/xori only for unsigned 16-bit immediates in OrU64/XorU64
+
+Crash fix, worth sending upstream (chromium carries the same two lines in
+ppc64le-v8-sparkplug-plus.patch).
+
+MacroAssembler::OrU64 and XorU64 emitted the D-form ori/xori whenever
+is_int16(imm), but those instructions take an unsigned 16-bit immediate and
+zero-extend it. A negative immediate (-32768..-1) reaches Assembler::d_form,
+which aborts the process:
+
+  val = -1, 0xffffffffffffffff, is_unsigned_imm16(val)=0, kImm16Mask=0xffff
+  # Check failed: is_uint16(val).
+
+Upstream callers rarely reach that path with LeaveRC, but
+ppc64le-v8-power-rotmask-and-elide-ext routes OrU32/XorU32 through the 64-bit
+helpers with LeaveRC (recording CR0 with the trailing extsw.), so every
+Liftoff i32.or/i32.xor with a small negative constant now does. Node 26.15.0
+1.3 and 1.4 abort on the first such wasm function -- which includes undici's
+llhttp, so any fetch() or WebSocket -- for example:
+
+  (func (param i32) (result i32) local.get 0 i32.const -1 i32.xor)
+
+Use is_uint16, as AndU64 already does for andi.; other immediates take the
+mov + or/xor path.
+
+diff --git a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+--- a/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
++++ b/deps/v8/src/codegen/ppc/macro-assembler-ppc.cc
+@@ -2866,7 +2866,7 @@
+ 
+ void MacroAssembler::OrU64(Register dst, Register src, const Operand& value,
+                            Register scratch, RCBit r) {
+-  if (is_int16(value.immediate()) && r == LeaveRC) {
++  if (is_uint16(value.immediate()) && r == LeaveRC) {
+     ori(dst, src, value);
+   } else {
+     mov(scratch, value);
+@@ -2881,7 +2881,7 @@
+ 
+ void MacroAssembler::XorU64(Register dst, Register src, const Operand& value,
+                             Register scratch, RCBit r) {
+-  if (is_int16(value.immediate()) && r == LeaveRC) {
++  if (is_uint16(value.immediate()) && r == LeaveRC) {
+     xori(dst, src, value);
+   } else {
+     mov(scratch, value);
