@@ -1,0 +1,54 @@
+From 0a413c866c21329207ece15819fa09fb77d7aa05 Mon Sep 17 00:00:00 2001
+From: Torkel Niklasson <torkel@axis.com>
+Date: Mon, 29 Jun 2026 10:36:33 +0200
+Subject: [PATCH] gst: deviceprovider: tear down node proxies before releasing
+ core
+
+Upstream backport from PipeWire master (commit 0a413c866c213292); already
+upstream, not yet cherry-picked into the 1.6.12 stable release.
+
+Destroy the bound node proxies in probe() and stop() while the loop is
+locked, before releasing the core. This removes the node listeners so no
+node_event_info can fire after the core is gone, fixing the root cause of
+the resync() NULL-deref crash (seen in WebKitGTK's WebKitWebProcess
+pipewire-main-l thread) and a node-proxy leak.
+
+Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>
+---
+ src/gst/gstpipewiredeviceprovider.c | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/src/gst/gstpipewiredeviceprovider.c b/src/gst/gstpipewiredeviceprovider.c
+--- a/src/gst/gstpipewiredeviceprovider.c
++++ b/src/gst/gstpipewiredeviceprovider.c
+@@ -499,6 +499,14 @@ static const struct pw_proxy_events proxy_node_events = {
+   .destroy = destroy_node,
+ };
+ 
++static void clear_nodes(GstPipeWireDeviceProvider *self)
++{
++  struct node_data *nd;
++
++  spa_list_consume(nd, &self->nodes, link)
++    pw_proxy_destroy((struct pw_proxy *)nd->proxy);
++}
++
+ static void
+ removed_port (void *data)
+ {
+@@ -811,6 +819,7 @@ gst_pipewire_device_provider_probe (GstDeviceProvider * provider)
+     self->metadata = NULL;
+   }
+   g_clear_pointer ((struct pw_proxy**)&self->registry, pw_proxy_destroy);
++  clear_nodes (self);
+   spa_hook_remove (&self->core_listener);
+   pw_thread_loop_unlock (self->core->loop);
+   g_clear_pointer (&self->core, gst_pipewire_core_release);
+@@ -886,6 +895,7 @@ gst_pipewire_device_provider_stop (GstDeviceProvider * provider)
+ 
+   g_clear_pointer ((struct pw_proxy**)&self->registry, pw_proxy_destroy);
+   if (self->core != NULL) {
++    clear_nodes (self);
+     spa_hook_remove (&self->core_listener);
+     pw_thread_loop_unlock (self->core->loop);
+   }

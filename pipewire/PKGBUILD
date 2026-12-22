@@ -34,7 +34,7 @@ case "${CARCH}" in
   x86_64) pkgname+=(pipewire-onnx) ;;
 esac
 pkgver=1.6.12
-pkgrel=1
+pkgrel=1.1
 epoch=1
 pkgdesc="Low-latency audio/video router and processor"
 url="https://pipewire.org"
@@ -94,9 +94,11 @@ source=(
   "git+https://gitlab.freedesktop.org/pipewire/pipewire.git#tag=$pkgver"
   pipewire-sysusers.conf
   spa-json-core-cxx-math.patch
+  gst-deviceprovider-clear-nodes.patch
 )
 b2sums=('2763249fa5180ea2deb65959586733abfd19b3f36c0d7e17f5f686dd9331c45f10cf9252c72dc1ed4d51d14f5476be61d2a598a6200a82f1c996f39ea417c081'
         'ea19c2cd60b7b9773b48b2a044c764fbec260ec356d4a0f66a31737015dad5f1509145bf97094988fc2ea55282e98d52df4448a80e46b9e3c2fef57345b87846'
+        'SKIP'
         'SKIP')
 
 prepare() {
@@ -110,6 +112,17 @@ prepare() {
   else
     patch -p1 < "$srcdir/spa-json-core-cxx-math.patch"
     grep -q 'using std::isnormal' "$_h"
+  fi
+
+  # Upstream PipeWire commit 0a413c86: tear down bound node proxies in probe()
+  # and stop() before releasing self->core, preventing node_event_info() ->
+  # resync() NULL deref on self->core->core (WebKitWebProcess SIGSEGV).
+  local _dp=src/gst/gstpipewiredeviceprovider.c
+  if grep -q 'clear_nodes' "$_dp"; then
+    echo 'gst-deviceprovider-clear-nodes.patch: already upstream, skipped'
+  else
+    patch -p1 < "$srcdir/gst-deviceprovider-clear-nodes.patch"
+    grep -q 'clear_nodes' "$_dp"
   fi
 }
 
