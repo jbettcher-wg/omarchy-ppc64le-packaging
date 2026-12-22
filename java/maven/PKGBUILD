@@ -3,20 +3,18 @@
 # Contributor: William Rea <sillywilly@gmail.com>
 
 pkgname=maven
-pkgver=3.10.0
+pkgver=3.10.2
 pkgrel=1
 pkgdesc='Java project management and project comprehension tool'
 url='https://maven.apache.org'
 arch=('any')
 license=('Apache-2.0')
 depends=('java-environment>=8' 'bash' 'procps-ng')
-makedepends=('maven' 'java-environment=21')
+makedepends=('maven' 'java-environment=25')
 backup=('usr/share/java/maven/conf/settings.xml')
-# downloads.apache.org keeps only current releases; the archive keeps this
-# one, and the checksums below are unchanged.
-source=(https://archive.apache.org/dist/maven/maven-3/${pkgver}/source/apache-maven-${pkgver}-src.tar.gz{,.asc}
+source=(https://downloads.apache.org/maven/maven-3/${pkgver}/source/apache-maven-${pkgver}-src.tar.gz{,.asc}
         # both bin artifacts are only used for reproducible builds from source
-        https://archive.apache.org/dist/maven/maven-3/${pkgver}/binaries/apache-maven-${pkgver}-bin.tar.gz{,.asc,.sha512}
+        https://downloads.apache.org/maven/maven-3/${pkgver}/binaries/apache-maven-${pkgver}-bin.tar.gz{,.asc,.sha512}
         maven.sh)
 noextract=(apache-maven-${pkgver}-bin.tar.gz)
 # https://www.apache.org/dist/maven/KEYS
@@ -30,11 +28,11 @@ validpgpkeys=(
   '88BE34F94BDB2B5357044E2E3A387D43964143E3' # Tamas Cservenak <tamas@cservenak.net>
   '84789D24DF77A32433CE1F079EB80E92EB2135B1' # Slawomir Jaranowski <sjaranowski@apache.org>
 )
-sha256sums=('aa4d8ff3b71b636e6826b91695062d909ea6949a27e3442dd2762d8459439df9'
+sha256sums=('40351e9095938b69a391ff47018530491926be9cd4692cef394c27f26c28982b'
             'SKIP'
-            'a46cc51bc74fa23fd267c7a0b9132b146dcf526da60d31aa5174e565632e9e0e'
+            '8ba13121794243e604dbca50439f6ae649ce602675a167129556fd502947b249'
             'SKIP'
-            'ee99bc9eb974ea82b23c9045d6a34725b293f5bf79abdaad6ded224c92b5b047'
+            'fdf03f7517306cf3c4f4c6aed6be23c3d7ff1593dff8d2deaddde6a7ac21c1a5'
             '6ec2fef2a5f179f873b180452c72915e639e7b881a6894e13c209816b3518908')
 
 _buildnumber() {
@@ -47,8 +45,8 @@ _buildnumber() {
 build() {
   cd apache-maven-${pkgver}
 
-  export JAVA_HOME="/usr/lib/jvm/java-21-openjdk"
-  export PATH="/usr/lib/jvm/java-21-openjdk/bin:$PATH"
+  export JAVA_HOME="/usr/lib/jvm/java-25-openjdk"
+  export PATH="/usr/lib/jvm/java-25-openjdk/bin:$PATH"
   # Consult the link for JDK and line separator of buildpec for reproducible
   # https://github.com/jvm-repo-rebuild/reproducible-central/blob/master/content/org/apache/maven/maven/README.md
   mvn package \
@@ -70,8 +68,8 @@ build() {
 check() {
   cd apache-maven-${pkgver}
 
-  export JAVA_HOME="/usr/lib/jvm/java-21-openjdk"
-  export PATH="/usr/lib/jvm/java-21-openjdk/bin:$PATH"
+  export JAVA_HOME="/usr/lib/jvm/java-25-openjdk"
+  export PATH="/usr/lib/jvm/java-25-openjdk/bin:$PATH"
   mvn test \
     -Dmaven.repo.local="${srcdir}/repo"
 }

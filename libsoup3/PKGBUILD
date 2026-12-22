@@ -6,7 +6,7 @@ pkgname=(
   libsoup3
   libsoup3-docs
 )
-pkgver=3.8.1
+pkgver=3.8.2
 pkgrel=1
 pkgdesc="HTTP client/server library for GNOME"
 url="https://libsoup.gnome.org/"
@@ -42,7 +42,7 @@ checkdepends=(
 source=(
   "git+https://gitlab.gnome.org/GNOME/libsoup.git#tag=$pkgver"
 )
-b2sums=('f08a41fbf00fd087a653111e66c8bed8a64612994f568dc72453b7e03c6f02769071602b3ed26181a277c076964a648ac1738cf0b20556a57e86e4ec1a36d11d')
+b2sums=('1be2ecc72cd62e9c9719b632af1feafb9e0ac63c4b121b72c3bf59c9de69e76adc3751b1ece68f4afd0a59d7b1118d271a3e6a4bef0002737be3113ab1893bcf')
 
 prepare() {
   cd libsoup
