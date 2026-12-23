@@ -12,9 +12,9 @@ license=('Apache-2.0')
 depends=('java-environment>=8' 'bash' 'procps-ng')
 makedepends=('maven' 'java-environment=25')
 backup=('usr/share/java/maven/conf/settings.xml')
-source=(https://downloads.apache.org/maven/maven-3/${pkgver}/source/apache-maven-${pkgver}-src.tar.gz{,.asc}
+source=(https://archive.apache.org/dist/maven/maven-3/${pkgver}/source/apache-maven-${pkgver}-src.tar.gz{,.asc}
         # both bin artifacts are only used for reproducible builds from source
-        https://downloads.apache.org/maven/maven-3/${pkgver}/binaries/apache-maven-${pkgver}-bin.tar.gz{,.asc,.sha512}
+        https://archive.apache.org/dist/maven/maven-3/${pkgver}/binaries/apache-maven-${pkgver}-bin.tar.gz{,.asc,.sha512}
         maven.sh)
 noextract=(apache-maven-${pkgver}-bin.tar.gz)
 # https://www.apache.org/dist/maven/KEYS

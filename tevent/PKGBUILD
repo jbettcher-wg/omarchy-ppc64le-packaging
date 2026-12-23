@@ -5,8 +5,8 @@
 # Contributor: Thomas Burdick <thomas.burdick@gmail.com>
 
 pkgname=tevent
-pkgver=0.17.2
 pkgrel=2
+pkgver=0.17.4
 epoch=1
 pkgdesc='Event system based on the talloc memory management library'
 url="https://tevent.samba.org/"
@@ -18,7 +18,7 @@ makedepends=('python' 'cmocka')
 optdepends=('python: for python bindings')
 provides=(libtevent.so)
 validpgpkeys=('9147A339719518EE9011BCB54793916113084025') # Samba Library Distribution Key <samba-bugs@samba.org>
-b2sums=('973d5cd072348436f960ead5cb150cf3974a4398d400a4d9b74ece04bdab899fbd646bfd9b3b0640fe96ce09acb01b477aba8235a6910ce93c9bd2157cb3fdfb'
+b2sums=('5adc6fe353c58952c7ea6936db2c0dec1e0c8f35339891fa3791b5cbe939c8241b02ff9d650de8015ee572806e35b87c1080b8f255a562feed760ad81582e272'
         'SKIP')
 
 build() {
