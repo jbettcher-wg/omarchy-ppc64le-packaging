@@ -37,6 +37,13 @@ prepare() {
 
   # Fix build with GCC 15
   git apply -3 ../0001-Fix-build-with-GCC-15.patch
+
+  # POWER: 4.4 sets CMAKE_CXX_EXTENSIONS OFF (-std=c++17), under which GCC's
+  # <altivec.h> omits the `vector` keyword used throughout source/common/ppc/.
+  if [[ $CARCH == powerpc64le ]]; then
+    sed -i 's/set(CMAKE_CXX_EXTENSIONS OFF)/set(CMAKE_CXX_EXTENSIONS ON)/' source/CMakeLists.txt
+    grep -q 'set(CMAKE_CXX_EXTENSIONS ON)' source/CMakeLists.txt
+  fi
 }
 
 build() {
