@@ -224,6 +224,18 @@ change, olddefconfig against 7.3.8 with the patches applied reproduced all
 four configs apart from the host toolchain stamps (`RUSTC_VERSION*`,
 `BINDGEN_VERSION_TEXT`), which keep their committed values here.
 
+At 7.3.8-4, in all four configs, Thunderbolt / USB4 support matching Arch's
+`config.x86_64` and Arch POWER's `linux-ppc64` hotplug set: `USB4=m`,
+`USB4_CONFIGFS=m`, `USB4_NET=m`, `USB4_STREAM=m` (with `CONFIGFS_FS=y`),
+`PCIEPORTBUS=y` and `HOTPLUG_PCI_PCIE=y` (required for Thunderbolt/USB4 PCIe
+tunneling), `HOTPLUG_PCI_SHPC=y`, `HOTPLUG_PCI_POWERNV=m`, `HOTPLUG_PCI_RPA=m`,
+`HOTPLUG_PCI_RPA_DLPAR=m`, `PCIEAER=y` (`PCIEAER_INJECT=m`, `PCIE_ECRC=y`),
+`PCIEASPM=y` (`PCIEASPM_DEFAULT=y`), `PCIE_PME=y`, `PCIE_DPC=y`, `PCIE_PTM=y`,
+and `TYPEC=m` with the Arch Type-C controllers, muxes, `TYPEC_TBT_ALTMODE=m`,
+`TYPEC_DP_ALTMODE=m`, `TYPEC_NVIDIA_ALTMODE=m`, and `USB_ROLE_SWITCH=m`.
+`olddefconfig` against the patched 7.3.8 tree is a fixed point across all four
+configs with `CONFIG_RUST=y` preserved.
+
 ## Rust, Nova and Nouveau
 
 Asked for by a Talos II tester with an RTX 3070.
