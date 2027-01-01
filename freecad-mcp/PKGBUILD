@@ -1,0 +1,60 @@
+# Maintainer: Jordan Bettcher <thebettcher@gmail.com>
+# neka-nat's FreeCAD MCP: a FastMCP proxy on one side and a FreeCAD workbench
+# ("MCP Addon" -> Start RPC Server) on the other. Packaged as system
+# site-packages plus the addon in FreeCAD's system Mod dir, so MCP clients can
+# run `freecad-mcp` directly instead of uvx.
+
+pkgname=freecad-mcp
+pkgver=0.1.32
+pkgrel=1
+pkgdesc='MCP server for FreeCAD: create and edit models, run Python, inspect documents and run FEM analyses'
+arch=(any)
+url='https://github.com/neka-nat/freecad-mcp'
+license=(MIT)
+depends=(
+  python
+  python-anyio
+  python-certifi
+  python-mcp
+  python-pydantic
+  python-pyjwt
+  python-validators
+)
+makedepends=(
+  python-build
+  python-hatchling
+  python-installer
+  python-wheel
+)
+source=("https://files.pythonhosted.org/packages/7f/18/bbc504b299a5be2286238dda3981c56a9cfc551aebc80094fc96ddb979cb/freecad_mcp-$pkgver.tar.gz")
+sha256sums=('e3463e4755d00d69c51e7fb3f152944964ca8484efff77e40dd08777af68df35')
+
+build() {
+  cd freecad_mcp-$pkgver
+  python -m build --wheel --no-isolation
+
+  # bq builds --nocheck, so the assertions live here.
+  local t="$srcdir/smoke" sp
+  rm -rf "$t"
+  python -m installer --destdir="$t" dist/*.whl
+  sp=$(echo "$t"/usr/lib/python3*/site-packages)
+
+  # 1. The server module imports against system mcp/pydantic only.
+  PYTHONPATH="$sp" python -c 'from freecad_mcp import server'
+
+  # 2. The console entry point runs.
+  PYTHONPATH="$sp" "$t"/usr/bin/freecad-mcp --help >/dev/null
+}
+
+package() {
+  cd freecad_mcp-$pkgver
+  python -m installer --destdir="$pkgdir" dist/*.whl
+
+  # The FreeCAD half of the pair: the workbench the proxy talks to over XML-RPC.
+  install -d "$pkgdir/usr/share/freecad/Mod"
+  cp -r addon/FreeCADMCP "$pkgdir/usr/share/freecad/Mod/"
+  find "$pkgdir/usr/share/freecad/Mod/FreeCADMCP" -name '__pycache__' -prune -exec rm -rf {} +
+
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname/"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname/"
+}
