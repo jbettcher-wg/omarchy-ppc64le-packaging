@@ -213,6 +213,13 @@ and `TYPEC=m` with the Arch Type-C controllers, muxes, `TYPEC_TBT_ALTMODE=m`,
 `olddefconfig` against the patched 7.3.8 tree is a fixed point across all four
 configs with `CONFIG_RUST=y` preserved.
 
+At 7.3.8-5, in all four configs, `DRM_AST=m` (ASPEED BMC VGA) so live/installer
+media and BMC-only machines have a display driver without maintaining a separate
+installer kernel. Each kernel package ships `/usr/lib/modprobe.d/<pkgbase>-ast.conf`
+with `blacklist ast` so installed desktops with a discrete GPU do not get a
+phantom VGA output or lose `/dev/dri/card0`; the installer ISO overrides that
+file with an empty `/etc/modprobe.d/<pkgbase>-ast.conf` on the live medium only.
+
 ## Rust, Nova and Nouveau
 
 Asked for by a Talos II tester with an RTX 3070.

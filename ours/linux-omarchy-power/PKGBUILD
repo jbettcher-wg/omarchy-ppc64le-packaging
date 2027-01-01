@@ -66,7 +66,8 @@ for _p in "${_extra[@]}"; do pkgname+=("$pkgbase-$_p"); done
 # ZRAM_BACKEND_LZO=y for Omarchy 4.6's lzo-rle zram (README.md, "The configs").
 # 3: container options (cgroup/netfilter/overlayfs).
 # 4: USB4/Thunderbolt, PCIe Port Bus/Hotplug (pciehp/pnv-php/rpaphp), Type-C.
-pkgrel=4
+# 5: ASPEED BMC VGA (DRM_AST=m), blacklisted by default on installed systems.
+pkgrel=5
 pkgdesc='Upstream Linux'
 url='https://www.kernel.org/'
 arch=(powerpc64le)
@@ -155,8 +156,8 @@ sha256sums=('92e118f37ec9971bb20f91144cc5907fac4af7899f60109681ce2462e0e22eec'
             '01a8bb6f4a50d07e1d3263d50bc47a0d0aa1b1e7b77e2b542f6a2cdd216a41a0'
             '7a8f8d3de7e95af5bf8761a0a361b25883190c03e7694f561f01fc9d5de0bdf8'
             '4ebbd5dc31946298b69c1790bf8d31be12a10c9a3778e2fcc5c3a08d98d0f27b'
-            '8c8f1902f61ad73e2f1dd12a487b2459f11ffad18d819505118b3e5c89e633cf'
-            '84ce35713c85f882748f8824385811438c8794262dc6417575f0d586d0901a36'
+            '77e10d40948d4778040b8f3f9d0d55295f2203266f2e48e683a51e98ebe51a89'
+            'd6ee10630857355ba89c4f218c23c4f97b874e0b9b0296d386058ff3dd94ace6'
             '9e56bfc3ccfa62b4170e4ee86655adcb40a84fa0e9cd74455cc0dbb26aaedacb'
             'c7b0cf6395cee69e023189fb9b3a4ce0462519c78a58f30495d43ce339c729e1')
 
@@ -334,6 +335,25 @@ EOF
 #   below there, then add  blacklist nova_core  and rebuild the initramfs
 #   (mkinitcpio -P). Or boot once with  module_blacklist=nova_core nouveau.modeset=1
 blacklist nouveau
+EOF
+
+  # ASPEED BMC VGA (AST2400/2500/2600) is built as a module so live/installer
+  # media and BMC-only servers can use it, but blacklisted by default on
+  # installed desktops so it does not claim /dev/dri/card0 or add a phantom
+  # VGA output alongside a discrete GPU. Named per pkgbase so 4K and 64K
+  # install side by side; an empty /etc/modprobe.d/$pkgbase-ast.conf unmasks
+  # it (which the installer ISO ships on the live medium only).
+  echo "Installing modprobe.d ast blacklist..."
+  install -Dm644 /dev/stdin "$pkgdir/usr/lib/modprobe.d/$pkgbase-ast.conf" <<'EOF'
+# Installed by the linux-omarchy-power kernel packages.
+#
+# ASPEED BMC VGA (ast) is built as a module for installer media and BMC-only
+# machines, and blacklisted by default on installed systems so it does not
+# compete with a discrete GPU for /dev/dri/card0 or add a phantom VGA output.
+#
+# To enable BMC VGA on a machine without a discrete GPU, shadow this file with
+# an empty /etc/modprobe.d/<this file> and rebuild the initramfs (mkinitcpio -P).
+blacklist ast
 EOF
 }
 
