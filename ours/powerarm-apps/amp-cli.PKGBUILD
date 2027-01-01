@@ -7,10 +7,10 @@
 # mise stays the manager for agent CLIs; this is the system package for anyone
 # who asks for amp-cli by name.
 pkgname=amp-cli
-pkgver=0.0.1796817645
+pkgver=0.0.1798761652
 pkgrel=1
 epoch=1   # keeps yay from replacing this with an AUR package of the same name
-_hash=g356eb0
+_hash=g8d5bf2
 pkgdesc="Amp, the frontier coding agent, in your terminal (official arm64 build, run by POWERarm)"
 arch=('powerpc64le')
 url="https://ampcode.com"
@@ -22,7 +22,7 @@ _dl="https://static.ampcode.com/cli/${pkgver}-${_hash}"
 source=('amp-cli-TERMS'
         "amp-${pkgver}-aarch64::${_dl}/amp-linux-arm64")
 sha256sums=('a5bae9130f30271361735d96f731733f3fe0a5a666df72f1456e4ab823c4de66'
-            'c01247951718286b0d2d8579f4ddb9dc77511357494fe3a1c525eedd7ec568b6')
+            '019dbbcd9d2b9fb7590bc322fbabc2f67e93a2f861507b006d99b02fa866323d')
 
 package() {
   install -Dm755 "${srcdir}/amp-${pkgver}-aarch64" "${pkgdir}/usr/lib/amp-cli/amp"

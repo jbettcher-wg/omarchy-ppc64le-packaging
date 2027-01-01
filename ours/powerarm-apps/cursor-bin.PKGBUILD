@@ -7,10 +7,10 @@
 
 pkgname=cursor-bin
 epoch=1   # keeps yay from replacing this with the AUR package of the same name
-pkgver=3.34.14
+pkgver=3.37.9
 pkgrel=1
-_commit=7150af14776f93fecc5aa6e07b0ad37930f6e921
-_sum=8134c1b40fbec9e56ce65c55f6c33c7e76ea8f41abe289c7b3a1368ae5974e05a6082b4f6851ad727e8f7e6f1a3deed0c1f9b45d6eb59feee61bb76895abfd81
+_commit=7dd8d6c50e5b31703f6680c0f888041fe403ee92
+_sum=38921e9979cfff431d8de980875531f587320e66147262b00cd0b41e3339840ad4dcba248e9e8a01f75407218ff2a8d5e9ab751716e6d9b1ff159a9956453d45
 pkgdesc='Grok Build, the AI code editor formerly called Cursor (official arm64 build, run by POWERarm)'
 arch=('powerpc64le')
 url='https://grok.com/product/build'
@@ -18,8 +18,10 @@ license=('LicenseRef-Cursor_EULA')
 depends=('bash' 'hicolor-icon-theme' 'powerarm-desktop-libs' 'which' 'xdg-utils')
 # Stripping breaks the signatures on extensions
 options=('!strip' '!debug')
-source=("https://downloads.cursor.com/production/${_commit}/linux/arm64/deb/arm64/deb/cursor_${pkgver}_arm64.deb")
-sha512sums=("$_sum")
+source=("https://downloads.cursor.com/production/${_commit}/linux/arm64/deb/arm64/deb/cursor_${pkgver}_arm64.deb"
+        'cursor.sh')
+sha512sums=("$_sum"
+            'e3a932b668365afbd95df09b6c2ec4f62a7f77925586c01e86a1b79c8442f53caa85bc98adfae0745726c5c8053a60f24083a11900411227ca1a95fbee191159')
 
 package() {
   # Without Debian's AppArmor and sysctl settings
@@ -32,17 +34,13 @@ package() {
     "$pkgdir/usr/share/cursor/resources/app/product.json"
 
   # The launcher, and the menu entries that start the app itself
-  install -d "$pkgdir/usr/bin"
-  printf '%s\n' '#!/bin/bash' 'exec powerarm-desktop-run /usr/share/cursor/bin/cursor "$@"' > "$pkgdir/usr/bin/cursor"
-  chmod 755 "$pkgdir/usr/bin/cursor"
+  install -Dm755 cursor.sh "$pkgdir/usr/bin/cursor"
   # Cursor's new name for the same command. The package's link skips the launcher.
   ln -sfn cursor "$pkgdir/usr/bin/grok-build"
-  # 3.33 renamed the program to grokbuild (cursor a link to it); 3.34 renamed
-  # it back to cursor. Both names stay matched.
-  sed -i 's#^Exec=/usr/share/cursor/\(cursor\|grokbuild\) #Exec=powerarm-desktop-run /usr/share/cursor/\1 #' \
-    "$pkgdir"/usr/share/applications/*.desktop
-  if grep -q '^Exec=/' "$pkgdir"/usr/share/applications/*.desktop; then
-    echo "a menu entry still starts Cursor without powerarm-desktop-run" >&2
+  sed -i -E 's|^Exec=/usr/share/cursor/[^ ]+|Exec=/usr/bin/cursor|' \
+    "$pkgdir"/usr/share/applications/cursor*.desktop
+  if grep -q '^Exec=/usr/share/cursor/' "$pkgdir"/usr/share/applications/cursor*.desktop; then
+    echo "a menu entry still starts Cursor without /usr/bin/cursor" >&2
     false
   fi
   chmod 0755 "$pkgdir/usr/share/cursor/chrome-sandbox"

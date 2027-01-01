@@ -6,9 +6,9 @@
 
 pkgname=visual-studio-code-bin
 epoch=1   # keeps yay from replacing this with the AUR package of the same name
-pkgver=1.150.0
+pkgver=1.151.1
 pkgrel=1
-_sum=1993b01db5776d0bdfa79244ff74debd0328fa37ce0f99260bc58532a74825a3
+_sum=16d0eb1e2c41cb04c049dfb140017bc4123321b2408388ef57f3ef1f384945ee
 pkgdesc='Visual Studio Code (official arm64 build, run by POWERarm)'
 arch=('powerpc64le')
 url='https://code.visualstudio.com/'

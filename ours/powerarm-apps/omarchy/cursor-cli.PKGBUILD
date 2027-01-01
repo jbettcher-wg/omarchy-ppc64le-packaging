@@ -1,6 +1,6 @@
 # Maintainer: The Omarchy Authors
 pkgname=cursor-cli
-pkgver=2026.12.04.1.3564be9
+pkgver=2026.12.29.1.c9d2c23
 # Upstream is YYYY.MM.DD-<hash>. pkgver cannot contain hyphens, and hashes are
 # not monotonically ordered, so pkgver is YYYY.MM.DD.<n>.<hash>: n resets to 1
 # on a new date and increments when the same date gets a new hash.
@@ -22,8 +22,8 @@ source=('Cursor-TOS')
 source_x86_64=("cursor-cli-${_upstream_ver}-x86_64.tar.gz::https://downloads.cursor.com/lab/${_upstream_ver}/linux/x64/agent-cli-package.tar.gz")
 source_aarch64=("cursor-cli-${_upstream_ver}-aarch64.tar.gz::https://downloads.cursor.com/lab/${_upstream_ver}/linux/arm64/agent-cli-package.tar.gz")
 b2sums=('d241ee9895bdb1c17514438fde8528222a8f2326568bd7a033d7a1b11432ce6b4575ff1a50625764bfe6bc6f8a9dc060f7439c3be7e95f8fd02912cdd37a011d')
-b2sums_x86_64=('6bf21cc936abfaed1e938e2e38383217835fcda4fb233e9b0329f4ab1292e1b62c887d8eef64f8e6a9a9b42794adc3b9f318caba5b7ae1a23bf8a274777c36a7')
-b2sums_aarch64=('352e8bdcf6a7e1dbe22f505bd80e38213aedc97c7955b01a67f49f254f5f02046aef127bcfc803188b63373fc275c82a10813947d69bb0232fae5b77c33d3c0a')
+b2sums_x86_64=('0c7ef33c49bc2ef859e3459662f6f734b099eaf9665bcdcebc3e5df60038efaa60f6825c7eeef00aee31a3fc177800c07d314036c9a2e8a21915d1dcffacb0fd')
+b2sums_aarch64=('618981e41baa520ead70d0e56773bd1075734f524ee1c69484b86760a6e87f1ee59fc387c7b615a052517b7888337b93b204b4a4536e7fffdb8e2d12c59da371')
 
 package() {
   # cursor-agent runs its bundled node, workers and native modules from beside itself.

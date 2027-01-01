@@ -54,7 +54,7 @@ APPS = {
     "visual-studio-code-bin": App(["visual-studio-code-bin.sh"], set(), {"/usr/share/code/code"}),
     "google-chrome": App(["google-chrome-stable.sh", "eula_text.html"], {"google-chrome-stable"},
                          {"/usr/bin/google-chrome-stable"}),
-    "cursor-bin": App([], {"grok-build"}, {"/usr/share/cursor/cursor"}),
+    "cursor-bin": App(["cursor.sh"], {"grok-build"}, {"/usr/share/cursor/cursor"}),
     "openai-codex-desktop": App(["chatgpt-launcher.sh"], {"chatgpt"}, {"chatgpt"}),
 }
 
@@ -119,8 +119,8 @@ def omarchy_values(text):
             if v != "SKIP" and not re.fullmatch(r"[0-9a-f]{%d}" % HEX[kind], v):
                 raise Stop(f"odd {kind} checksum for {arch}: {v!r}")
         if arch == "aarch64":
-            if arm or len(values) != 1 or values[0] == "SKIP":
-                raise Stop("expected exactly one aarch64 checksum")
+            if arm or not values or values[0] == "SKIP":
+                raise Stop("expected aarch64 download checksum first")
             arm = (kind, values[0])
     if not arm:
         raise Stop("no aarch64 checksum")

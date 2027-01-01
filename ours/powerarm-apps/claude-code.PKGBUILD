@@ -9,7 +9,7 @@
 # the binary are pinned by the checksums Omarchy's recipe verified.
 # The wrapper adds POWERARM_HOSTSHELL, so Claude's tool shells run natively.
 pkgname=claude-code
-pkgver=2.1.340
+pkgver=2.1.358
 pkgrel=1
 epoch=1   # keeps yay from replacing this with the AUR package of the same name
 pkgdesc="Claude Code, Anthropic's agentic coding tool for the terminal (official arm64 build, run by POWERarm)"
@@ -29,9 +29,9 @@ options=('!strip' '!debug')
 source=("claude-${pkgver}-manifest.json::https://downloads.claude.ai/claude-code-releases/${pkgver}/manifest.json"
         'claude-code-LICENSE.md'
         "claude-${pkgver}-aarch64::https://downloads.claude.ai/claude-code-releases/${pkgver}/linux-arm64/claude")
-sha256sums=('5cf64d7403840df990adeb9e27d962cdb6288378fbb18608d0b5abca308f2ff0'
+sha256sums=('05d3a082f9809e15ddc41015cc9773fb38b2b7ef224a58c9a81a1413e235df95'
             '728158fd1037143fad6907e8fa34804177e598b7326519503fe83cafdef849e6'
-            '1b4d58966e975d11ad2c7d93ff9bb534d827ebe6ea0e14567089e45804a8fb2a')
+            '8e28298e689f84b8fbe66f09ecf9acade601a50383a2bf4631bb33dd1c21c401')
 
 prepare() {
   local expected

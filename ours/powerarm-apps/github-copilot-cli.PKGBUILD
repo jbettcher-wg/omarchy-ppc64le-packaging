@@ -11,7 +11,7 @@
 # a throwaway HOME; POWERarm then needs the guest root by path, since it finds
 # its own settings through HOME.
 pkgname=github-copilot-cli
-pkgver=1.0.124
+pkgver=1.0.129
 pkgrel=1
 epoch=1   # keeps yay from replacing this with the AUR package of the same name
 pkgdesc="GitHub Copilot CLI, the Copilot coding agent in your terminal (official arm64 build, run by POWERarm)"
@@ -26,8 +26,8 @@ replaces=('github-copilot')
 options=('!strip' '!debug')
 source=("CHANGELOG-${pkgver}.md::https://raw.githubusercontent.com/github/copilot-cli/v${pkgver}/changelog.md"
         "copilot-linux-arm64-${pkgver}.tgz::https://registry.npmjs.org/@github/copilot-linux-arm64/-/copilot-linux-arm64-${pkgver}.tgz")
-sha256sums=('fab4494c23788b4906d4433d371207f045739ee419b18be7f9274bf10316ea97'
-            '6ec5071d63318b3753d21b1503a4fd1f6401c8e0c93661b99a69c82285c81afd')
+sha256sums=('a45c7dd8af24eb9a578bcea46b89feec3db8a01772dbf6a19ea893f63cdcf1e9'
+            '1bc81a192e5f7088b878f95cd77d26c937cad449d034f970d8ee8a1ba36eb4a4')
 
 build() {
   local guest=${POWERARM_ROOTFS:-}

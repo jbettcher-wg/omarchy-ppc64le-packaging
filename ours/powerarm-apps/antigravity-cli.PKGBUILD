@@ -9,7 +9,7 @@
 # /usr/lib/antigravity-cli behind a wrapper that adds POWERARM_HOSTSHELL; that
 # directory is not writable either, which is what keeps agy's self-update off.
 pkgname=antigravity-cli
-pkgver=1.5.27
+pkgver=1.6.7
 pkgrel=1
 epoch=1   # keeps yay from replacing this with an AUR package of the same name
 pkgdesc="Google Antigravity CLI (agy), a terminal coding agent (official arm64 build, run by POWERarm)"
@@ -22,7 +22,7 @@ _dl="https://github.com/google-antigravity/antigravity-cli/releases/download/${p
 source=('antigravity-cli-TERMS'
         "agy-${pkgver}-aarch64.tar.gz::${_dl}/agy_cli_linux_arm64.tar.gz")
 sha256sums=('e13239673ed0adf44fe2eeab19e3e33ebca2d8fa4851ee548f018c3d47f646f1'
-            'bd48b7c4d813475221540ed0dc6e1b7bdc5403f7a7542dab0a7f420bd44ae54d')
+            '64e6b4a11b351e6b9a7bdd17763671cc0ed1bb49a439c2d0395d6057981b1200')
 noextract=("agy-${pkgver}-aarch64.tar.gz")
 
 package() {

@@ -8,7 +8,7 @@
 # name. It sits in /usr/lib/muse-code behind a wrapper that adds
 # POWERARM_HOSTSHELL, where Omarchy installs it as /usr/bin/muse directly.
 pkgname=muse-code
-pkgver=1.4.28.r10562.1
+pkgver=1.5.5.r11585.1
 pkgrel=1
 epoch=1   # keeps yay from replacing this with an AUR package of the same name
 pkgdesc="Muse Code, Meta's terminal coding agent (official arm64 build, run by POWERarm)"
@@ -25,7 +25,7 @@ _download="https://lookaside.facebook.com/lookaside/muse/download/?channel=muse&
 source=('Meta-Model-API-Terms'
         "muse-${pkgver}-aarch64::${_download}&file=muse-aarch64-linux")
 sha256sums=('80a40dd28069cbf4a8527e820a1282e4e3af04d5ed6be50584093684a2e2ea97'
-            '393b3b966506ea0d6576ac3e7dc0327873d1c1fb2845561033061a631b708246')
+            'ca1f71034563d1542d8a0d3a78cf1f2ecc1aa9342fa2976de66de3f04e102a13')
 
 package() {
   install -Dm755 "${srcdir}/muse-${pkgver}-aarch64" "${pkgdir}/usr/lib/${pkgname}/muse"

@@ -6,9 +6,9 @@
 
 pkgname=openai-codex-desktop
 epoch=1   # keeps yay from replacing this with an AUR package of the same name
-pkgver=26.1209.41427
+pkgver=26.1218.102019
 pkgrel=1
-_sum=5ec94c33be766d11005ff7b7928a9a947c08acc72c47bb7fff08c73b79c39b9b
+_sum=d4ff99652f15abe1568dbf296e83f65ed5098fdb70950005725a44de2df73965
 pkgdesc='ChatGPT desktop app with Codex (official arm64 build, run by POWERarm)'
 arch=('powerpc64le')
 url='https://chatgpt.com/codex/'

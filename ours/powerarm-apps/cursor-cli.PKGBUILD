@@ -9,7 +9,7 @@
 # cursor-cli by name. Omarchy pins b2sums; the build check here reads sha256,
 # so these are the sha256 of the same files.
 pkgname=cursor-cli
-pkgver=2026.12.04.1.3564be9
+pkgver=2026.12.29.1.c9d2c23
 _upstream_ver="${pkgver%.*}"
 _upstream_ver="${_upstream_ver%.*}-${pkgver##*.}"
 pkgrel=1
@@ -24,7 +24,7 @@ options=('!strip' '!debug')
 source=('Cursor-TOS'
         "cursor-cli-${_upstream_ver}-aarch64.tar.gz::https://downloads.cursor.com/lab/${_upstream_ver}/linux/arm64/agent-cli-package.tar.gz")
 sha256sums=('0370f1ff6f87ce67f688ca59ab8906890e0b4406f09abeef5d7aa6b7add8ded3'
-            '53792978c23e6fdd50f7153908a3e0a4afa41d861026c16fd745959eaaf5ee44')
+            '6fb4e18801d175ed286fbcaf8fe184f0817ecb9bc39ed621e50eb335be82aa38')
 
 package() {
   install -dm755 "${pkgdir}/usr/lib" "${pkgdir}/usr/bin"

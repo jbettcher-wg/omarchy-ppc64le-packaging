@@ -8,7 +8,7 @@
 # name. /usr/bin/devin is a wrapper that adds POWERARM_HOSTSHELL, where
 # Omarchy links the binary directly.
 pkgname=devin-cli
-pkgver=3000.16.16
+pkgver=3000.18.13
 pkgrel=1
 epoch=1   # keeps yay from replacing this with an AUR package of the same name
 pkgdesc="Devin for Terminal, Cognition's coding agent CLI (official arm64 build, run by POWERarm)"
@@ -21,7 +21,7 @@ options=('!strip' '!debug')
 source=('Cognition-Platform-Terms'
         "devin-${pkgver}-aarch64.tar.gz::https://static.devin.ai/cli/${pkgver}/devin-${pkgver}-aarch64-unknown-linux.tar.gz")
 sha256sums=('de69acad53d40805405affe8bcdd80c0c2c8fe60a2389ac2ebb6b402fb9e1a4b'
-            'bfec88bd4d63fc91531b56f18567d07bf6553e57685b24ee26a48457e0040939')
+            'b21fd1d1fb0f00bdc05adb81cd9e0ef535e96ae35ca8a3f7ade008b7391b400f')
 noextract=("devin-${pkgver}-aarch64.tar.gz")
 
 package() {
