@@ -4,7 +4,7 @@
 # Contributor: Bartosz Taudul <wolf@nereid.pl>
 
 pkgname=vulkan-utility-libraries
-pkgver=1.4.363.0
+pkgver=1.4.370.0
 pkgrel=1
 pkgdesc="Vulkan Utility Libraries"
 url="https://www.vulkan.org/"
@@ -27,7 +27,7 @@ options=(
 )
 groups=(vulkan-devel)
 source=("git+https://github.com/KhronosGroup/Vulkan-Utility-Libraries#tag=vulkan-sdk-$pkgver")
-b2sums=('22851420b0291e30a909c6b57186170d2d76cc34176198531b3178b260af5e93cb8999f3e617650af0a3fd6f21fc60fb3bd60187ac5fb7b46defa00016786a6f')
+b2sums=('f40dd547d91fbeca7738d7cfeebba8f891be85f812330dda21b2b0c4955e69e5961f99f2499ab0343a4d7c1565bb06a4d565bb65b6fe0993300b553b0146dc2a')
 
 build() {
   local cmake_options=(

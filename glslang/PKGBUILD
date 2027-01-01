@@ -3,7 +3,7 @@
 # Maintainer: Robin Candau <antiz@archlinux.org>
 
 pkgname=glslang
-pkgver=1.4.363.0
+pkgver=1.4.370.0
 pkgrel=1
 epoch=1
 pkgdesc="OpenGL and OpenGL ES shader front end and validator"
@@ -14,7 +14,7 @@ depends=('glibc' 'libstdc++' 'spirv-tools')
 makedepends=('cmake' 'ninja' 'spirv-headers' 'python' 'git')
 options=('staticlibs')
 source=("git+${url}.git#tag=vulkan-sdk-${pkgver}")
-sha256sums=('6daf1c3811b4f68be560a762011c346e0414ebeb8908f8cb57517aec5c523822')
+sha256sums=('d7655e597d343d281b4cdadb81dcf84b394e43f0e53073affc98a40bc2c1e00c')
 
 build() {
   cd "${pkgname}"

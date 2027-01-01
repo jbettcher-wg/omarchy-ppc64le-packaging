@@ -4,7 +4,7 @@
 # Maintainer: Robin Candau <antiz@archlinux.org>
 
 pkgname=spirv-tools
-pkgver=1.4.363.0
+pkgver=1.4.370.0
 pkgrel=1
 epoch=1
 pkgdesc="API and commands for processing SPIR-V modules"
@@ -25,7 +25,7 @@ makedepends=(
 )
 groups=(vulkan-devel)
 source=("git+https://github.com/KhronosGroup/SPIRV-Tools#tag=vulkan-sdk-$pkgver")
-b2sums=('7bfccc75c56c0c27974b5cdb36529b6298893ce1faa51f1044a69835a84fdb4b74a64c884bd218be93987b8ea5360b3d7ab4e822355e72b2bc859f382b1a5587')
+b2sums=('c6f137a37b7cd5c765e8fc6213cced66ea3281df245a51b998e6d9d95773c1b26036eb18bfec05b4fc47cb77cdd5f97eca2459800fd0fea472c2367c71d6139b')
 
 build() {
   local cmake_options=(

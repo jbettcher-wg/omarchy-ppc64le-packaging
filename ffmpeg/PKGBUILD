@@ -7,7 +7,7 @@
 
 pkgname=ffmpeg
 pkgver=9.1
-pkgrel=2.1
+pkgrel=4.1
 epoch=2
 pkgdesc='Complete solution to record, convert and stream audio and video'
 arch=(x86_64 powerpc64le powerpc64 powerpc espresso)
@@ -130,10 +130,12 @@ source=(
   git+https://git.ffmpeg.org/ffmpeg.git?signed#tag=n${pkgver}
   0001-Add-av_stream_get_first_dts-for-Chromium.patch
   powerpc-disable-ppc4xx.patch
+  fix_build_with_vulkan_headers_1.4.370.patch::https://git.ffmpeg.org/gitweb/ffmpeg.git/patch/8538c65284488a4d6fb16e1a2f1624269b98e7bc
 )
 b2sums=('e1aaa1362a3c5bdc4db84bae74d5df76c30f78cfe2be44bd210f0891deb5816a25be1fe9b2a945dfa46b7776d943a544930b3831fd2bc3505d8f69673ecd5349'
         'e5f7b79f7731be9ee5a7280a9221fb531ac5a2d9820fc5870b68b0eabea667dfbe8f39f41c1e1763a4c84982896afaa54c81ff57847d203b70afafd726689e5d'
-        '3951d6bf2743ad976fc263467f9e9972880031d5b456e2668e6cf8ed5610fd1eb862b1df37d1b4fbc1f78db78413dc20c19702edbeaf042ffc41fa9d24562893')
+        '3951d6bf2743ad976fc263467f9e9972880031d5b456e2668e6cf8ed5610fd1eb862b1df37d1b4fbc1f78db78413dc20c19702edbeaf042ffc41fa9d24562893'
+        'cafeb201b0ab57f71459f0ba433bebe7842cef94c7dce7b160054f8e229590084cb6ccc1878bde35434ee86d4852e1e88a5bb081a1a8a8047b1bb4f4a246e4ba')
 validpgpkeys=(DD1EC9E8DE085C629B3E1846B18E8928B3948D64) # Michael Niedermayer <michael@niedermayer.cc>
 
 prepare() {
@@ -143,6 +145,9 @@ prepare() {
   git apply -3 ../0001-Add-av_stream_get_first_dts-for-Chromium.patch
 
   git apply -3 ../powerpc-disable-ppc4xx.patch
+
+  # https://git.ffmpeg.org/gitweb/ffmpeg.git/commit/8538c65284488a4d6fb16e1a2f1624269b98e7bc
+  git apply -3 ../fix_build_with_vulkan_headers_1.4.370.patch
 }
 
 build() {

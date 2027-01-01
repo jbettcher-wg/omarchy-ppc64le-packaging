@@ -4,7 +4,7 @@
 # Contributor: Bin Jin <bjin@ctrl-d.org>
 
 pkgname=shaderc
-pkgver=2026.4
+pkgver=2026.5
 pkgrel=1
 pkgdesc='Collection of tools, libraries and tests for shader compilation'
 url='https://github.com/google/shaderc'
@@ -14,8 +14,8 @@ depends=('glibc' 'glslang' 'libgcc' 'libstdc++' 'spirv-tools')
 makedepends=('asciidoctor' 'cmake' 'ninja' 'python' 'spirv-headers')
 provides=('libshaderc_shared.so')
 source=(https://github.com/google/shaderc/archive/v${pkgver}/${pkgname}-${pkgver}.tar.gz)
-sha512sums=('a8dbf46cd10b2fabd0f533fcc79975202a235d04019295f14d3b51bf9699978ebf332c63f14b60fb518fc4deb07c37f84f19f2450958ae2035cbfacc68d78dae')
-b2sums=('b4f36d811365adf6446fa1651996af4fea19b60b307469c99ffe7a61c432d849432498a66665e93bfe6d696f6b7ec91afc963a231d59890d9840df64f5802b44')
+sha512sums=('e6b25ec313ab05a349a6f300d1b49300f791d046eba80ec5b94898f3a99d7426d6e239769bf91e00af9f40e93bef7c5654d1014799c2bffc03de099f24a00da2')
+b2sums=('791bf6bbe90d4421b190a377ab9cd96efafe38a7cc2dd688d0b613dfb6a63b1cec992d4dfd438c1bb2a2980c4e03e96fe198d1cbe1d3ca628b3ae468edfbfc42')
 
 prepare() {
   cd ${pkgname}-${pkgver}

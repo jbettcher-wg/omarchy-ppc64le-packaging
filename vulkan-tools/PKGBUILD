@@ -2,7 +2,7 @@
 # Maintainer: Laurent Carlier <lordheavym@gmail.com>
 
 pkgname=vulkan-tools
-pkgver=1.4.363.0
+pkgver=1.4.370.0
 pkgrel=1
 pkgdesc="Vulkan tools and utilities"
 url="https://www.vulkan.org/"
@@ -31,7 +31,7 @@ makedepends=(
 )
 groups=(vulkan-devel)
 source=("git+https://github.com/KhronosGroup/Vulkan-Tools#tag=vulkan-sdk-$pkgver")
-b2sums=('b89e2dc8b6ae363966e993ea8baca23ba8901995f7b030fbf9fbbb1f51a0b8fe9e3aa0ce938701128616f7d66de69a97fd31569b06962b6ea7d274f150d10d1b')
+b2sums=('d43ac12420b3991aee3232fe2dcdb74a1ee198d8368bb880874301569f2a9990ecb11f4570ead4707f7e28c5b16937e2af6c142a6aa0b78db9cf40e6accae87c')
 
 build() {
   local cmake_options=(

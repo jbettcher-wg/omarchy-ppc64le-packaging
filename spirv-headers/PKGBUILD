@@ -5,7 +5,7 @@
 # Maintainer: Robin Candau <antiz@archlinux.org>
 
 pkgname=spirv-headers
-pkgver=1.4.363.0
+pkgver=1.4.370.0
 pkgrel=1
 epoch=1
 pkgdesc="SPIR-V header files and registry"
@@ -19,7 +19,7 @@ makedepends=(
 )
 groups=(vulkan-devel)
 source=("git+https://github.com/KhronosGroup/SPIRV-Headers#tag=vulkan-sdk-$pkgver")
-b2sums=('f34ee9e4c663fe9b70a23991e7626a54b9066fc23659bfdc806e0747ba413b8b880bcc65c86a3fddff440b41f90b9cb0fb7734cb82a2673b5d56a2ac3ff157e6')
+b2sums=('894b09a655cf7d7f50626bebba081623b191eb099e1bf235473e04293e45c38eef9aa25aee04ede5dcd51cd94a46ecacff3d91c34b3a6a63b79e6866d0c22977')
 
 build() {
   local cmake_options=(

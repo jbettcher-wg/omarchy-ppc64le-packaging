@@ -3,7 +3,7 @@
 # Maintainer: Robin Candau <antiz@archlinux.org>
 
 pkgname=vulkan-icd-loader
-pkgver=1.4.363.0
+pkgver=1.4.370.0
 pkgrel=1
 pkgdesc="Vulkan Installable Client Driver (ICD) Loader"
 url="https://www.vulkan.org/"
@@ -27,7 +27,7 @@ optdepends=(
 provides=(libvulkan.so)
 groups=(vulkan-devel)
 source=("git+https://github.com/KhronosGroup/Vulkan-Loader#tag=vulkan-sdk-$pkgver")
-b2sums=('259bb9fae3c7f84a2d3439dd5b4a3ca8a777ab2ac867f91cea4647326d7fdd3425437ff98e9622cc98091e8cd9534fb7b30fb4459d3e7cf2b3488104a1b5e3d1')
+b2sums=('2b871afaa7f6abc495ce1b46233aa890f3e5f392fcbfd492d124f223d6a1d270e5646b6ee0926ce4246f9a536a85df41e3b1612822223e3aa18185bd128dd255')
 
 build() {
   local cmake_options=(

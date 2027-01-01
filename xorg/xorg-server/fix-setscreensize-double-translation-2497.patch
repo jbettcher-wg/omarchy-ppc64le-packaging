@@ -1,0 +1,56 @@
+From dd8c7825b61e85e34beba9d0f6b8a7e39ad81d0a Mon Sep 17 00:00:00 2001
+From: executter <executter@hotmail.com>
+Date: Mon, 21 Dec 2026 17:15:05 +0100
+Subject: [PATCH] randr: don't apply the CRTC position twice in SetScreenSize
+ check
+
+ProcRRSetScreenSize() builds the box (crtc->x, crtc->y, crtc->x + width,
+crtc->y + height) and maps it through crtc->f_transform. That transform
+is computed by RRTransformCompute() and already includes the translation
+to (crtc->x, crtc->y), so the CRTC position is counted twice.
+
+Every CRTC away from the origin is then checked as if it were twice as
+far from it, and valid screen sizes are rejected with BadMatch. With
+four 1920x1080 CRTCs in a 2x2 grid, the bottom-right CRTC at +1920+1080
+is checked as if it ended at 5760x3240, so the 3840x2160 screen size
+the layout needs is refused. Desktop environments that ignore the error
+(e.g. Cinnamon's muffin) still move the CRTCs, leaving two of them
+outside the framebuffer and the monitors black.
+
+A single CRTC at +0+0 is not affected, which is why the regression went
+unnoticed.
+
+Start from the CRTC origin and let f_transform apply the position.
+
+Fixes: 4165516ac ("randr: do full transform when checking SetScreenSize size")
+Closes: https://gitlab.freedesktop.org/xorg/xserver/-/work_items/1972
+Signed-off-by: executter <executter@hotmail.com>
+---
+ randr/rrscreen.c | 10 +++++++---
+ 1 file changed, 7 insertions(+), 3 deletions(-)
+
+diff --git a/randr/rrscreen.c b/randr/rrscreen.c
+index 4932159e86..8d086408ed 100644
+--- a/randr/rrscreen.c
++++ b/randr/rrscreen.c
+@@ -268,10 +268,14 @@ ProcRRSetScreenSize(ClientPtr client)
+         RRModePtr mode = crtc->mode;
+ 
+         if (!RRCrtcIsLeased(crtc) && mode) {
++            /*
++             * crtc->f_transform maps CRTC coordinates to screen
++             * coordinates and already includes the translation to
++             * (crtc->x, crtc->y), see RRTransformCompute(). Start
++             * from the CRTC origin so the position is applied once.
++             */
+             struct pixman_box16 display_box = {
+-                crtc->x, crtc->y,
+-                crtc->x + mode->mode.width,
+-                crtc->y + mode->mode.height
++                0, 0, mode->mode.width, mode->mode.height
+             };
+             pixman_f_transform_bounds(&crtc->f_transform, &display_box);
+ 
+-- 
+GitLab
+

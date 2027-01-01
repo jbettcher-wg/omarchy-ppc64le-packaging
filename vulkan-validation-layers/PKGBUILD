@@ -3,7 +3,7 @@
 # Maintainer: Robin Candau <antiz@archlinux.org>
 
 pkgname=vulkan-validation-layers
-pkgver=1.4.363.1
+pkgver=1.4.370.0
 pkgrel=1
 pkgdesc="Vulkan Validation Layers"
 url="https://www.vulkan.org/"
@@ -33,7 +33,7 @@ options=(
 )
 groups=(vulkan-devel)
 source=("git+https://github.com/KhronosGroup/Vulkan-ValidationLayers#tag=vulkan-sdk-$pkgver")
-b2sums=('2476608bbae8896ff3d77f93930cf98fceb1111f94eb62e50ad29d51fab96dd104f32677327b79a5321c621c7a9f5f422d01b73693d7ff76865bc5e5f6059afb')
+b2sums=('6ebef9d4a9afd1316b741803710b83a378dcc93dbe4d65731745ca013ae8e5f9a0e8b8bd9f90823dc51989424ea69601457d0442f06c44a4199a75c5420abed8')
 
 build() {
   local cmake_options=(
