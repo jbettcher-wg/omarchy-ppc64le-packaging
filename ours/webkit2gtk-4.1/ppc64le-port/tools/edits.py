@@ -1626,6 +1626,25 @@ end
         call ws0, WasmEntryPtrTag
     end"""),
 
+# wasm_to_js_wrapper_entry: 2.54.6 added the tail-call sp restore right under
+# .postcall:, rejecting the Layer-3 -F0 hunk for these two JS calls.
+('REPLACE', J + 'llint/InPlaceInterpreter.asm',
+ '    call _llint_default_call_trampoline',
+ """    if PPC64
+        ppc64JSCall _llint_default_call_trampoline
+    else
+        call _llint_default_call_trampoline
+    end"""),
+
+('REPLACE', J + 'llint/InPlaceInterpreter.asm',
+ '    call t5, JSEntryPtrTag',
+ """    if PPC64
+        # Generated code, not C: no ELFv2 linkage area, sp stays put.
+        ppc64JSCall t5
+    else
+        call t5, JSEntryPtrTag
+    end"""),
+
 # Six guards, all the same, all needing the same architecture added. Upstream
 # has since added ARMv7 to each; the two that already name PPC64 came through
 # the patch series and are not matched here.
