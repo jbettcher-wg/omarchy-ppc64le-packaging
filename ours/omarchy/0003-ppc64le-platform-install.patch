@@ -7,10 +7,10 @@ of POWER's agent CLIs, and POWER's migrations; 4.6's agent-package
 migrations keep mise's copies on POWER, its Chrome offer skips POWER, and
 its GPU memory migrations skip a machine with no managed boot loader.
 
-Generated from branch ppc64le-platform-4.6 at 03eadf12a (v4.6.0 1b37ae97a9c2 plus the
+Generated from branch ppc64le-platform-4.6.3 at 8644c9823 (v4.6.3 470ba00c2fc2 plus the
 commits below that touch these paths), with:
 
-    git diff v4.6.0..ppc64le-platform-4.6 -- install/ migrations/
+    git diff v4.6.3..ppc64le-platform-4.6.3 -- install/ migrations/
 
   b66401065 Add the ppc64le platform
   1fac51d76 Skip a platform's unavailable packages in omarchy-pkg-add
@@ -32,7 +32,6 @@ commits below that touch these paths), with:
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr/share/omarchy", which lands them on the installed layout.
-
 diff --git a/install/helpers/image-target.sh b/install/helpers/image-target.sh
 index 50c4440c6..0cb3ea65a 100644
 --- a/install/helpers/image-target.sh
@@ -325,24 +324,28 @@ index 000000000..cb220920a
 +  echo "Add gh, crush, bun, npm:@kilocode/cli and npm:freebuff to it, or remove it." >&2
 +fi
 diff --git a/migrations/1795318856.sh b/migrations/1795318856.sh
-index 9b002b7ca..29c147565 100644
+index e6283d1e7..ae23d18b0 100644
 --- a/migrations/1795318856.sh
 +++ b/migrations/1795318856.sh
-@@ -12,7 +12,14 @@ omarchy-pkg-add pi-coding-agent
- # mise's shims come before /usr/bin on PATH, and the shim left by the dropped
+@@ -13,7 +13,16 @@ omarchy-pkg-add pi-coding-agent
  # declaration fails rather than falling through to the package. A Pi the user
- # declared in a mise config of their own is theirs and stays.
--if ! mise ls pi --json | jq -e 'any(.[]; .source)' >/dev/null; then
+ # declared in a mise config of their own is theirs and stays. Without mise
+ # there are no shims to retire.
+-if omarchy-cmd-present mise && ! mise ls pi --json | jq -e 'any(.[]; .source)' >/dev/null; then
+-  mise uninstall --all pi
+-  mise reshim
 +#
 +# On POWER no mise copy is uninstalled: mise stays the agent CLIs' manager
 +# there, and platform-ppc64le.toml hides mise's pi, so /usr/bin/pi wins and the
 +# old copy stays on disk. Rebuilding the shims drops pi's.
-+if omarchy-hw-ppc64le; then
-+  mise reshim --system
-+  mise reshim
-+elif ! mise ls pi --json | jq -e 'any(.[]; .source)' >/dev/null; then
-   mise uninstall --all pi
-   mise reshim
++if omarchy-cmd-present mise; then
++  if omarchy-hw-ppc64le; then
++    mise reshim --system
++    mise reshim
++  elif ! mise ls pi --json | jq -e 'any(.[]; .source)' >/dev/null; then
++    mise uninstall --all pi
++    mise reshim
++  fi
  fi
 diff --git a/migrations/1795354093.sh b/migrations/1795354093.sh
 index fe866ec09..377490e8b 100644
@@ -362,7 +365,7 @@ index fe866ec09..377490e8b 100644
  # once they hold the new cap, they no longer show that a rebuild is owed, so a
  # retry after a failed rebuild goes by this instead.
 diff --git a/migrations/1795441383.sh b/migrations/1795441383.sh
-index 1998294ff..c78ea2765 100644
+index a5b626079..694a2feda 100644
 --- a/migrations/1795441383.sh
 +++ b/migrations/1795441383.sh
 @@ -7,6 +7,29 @@ if [[ -n $(omarchy-mise-default-tools list) ]]; then
@@ -395,7 +398,7 @@ index 1998294ff..c78ea2765 100644
  # Wrappers older releases wrote in ~/.local/bin run `mise use -g`, and would
  # count as the user's own install of the agent. Only an exact copy goes.
  omarchy-mise-install npm:@moonshot-ai/kimi-code kimi
-@@ -22,6 +45,38 @@ installed_version() {
+@@ -26,6 +49,38 @@ installed_version() {
    mise ls "$1" --json | jq -r 'map(.version) | last'
  }
  
@@ -434,7 +437,7 @@ index 1998294ff..c78ea2765 100644
  # Everyone gets these. gh comes with Setup > Git, Hunk, Basecamp, HEY and
  # Cloudflare from Install > CLI, and each coding agent from Install > AI > CLI,
  # so one of them becomes its package only if it was in use. The lists are read
-@@ -88,6 +143,7 @@ for tool in "${retired[@]}"; do
+@@ -92,6 +147,7 @@ for tool in "${retired[@]}"; do
      mise uninstall --all "$tool"
    fi
  done
@@ -442,7 +445,7 @@ index 1998294ff..c78ea2765 100644
  
  # Node is a runtime projects build on, so one in use stays, at the version it
  # was, in the user's own config, as Install > Development > Node.js sets it up.
-@@ -98,6 +154,13 @@ for tool in node ghui; do
+@@ -108,6 +164,13 @@ for tool in node ghui; do
    fi
  done
  
@@ -456,7 +459,7 @@ index 1998294ff..c78ea2765 100644
  # Command Code's and Kiro CLI's terms don't allow Omarchy to ship them, so they
  # are no longer Omarchy's agents. A copy in use moves to the user's own mise
  # config at the version it was, and a launcher or default pointing at one goes.
-@@ -110,9 +173,9 @@ while read -r tool agent spec name <&3; do
+@@ -120,9 +183,9 @@ while read -r tool agent spec name <&3; do
    if [[ -f $HOME/.config/omarchy/defaults/agent ]] && grep -qx "$agent" "$HOME/.config/omarchy/defaults/agent"; then
      rm -f "$HOME/.config/omarchy/defaults/agent"
    fi
@@ -468,17 +471,18 @@ index 1998294ff..c78ea2765 100644
  EOF
  
  # Account switching for claude, codex and grok is Omarchy's own dispatchers
-@@ -135,6 +198,10 @@ if grep -qxF "$old_path" "$pam_env"; then
- fi
+@@ -148,7 +211,12 @@ fi
  
  # The shims of what mise no longer has go first, so only a CLI really there
--# gets an account dispatcher.
-+# gets an account dispatcher. On POWER the system shims too: those of the tools
-+# now hidden go, and those of POWER's declarations exist.
-+if omarchy-hw-ppc64le; then
-+  mise reshim --system
-+fi
- mise reshim
+ # gets an account dispatcher. Without mise there is nothing to reshim.
++# On POWER the system shims too: those of the tools now hidden go, and those
++# of POWER's declarations exist.
+ if [[ -n $mise_path ]]; then
++  if omarchy-hw-ppc64le; then
++    mise reshim --system
++  fi
+   mise reshim
+ fi
  omarchy-agent-account-dispatch
 diff --git a/migrations/1795602376.sh b/migrations/1795602376.sh
 index 1681399e5..659637c7c 100644

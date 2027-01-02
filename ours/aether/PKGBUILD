@@ -73,6 +73,12 @@
 # with `-tags webkit2_41`; it dropped its .deb step, and the Makefile its macOS
 # install branch.
 #
+# Re-checked at 5.3.0: moved from Wails v2 (gtk3/webkit2gtk-4.1) to Wails v3
+# (v3.2.0, gtk4/webkitgtk-6.0). frontend/bindings is committed in the tree,
+# frontend/package-lock.json still resolves lightningcss 1.32.0 + 1.33.0 and
+# @tailwindcss/oxide 4.2.4, and upstream's Makefile builds with
+# `go build -tags production -trimpath -ldflags "-s -w -X aether/cli.Version=..."`.
+#
 # The binary assertions (version injected, desktop backend linked) run in
 # package(), not check(): bq runs makepkg --nocheck, so check() never runs on
 # a real build, and a GUI-less binary is exactly what it would otherwise ship.
@@ -86,13 +92,13 @@
 # not.
 
 pkgname=aether
-pkgver=5.1.0
-pkgrel=1.1
+pkgver=5.3.0
+pkgrel=2.1
 pkgdesc='Desktop theming application - extract colors from wallpapers and apply cohesive themes'
 arch=('x86_64' 'aarch64' 'powerpc64le')
 url='https://github.com/omacom/aether'
 license=('MIT')
-depends=('webkit2gtk-4.1' 'gtk3' 'glibc')
+depends=('webkitgtk-6.0' 'gtk4' 'glibc')
 makedepends=('go' 'nodejs' 'npm' 'rust' 'cargo')
 # The lightningcss revisions the frontend build resolves to: 1.32.0 for
 # @tailwindcss/node, 1.33.0 for vite.  build() gives every copy npm installs
@@ -103,7 +109,7 @@ _lightningcss_vers=(1.32.0 1.33.0)
 source=("aether-${pkgver}.tar.gz::${url}/archive/refs/tags/v${pkgver}.tar.gz"
         "lightningcss-${_lightningcss_vers[0]}.tar.gz::https://github.com/parcel-bundler/lightningcss/archive/refs/tags/v${_lightningcss_vers[0]}.tar.gz"
         "lightningcss-${_lightningcss_vers[1]}.tar.gz::https://github.com/parcel-bundler/lightningcss/archive/refs/tags/v${_lightningcss_vers[1]}.tar.gz")
-sha256sums=('56c39f07d02e37a6193ad62f2113723406e3da108173676543cc7d33c46d1740'
+sha256sums=('0fe8e624e8f392b846b85b7cd32658d0778c2816c25cc4d5650214efba850ae2'
             'ca67b9ba532d439f5f91d23debfc2543d6decac130ee88bc4c66202fc7173ad9'
             '3197aa5188b66d0d1e5026cbc8b65c4c0c53fdc949f9ed497fe75df2d13f722a')
 
@@ -187,23 +193,15 @@ build() {
   npm run build
   [ -f dist/index.html ] || { printf '%s: frontend build produced no dist\n' "$pkgname" >&2; return 1; }
 
-  # 3. The Go binary.  This is what `wails build` runs after the frontend step,
-  # and the tag list is the part that is easy to get wrong.  Wails assembles it
-  # in pkg/commands/build/base.go as <output type> + <user tags> + "production":
-  #
-  #   desktop      selects the cgo/webkit2gtk backend.  WITHOUT IT the build
-  #                still succeeds and still produces a working CLI -- it just
-  #                has no GUI in it at all, no gtk or webkit symbol anywhere in
-  #                the binary and libc as its only DT_NEEDED.  That is what a
-  #                bare `go build -tags webkit2_41` produces here, and it is
-  #                silent, which is why package() greps for a webkit symbol.
-  #   production   the mode Wails uses for a release build.
-  #   webkit2_41   what upstream's Makefile selects when webkit2gtk-4.0 is
-  #                absent, which it is on a current Arch.
+  # 3. The Go binary (Wails v3, gtk4 + webkitgtk-6.0).  Upstream's Makefile
+  # runs `go build -tags production -trimpath -ldflags "-s -w -X aether/cli.Version=..."`.
+  # With CGO_ENABLED=1 on Linux, Wails v3 compiles application_linux.go against
+  # gtk4 and webkitgtk-6.0 directly; package() still verifies both the webkit
+  # symbol and DT_NEEDED entries.
   cd "${srcdir}/${pkgname}-${pkgver}"
   export CGO_CPPFLAGS="${CPPFLAGS}" CGO_CFLAGS="${CFLAGS}" \
          CGO_CXXFLAGS="${CXXFLAGS}" CGO_LDFLAGS="${LDFLAGS}" CGO_ENABLED=1
-  go build -tags desktop,production,webkit2_41 \
+  go build -tags production -trimpath \
     -ldflags "-X aether/cli.Version=${pkgver}" \
     -o aether .
 }
@@ -223,13 +221,17 @@ package() {
   }
   # The GUI is the whole product; a build that quietly dropped it still passes
   # every CLI test.  Two independent signals that the desktop backend is in:
-  # a webkit call site in the text, and webkit2gtk in DT_NEEDED.
+  # a webkit call site in the text, and webkitgtk-6.0 / gtk-4 in DT_NEEDED.
   grep -q webkit_web_view <(strings -a aether) || {
-    printf '%s: no webkit symbols -- built without the desktop tag?\n' "$pkgname" >&2
+    printf '%s: no webkit symbols -- built without cgo/Wails Linux backend?\n' "$pkgname" >&2
     return 1
   }
-  readelf -dW aether | grep -q 'libwebkit2gtk-4\.1' || {
-    printf '%s: binary does not link webkit2gtk-4.1\n' "$pkgname" >&2
+  readelf -dW aether | grep -q 'libwebkitgtk-6\.0' || {
+    printf '%s: binary does not link webkitgtk-6.0\n' "$pkgname" >&2
+    return 1
+  }
+  readelf -dW aether | grep -q 'libgtk-4' || {
+    printf '%s: binary does not link gtk4\n' "$pkgname" >&2
     return 1
   }
 

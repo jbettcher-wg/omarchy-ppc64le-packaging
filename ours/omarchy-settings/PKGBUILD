@@ -43,9 +43,9 @@
 # arch=(any) was correct as it stood.  No architecture change was needed.
 
 pkgname=omarchy-settings
-pkgver=4.6.1
+pkgver=4.6.3
 # pkgrel above upstream's marks this as locally modified: upstream's own build
-# is 4.6.1-1 (_upstream_rel below). Never restart at 1: migrations compare
+# is 4.6.3-1 (_upstream_rel below). Never restart at 1: migrations compare
 # against upstream's pkgrel.
 pkgrel=1.1
 pkgdesc='Omarchy user defaults, /etc/skel content, fonts, plymouth theme, and support helpers (ppc64le: no destructive /etc overrides, no mkinitcpio drop-in)'
@@ -132,8 +132,8 @@ install="${pkgname}.install"
 # The relabel is in their build pipeline, not the source. _assert_upstream()
 # keeps enforcing zero machine code, so this stays arch=(any); if upstream ever ships a real
 # binary here, the build fails instead of trusting the label.
-# The v4.6.1 tag, which omarchy-pkgs' recipe pins for this build.
-_commit=9cf54d3968224fa84cb3e8e8c326b62a0f6f4a6c
+# The v4.6.3 tag, which omarchy-pkgs' recipe pins for this build.
+_commit=470ba00c2fc246eaa5903863d9a81c48225687e1
 _upstream_arch=x86_64
 _upstream_rel=1
 _srcpkg="${pkgname}-${pkgver}-${_upstream_rel}-${_upstream_arch}.pkg.tar.zst"
@@ -142,10 +142,10 @@ source=("https://pkgs.omarchy.org/stable/${_upstream_arch}/${_srcpkg}"
         0001-ppc64le-platform-default.patch
         0002-ppc64le-platform-etc.patch)
 noextract=("${_srcpkg}")
-sha256sums=('5b8ea7dfe4ca36dd93871668c1a3f8a2fe8a3bafbd21a4e54d691a04f5628863'
+sha256sums=('d19c77eeab25f563fa7558a8ed8061b020e76fe8188a6b3384c90ed647da4df5'
             'SKIP'
-            '74995e01c1a149de49daf2e7fea2461fd72177e74d955e9fb9105282c10c9321'
-            '48912c208aeded574a7d71cb9a3953d511df084632f7785f16ae37192f9fde1d')
+            '904a723b51c2cf926b76ea0aa49025536912ca7847791706c2b98a857807e7d0'
+            '45bbe7c4ce1827808d020d9783013caff24a516cc560c378f48cce760ae820fe')
 
 _unpack() {
   bsdtar -xf "${srcdir}/${_srcpkg}" -C "$1" \

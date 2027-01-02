@@ -7,10 +7,10 @@ on POWER checked through omarchy-install-ai-cli and omarchy-remove-ai-cli,
 and the rows POWER hides: what it cannot run, and (ours only, not for
 upstream) what is not ready there yet.
 
-Generated from branch ppc64le-platform-4.6 at 03eadf12a (v4.6.0 1b37ae97a9c2 plus the
+Generated from branch ppc64le-platform-4.6.3 at 8644c9823 (v4.6.3 470ba00c2fc2 plus the
 commits below that touch these paths), with:
 
-    git diff v4.6.0..ppc64le-platform-4.6 -- default/
+    git diff v4.6.3..ppc64le-platform-4.6.3 -- default/
 
   b66401065 Add the ppc64le platform
   28aef820a Run agent CLIs with no POWER build as their arm64 builds
@@ -23,7 +23,6 @@ commits below that touch these paths), with:
 
 Paths are upstream's git paths. The PKGBUILD applies it with
 patch -p1 -d "$pkgdir/usr/share/omarchy", which lands them on the installed layout.
-
 diff --git a/default/mise/aqua-powerpc64.yaml b/default/mise/aqua-powerpc64.yaml
 new file mode 100644
 index 000000000..27fbbe43f
@@ -677,7 +676,7 @@ index 000000000..27fbbe43f
 +    github_artifact_attestations:
 +      signer_workflow: astral-sh/uv/.github/workflows/release.yml
 diff --git a/default/omarchy/omarchy-menu.jsonc b/default/omarchy/omarchy-menu.jsonc
-index 377ba3960..7610ac18e 100644
+index 21e7a332d..7466c7cf3 100644
 --- a/default/omarchy/omarchy-menu.jsonc
 +++ b/default/omarchy/omarchy-menu.jsonc
 @@ -193,11 +193,11 @@
@@ -810,8 +809,8 @@ index 377ba3960..7610ac18e 100644
 +  "install.ai.cli.oh-my-pi": {"icon":"","iconFont":"omarchy","label":"Oh My Pi","disabled":"omarchy-install-ai-cli --check omp","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-ai-cli omp'"},
 +  "install.ai.cli.ori": {"icon":"","iconFont":"omarchy","label":"Ori","disabled":"omarchy-install-ai-cli --check ori","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-ai-cli ori'"},
    "install.ai.cli.qwen": {"icon":"","iconFont":"omarchy","label":"Qwen Code","disabled":"omarchy-pkg-present qwen-code","action":"omarchy-launch-floating-terminal-with-presentation 'omarchy-install-ai-cli qwen'"},
--  "install.ai.cli.ollama": {"icon":"","iconFont":"omarchy","label":"Ollama","disabled":"omarchy-cmd-present ollama","action":"if omarchy-cmd-present nvidia-smi; then ollama_pkg=ollama-cuda; elif omarchy-cmd-present rocminfo; then ollama_pkg=ollama-rocm; else ollama_pkg=ollama; fi; omarchy-install-app Ollama \"$ollama_pkg\""},
-+  "install.ai.cli.ollama": {"icon":"","iconFont":"omarchy","label":"Ollama","disabled":"omarchy-cmd-present ollama","action":"if omarchy-cmd-present nvidia-smi; then ollama_pkg=ollama-cuda; elif omarchy-cmd-present rocminfo; then ollama_pkg=ollama-rocm; else ollama_pkg=ollama; fi; omarchy-install-app Ollama \"$ollama_pkg\"","when":"! omarchy-hw-ppc64le"},
+-  "install.ai.cli.ollama": {"icon":"","iconFont":"omarchy","label":"Ollama","disabled":"omarchy-cmd-present ollama","action":"if omarchy-cmd-present nvidia-smi; then ollama_pkg=ollama-cuda; elif omarchy-cmd-present rocminfo; then ollama_pkg=ollama-rocm; elif omarchy-hw-aarch64-apple; then ollama_pkg=ollama-vulkan; else ollama_pkg=ollama; fi; omarchy-install-app Ollama \"$ollama_pkg\""},
++  "install.ai.cli.ollama": {"icon":"","iconFont":"omarchy","label":"Ollama","disabled":"omarchy-cmd-present ollama","action":"if omarchy-cmd-present nvidia-smi; then ollama_pkg=ollama-cuda; elif omarchy-cmd-present rocminfo; then ollama_pkg=ollama-rocm; elif omarchy-hw-aarch64-apple; then ollama_pkg=ollama-vulkan; else ollama_pkg=ollama; fi; omarchy-install-app Ollama \"$ollama_pkg\"","when":"! omarchy-hw-ppc64le"},
    "install.cli.basecamp": {"icon":"","iconFont":"omarchy","label":"Basecamp","disabled":"omarchy-pkg-present basecamp-cli","action":"omarchy-launch-floating-terminal-with-presentation omarchy-install-cli-basecamp"},
 -  "install.cli.cloudflare": {"icon":"󰅟","label":"Cloudflare","disabled":"omarchy-pkg-present cloudflare-cli","action":"omarchy-launch-floating-terminal-with-presentation omarchy-pkg-add-curated cloudflare-cli"},
 +  "install.cli.cloudflare": {"icon":"󰅟","label":"Cloudflare","disabled":"omarchy-pkg-present cloudflare-cli || mise where npm:cf &>/dev/null","action":"omarchy-launch-floating-terminal-with-presentation 'if omarchy-hw-ppc64le; then omarchy-pkg-add npm && mise install npm:cf && mise reshim; else omarchy-pkg-add-curated cloudflare-cli; fi'"},
@@ -1081,7 +1080,7 @@ index 000000000..bb02bd7c1
 +[base]
 +Include = /etc/pacman.d/mirrorlist
 diff --git a/default/settings-runtime-profile b/default/settings-runtime-profile
-index 5610d5c96..891091f39 100644
+index 56c757720..d1db21c36 100644
 --- a/default/settings-runtime-profile
 +++ b/default/settings-runtime-profile
 @@ -19,7 +19,8 @@

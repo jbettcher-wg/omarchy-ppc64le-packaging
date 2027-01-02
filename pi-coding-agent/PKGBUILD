@@ -29,11 +29,11 @@
 # pkgrel stays above Omarchy's, whose migrations compare versions.
 
 pkgname=pi-coding-agent
-pkgver=1.10.0
+pkgver=1.12.0
 pkgrel=1.1
-# The model catalog revision v1.10.0's nix/model-catalog.json pins; the
+# The model catalog revision v1.12.0's nix/model-catalog.json pins; the
 # revision is the sha256 of the file.
-_catalog=06f4aa900bf508b51715f729198d49f942a0f4e07cfb4b628bf28c00d32b371b
+_catalog=de187325a7394a89bff69c34d682687ecd9ecdf1d10719aabaf873b92c43a7ca
 pkgdesc="Pi, a terminal coding agent that works with any model provider"
 arch=('powerpc64le')
 url="https://pi.dev"
@@ -47,7 +47,7 @@ optdepends=('wl-clipboard: clipboard on Wayland'
 options=('!strip' '!debug')
 source=("pi-${pkgver}.tar.gz::https://github.com/earendil-works/pi/archive/refs/tags/v${pkgver}.tar.gz"
         "pi-model-catalog-${_catalog:0:12}.json::https://pi.dev/api/models/revisions/sha256-${_catalog}?types=chat,image,classifier")
-sha256sums=('a7cdb836fdadde3ca3e4c765ad8ce870e96be5e01d7831be46ff9756625a8537'
+sha256sums=('0bfc06294879e524be1ae9097572e24fdadf5ea6905dad1411ec9132c2784cc7'
             "${_catalog}")
 
 # Workspace directory -> runtime package name, as nix/package.nix maps them.
